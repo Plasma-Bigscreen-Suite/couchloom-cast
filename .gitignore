@@ -1,0 +1,51 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+# A local `uv sync` makes one; CI installs from requirements-test.txt.
+uv.lock
+
+# Build outputs (shortcuts/build is the generator's source and shortcuts/dist holds the unsigned
+# Shortcut files the README hands out, so neither is ignored)
+/build/
+/dist/
+/*/build/
+/*/dist/
+!/shortcuts/build/
+!/shortcuts/dist/
+
+# Node and Playwright
+node_modules/
+test-results/
+playwright-report/
+blob-report/
+playwright/.cache/
+
+# The Android app lives in its own repository (couchloom-cast-android).
+/android/
+
+# Gradle and Kotlin
+.gradle/
+.kotlin/
+android/**/build/
+local.properties
+*.apk
+*.aab
+*.keystore
+*.jks
+captures/
+.cxx/
+
+# Editors and systems
+.idea/
+.vscode/
+*.iml
+.DS_Store
