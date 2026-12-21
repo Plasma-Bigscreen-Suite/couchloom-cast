@@ -1,0 +1,257 @@
+{
+ "_comment": "Violet Hour plays through Music Assistant with Couchside at 1:08 of 3:47 (T18, P17).",
+ "type": "snapshot",
+ "protocol": 1,
+ "session_id": "fixture-music",
+ "revision": 450,
+ "tv": {
+  "id": "5a1e7c1e-0000-4000-8000-00000000c457",
+  "name": "Living Room TV",
+  "version": "0.1.0"
+ },
+ "clock": "2026-12-21T20:42:00",
+ "receiver": {
+  "state": "ready",
+  "browser_origin": "https://cast.home.example",
+  "airplay": {
+   "enabled": true,
+   "reachable": true,
+   "name": "Living Room TV"
+  },
+  "cec": {
+   "connected": true,
+   "tv_power": "on",
+   "active_source": true
+  }
+ },
+ "now_playing": {
+  "item_id": "i-violet",
+  "command_id": "c-violet",
+  "status": "playing",
+  "media": {
+   "type": "music_track",
+   "ref": {
+    "provider": "fixture",
+    "item_id": "violet-hour"
+   },
+   "title": "Violet Hour",
+   "subtitle": "June Vale · Afterglow",
+   "source": "Music Assistant",
+   "artwork": "fixture:violet-hour.jpg",
+   "duration": 227.0,
+   "live": false
+  },
+  "player": {
+   "id": "couchside",
+   "name": "Couchside"
+  },
+  "sender": {
+   "id": "d-maya",
+   "name": "Maya",
+   "device": "Maya’s iPhone",
+   "role": "device"
+  },
+  "position": 68.0,
+  "position_at": "2026-12-21T20:42:00Z",
+  "duration": 227.0,
+  "rate": 1.0,
+  "capabilities": [
+   "play",
+   "pause",
+   "seek",
+   "stop",
+   "next",
+   "previous",
+   "shuffle",
+   "repeat"
+  ],
+  "volume": {
+   "mode": "absolute",
+   "level": 0.42,
+   "muted": false,
+   "target": "Living Room speaker"
+  },
+  "detail": {
+   "code": "music_assistant",
+   "message": "Afterglow · 2024",
+   "player": "couchside"
+  }
+ },
+ "queue": {
+  "contributors": 2,
+  "paused_reason": null,
+  "items": [
+   {
+    "item_id": "i-coast",
+    "command_id": "c-coast",
+    "status": "queued",
+    "added_at": "2026-12-21T20:41:00Z",
+    "can": [
+     "move",
+     "remove"
+    ],
+    "media": {
+     "type": "youtube_video",
+     "ref": {
+      "video_id": "COASTBYRAIL"
+     },
+     "title": "Coast by Rail",
+     "subtitle": null,
+     "source": "YouTube",
+     "artwork": "fixture:italian-summer-01.jpg",
+     "duration": 1112.0,
+     "live": false
+    },
+    "player": {
+     "id": "vacuumtube",
+     "name": "VacuumTube"
+    },
+    "sender": {
+     "id": "g-jules",
+     "name": "Jules",
+     "role": "guest"
+    }
+   },
+   {
+    "item_id": "i-blue",
+    "command_id": "c-blue",
+    "status": "queued",
+    "added_at": "2026-12-21T20:41:30Z",
+    "can": [
+     "move",
+     "remove"
+    ],
+    "media": {
+     "type": "file",
+     "ref": {
+      "transfer_id": "t-blue"
+     },
+     "title": "Into the blue",
+     "subtitle": null,
+     "source": "Phone",
+     "artwork": "fixture:italian-summer-06.jpg",
+     "duration": 24.0,
+     "live": false
+    },
+    "player": {
+     "id": "direct",
+     "name": "Video player"
+    },
+    "sender": {
+     "id": "d-alex",
+     "name": "Alex",
+     "role": "device"
+    }
+   }
+  ]
+ },
+ "requests": [],
+ "photos": null,
+ "mirror": null,
+ "transfers": [],
+ "history": [
+  {
+   "history_id": "h1",
+   "at": "2026-12-21T20:30:00",
+   "title": "Alpine Light",
+   "player": "VacuumTube",
+   "artwork": "fixture:alpine-light.jpg"
+  },
+  {
+   "history_id": "h2",
+   "at": "2026-12-21T15:15:00",
+   "title": "Italian summer",
+   "player": "Immich",
+   "detail": "9 items",
+   "artwork": "fixture:italian-summer-01.jpg"
+  },
+  {
+   "history_id": "h3",
+   "at": "2026-12-20T22:06:00",
+   "title": "Violet Hour",
+   "player": "Couchside",
+   "artwork": "fixture:violet-hour.jpg"
+  },
+  {
+   "history_id": "h4",
+   "at": "2026-12-20T14:39:00",
+   "title": "A day at the beach",
+   "player": "Video player",
+   "artwork": "fixture:italian-summer-07.jpg"
+  }
+ ],
+ "pairing": {
+  "offer": null,
+  "requests": []
+ },
+ "guest": {
+  "invite": {
+   "url": "https://cast.home.example/g#i=fixture-invite-not-a-secret",
+   "expires_at": "2026-12-21T22:12:00Z",
+   "created_at": "2026-12-21T20:12:00Z",
+   "sessions": 1
+  },
+  "sessions": [
+   {
+    "guest_id": "g-jules",
+    "name": "Jules",
+    "joined_at": "2026-12-21T20:39:00Z",
+    "expires_at": "2026-12-21T22:12:00Z"
+   }
+  ]
+ },
+ "surface": null,
+ "match": null,
+ "recovery": null,
+ "devices": [
+  {
+   "device_id": "d-alex",
+   "name": "Alex",
+   "device_name": "Alex’s Pixel",
+   "platform": "android",
+   "paired_at": "2026-11-02T18:10:00Z",
+   "last_seen": "2026-12-21T20:42:00Z",
+   "online": true,
+   "permissions": {
+    "interrupt": "play_now",
+    "wake": true,
+    "remote": true,
+    "private_albums": true,
+    "history": true
+   }
+  },
+  {
+   "device_id": "d-maya",
+   "name": "Maya",
+   "device_name": "Maya’s iPhone",
+   "platform": "web",
+   "paired_at": "2026-11-03T09:00:00Z",
+   "last_seen": "2026-12-21T20:30:00Z",
+   "online": true,
+   "permissions": {
+    "interrupt": "ask",
+    "wake": false,
+    "remote": true,
+    "private_albums": false,
+    "history": true
+   }
+  }
+ ],
+ "settings": {
+  "tv.name": "Living Room TV",
+  "cec.wake_and_switch": true,
+  "guest.decision": "ask",
+  "history.enabled": true,
+  "artwork.colors": "artwork",
+  "airplay.enabled": true,
+  "browser.origin": "https://cast.home.example",
+  "setup.done": true
+ },
+ "you": {
+  "role": "owner",
+  "id": "local",
+  "name": "Living Room TV",
+  "permissions": {},
+  "private_session": false
+ }
+}

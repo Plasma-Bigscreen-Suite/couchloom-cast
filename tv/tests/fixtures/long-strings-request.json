@@ -1,0 +1,35 @@
+{
+ "_comment": "Sample data for TV app tests only: the incoming cast (T05) with very long names.",
+ "extends": "guest-request",
+ "requests": [
+  {
+   "request_id": "r-coast",
+   "command_id": "c-coast",
+   "sender": {
+    "id": "g-jules",
+    "name": "Jules — an unusually long sample name that keeps going far past the width of any card",
+    "role": "guest"
+   },
+   "media": {
+    "type": "youtube_video",
+    "ref": {
+     "video_id": "COASTBYRAIL"
+    },
+    "title": "Coast by Rail — an unusually long sample name that keeps going far past the width of any card",
+    "subtitle": null,
+    "source": "YouTube",
+    "artwork": "fixture:italian-summer-01.jpg",
+    "duration": 1112.0,
+    "live": false
+   },
+   "player": {
+    "id": "vacuumtube",
+    "name": "VacuumTube — an unusually long sample name that keeps going far past the width of any card"
+   },
+   "will_pause": "Alpine Light",
+   "created_at": "2026-12-21T20:41:00Z",
+   "expires_at": "2026-12-21T20:43:00Z",
+   "default_action": "queue"
+  }
+ ]
+}

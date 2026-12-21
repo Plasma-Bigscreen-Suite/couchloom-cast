@@ -1,0 +1,26 @@
+{
+  "_comment": "Sample data for TV app screenshots and tests only. T04: guest access on for two more hours, two guests in.",
+  "extends": "household-owner",
+  "guest": {
+    "invite": {
+      "url": "https://cast.home.example/g#i=fixture-invite-not-a-secret",
+      "expires_at": "2026-12-21T22:42:00Z",
+      "created_at": "2026-12-21T20:12:00Z",
+      "sessions": 2
+    },
+    "sessions": [
+      {
+        "guest_id": "g-jules",
+        "name": "Jules",
+        "joined_at": "2026-12-21T20:39:00Z",
+        "expires_at": "2026-12-21T22:42:00Z"
+      },
+      {
+        "guest_id": "g-sam",
+        "name": "Sam",
+        "joined_at": "2026-12-21T20:41:00Z",
+        "expires_at": "2026-12-21T22:42:00Z"
+      }
+    ]
+  }
+}

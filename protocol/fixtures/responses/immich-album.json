@@ -1,0 +1,41 @@
+{
+ "_comment": "GET /api/v1/immich/albums/{id}: the album and its items (cut to 4 here); thumb is a receiver art URL.",
+ "_schema": "immich_album",
+ "value": {
+  "album": {
+   "id": "al-italian-summer",
+   "title": "Italian summer",
+   "count": 9
+  },
+  "items": [
+   {
+    "asset_id": "a-italian-01",
+    "kind": "photo",
+    "duration": null,
+    "thumb": "/api/v1/art/ObjHlO5cOhZgZqWdgiu6i8G44z9FjADa",
+    "location": "Vernazza"
+   },
+   {
+    "asset_id": "a-italian-02",
+    "kind": "photo",
+    "duration": null,
+    "thumb": "/api/v1/art/FvvBZsBK6OYSBy3-zYIZ9syFFG_Qt_k2",
+    "location": "Vernazza"
+   },
+   {
+    "asset_id": "a-italian-03",
+    "kind": "photo",
+    "duration": null,
+    "thumb": "/api/v1/art/P3QzeOI7xfXLSy8U9Oq2GE94yxxd1Hvp",
+    "location": "Manarola"
+   },
+   {
+    "asset_id": "a-italian-04",
+    "kind": "photo",
+    "duration": null,
+    "thumb": "/api/v1/art/cWTSHifZUSlAqXhYEtt2q4hIjsX-ZckI",
+    "location": "Riomaggiore"
+   }
+  ]
+ }
+}

@@ -1,0 +1,22 @@
+{
+  "name": "couchloom-cast-web",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Couchloom Cast browser app for Safari, the installed web app and guests. Static files, no build step.",
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "test": "node --test \"tests/unit/*.test.mjs\"",
+    "test:browser": "node --test --test-concurrency=1 \"tests/browser/*.test.mjs\"",
+    "test:receiver": "node --test --test-concurrency=1 \"tests/receiver/*.test.mjs\"",
+    "screens": "node tests/browser/screens.mjs",
+    "mock": "node tests/mock/server.mjs",
+    "check-deploy": "node tools/check-deploy.mjs"
+  },
+  "devDependencies": {
+    "axe-core": "4.10.3",
+    "playwright-core": "1.57.0",
+    "ws": "8.18.3"
+  },
+  "engines": { "node": ">=20" }
+}

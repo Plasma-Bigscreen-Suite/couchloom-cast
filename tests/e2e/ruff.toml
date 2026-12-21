@@ -1,0 +1,10 @@
+line-length = 110
+target-version = "py312"
+
+[lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "ASYNC"]
+ignore = ["RUF001", "RUF002", "RUF003"]
+
+[lint.isort]
+# harness/ is this suite's own package, wherever ruff is started from.
+known-first-party = ["harness"]

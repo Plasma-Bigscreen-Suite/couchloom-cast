@@ -1,0 +1,18 @@
+{
+ "_comment": "GET /api/v1/immich/albums (needs the private_albums permission).",
+ "_schema": "immich_albums",
+ "value": {
+  "albums": [
+   {
+    "id": "al-italian-summer",
+    "title": "Italian summer",
+    "count": 9
+   },
+   {
+    "id": "al-red-bicycle",
+    "title": "Red bicycle",
+    "count": 1
+   }
+  ]
+ }
+}

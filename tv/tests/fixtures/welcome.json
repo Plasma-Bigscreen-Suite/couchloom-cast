@@ -1,0 +1,5 @@
+{
+  "_comment": "Sample data for TV app screenshots and tests only. T01: a fresh TV; the backdrop stands in for the ambient picture.",
+  "extends": "fresh",
+  "_backdrop": "fixture:alpine-light.jpg"
+}

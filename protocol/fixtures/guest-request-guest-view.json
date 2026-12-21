@@ -1,0 +1,142 @@
+{
+ "_comment": "The same moment as guest-request.json as Jules (guest) sees it: redacted, P24.",
+ "type": "snapshot",
+ "protocol": 1,
+ "session_id": "fixture-guest-request",
+ "revision": 418,
+ "tv": {
+  "id": "5a1e7c1e-0000-4000-8000-00000000c457",
+  "name": "Living Room TV",
+  "version": "0.1.0"
+ },
+ "clock": "2026-12-21T20:42:00",
+ "receiver": {
+  "state": "ready",
+  "browser_origin": "https://cast.home.example",
+  "airplay": {
+   "enabled": false,
+   "reachable": false,
+   "name": null
+  },
+  "cec": {
+   "connected": false,
+   "tv_power": "unknown",
+   "active_source": false
+  }
+ },
+ "now_playing": {
+  "item_id": "i-alpine",
+  "command_id": null,
+  "status": "playing",
+  "media": {
+   "type": "youtube_video",
+   "ref": {
+    "video_id": "ALPINELIGHT"
+   },
+   "title": "Alpine Light",
+   "subtitle": "Nature documentary · 2025",
+   "source": "YouTube",
+   "artwork": "fixture:alpine-light.jpg",
+   "duration": 2707.0,
+   "live": false
+  },
+  "player": {
+   "id": "vacuumtube",
+   "name": "VacuumTube"
+  },
+  "sender": {
+   "id": null,
+   "name": "Alex",
+   "role": "device"
+  },
+  "position": 734.0,
+  "position_at": "2026-12-21T20:42:00Z",
+  "duration": 2707.0,
+  "rate": 0.0,
+  "capabilities": [],
+  "volume": {
+   "mode": "none",
+   "level": null,
+   "muted": null,
+   "target": null
+  },
+  "detail": null
+ },
+ "queue": {
+  "contributors": 1,
+  "paused_reason": null,
+  "items": [
+   {
+    "item_id": "i-violet",
+    "command_id": null,
+    "status": "queued",
+    "added_at": "2026-12-21T20:30:00Z",
+    "can": [],
+    "media": {
+     "type": "music_track",
+     "ref": {
+      "provider": "fixture",
+      "item_id": "violet-hour"
+     },
+     "title": "Violet Hour",
+     "subtitle": "June Vale · Afterglow",
+     "source": "Music Assistant",
+     "artwork": "fixture:violet-hour.jpg",
+     "duration": 227.0,
+     "live": false
+    },
+    "player": {
+     "id": "couchside",
+     "name": "Couchside"
+    },
+    "sender": {
+     "id": null,
+     "name": "Maya",
+     "role": "device"
+    }
+   }
+  ]
+ },
+ "requests": [
+  {
+   "request_id": "r-coast",
+   "command_id": "c-coast",
+   "sender": {
+    "id": "g-jules",
+    "name": "Jules",
+    "role": "guest"
+   },
+   "media": {
+    "type": "youtube_video",
+    "ref": {
+     "video_id": "COASTBYRAIL"
+    },
+    "title": "Coast by Rail",
+    "subtitle": null,
+    "source": "YouTube",
+    "artwork": "fixture:italian-summer-01.jpg",
+    "duration": 1112.0,
+    "live": false
+   },
+   "player": {
+    "id": "vacuumtube",
+    "name": "VacuumTube"
+   },
+   "will_pause": "Alpine Light",
+   "created_at": "2026-12-21T20:41:00Z",
+   "expires_at": "2026-12-21T20:43:00Z",
+   "default_action": "queue"
+  }
+ ],
+ "photos": null,
+ "mirror": null,
+ "transfers": [],
+ "you": {
+  "role": "guest",
+  "id": "g-jules",
+  "name": "Jules",
+  "permissions": {},
+  "private_session": false,
+  "expires_at": "2026-12-21T22:12:00Z"
+ }
+}

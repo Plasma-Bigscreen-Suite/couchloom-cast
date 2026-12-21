@@ -1,0 +1,20 @@
+// Quick manual check: node tests/browser/smoke.mjs <path> [role] [outfile] [fixture]
+import { webkit, devices } from 'playwright-core';
+import { createMock } from '../mock/server.mjs';
+const [,, target = '/', role = 'device', out = 'smoke.png', fixture = 'household'] = process.argv;
+const mock = await createMock();
+await fetch(`${mock.url}/__mock/reset`, { method: 'POST', body: JSON.stringify({ fixture }) });
+const browser = await webkit.launch();
+const ctx = await browser.newContext({ ...devices['iPhone 13'], timezoneId: 'UTC', locale: 'en-US', serviceWorkers: 'block' });
+const page = await ctx.newPage();
+const errors = [];
+page.on('pageerror', (e) => errors.push(String(e)));
+page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+await page.clock.setFixedTime(new Date('2026-12-21T20:42:00Z'));
+if (role !== 'none') await page.request.post(`${mock.url}/__mock/login`, { data: { role } });
+await page.goto(mock.url + target);
+await page.waitForTimeout(1200);
+await page.screenshot({ path: out });
+console.log('title:', await page.title(), 'url:', page.url());
+console.log('errors:', errors);
+await browser.close(); await mock.close();

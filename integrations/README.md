@@ -1,0 +1,128 @@
+# couchloom-integrations
+
+Couchloom Cast's links to the rest of the TV: Couchloom Remote (power, input, volume, keys), Home
+Assistant (through Bigscreen Bridge), Glance (passive notices) and the bridge's interruptions and
+focus. A `couchloom_cast.plugins` entry point (`integrations`); Python 3.12, `dbus-next==0.2.3`,
+session bus only. The suite-side changes it relies on are listed in [UPSTREAM.md](UPSTREAM.md).
+
+| Module | Provides |
+| --- | --- |
+| `remote.py` | `RemoteRoomControl`, the `RoomControl` port, on `org.bigscreen.Remote` |
+| `home_assistant.py`, `redact.py`, `settings.py` | `org.bigscreen.Cast` (the bridge's `cast` component), the `StatePublisher` that feeds it, the `home_assistant` `Connection` (T13) |
+| `receiver_client.py` | Home Assistant's requests, handed to the receiver over `ui.sock` |
+| `glance.py` | `GlanceToasts`, a `StatePublisher`: "Added to queue by Jules" as a passive Glance notification |
+| `focus.py` | `SurfaceCoordinator`: guard the player and give focus back around T05, T08, T12, T17 and T20 |
+| `testing/` | `PrivateBus` and fakes of Remote, the bridge's local interfaces and Glance, for private buses only |
+
+## Room control (Couchloom Remote)
+
+- `state()` reads `TvPower`, `ActiveSource`, `CecConnected` and (when present) `VolumeTarget` at
+  once. Without Remote, or with its adapter unplugged, the volume mode is `none`.
+- `wake_and_select()` reads first and sends only what is missing: `PowerOn` unless the TV is on,
+  `MakeActiveSource` unless this computer is the input. It then watches the properties for up to
+  4 s. It makes at most 3 attempts, then answers `timeout`. With the adapter unplugged it answers
+  `player_unreachable` and sends nothing.
+- Volume is CEC steps only: `volume_up`, `volume_down`, `mute` (a toggle). The mode is `step` and
+  no level is ever guessed. `volume_set` and `unmute` are `unsupported`.
+- Keys are `up down left right ok back home`, through `org.bigscreen.Remote.Navigation.Press`.
+  Without that interface (an older Remote) keys are `unsupported`. `SendCec`, other key codes,
+  text, shell and desktop input are never used. `text_entry_active()` is false: nothing reports a
+  focused, authorized text field yet, so `/remote/text` stays refused.
+- `COUCHLOOM_CAST_VOLUME_TARGET` names the speakers in the UI; otherwise Remote's
+  `cec.volume_target` is used.
+
+## Home Assistant
+
+Transport: Couchloom Cast owns `org.bigscreen.Cast` at `/org/bigscreen/Cast` and speaks the
+bridge's component contract. The bridge puts its state in `components.cast` and forwards
+`cast_send`, `cast_enqueue`, `cast_stop` and `cast_control` (suite `docs/contracts.md` section 14).
+The paired bridge connection is reused, so there is no second broker and no Home Assistant token
+on the TV.
+
+- Off until the owner shares it (T13 Connections → Home Assistant). The settings are
+  `home-assistant.json` in the receiver's config folder (0600): `enabled`, `interrupt`
+  (`ask`|`queue_only`|`play_now`), `allow_queue`, `allow_stop`, `allow_control`, `share_titles`.
+- What Home Assistant gets (`redact.ha_view`) is the receiver's *publisher* snapshot reduced to
+  state, queue length, allowed controls, volume mode, CEC state and the number of pending
+  requests. Titles are included only with `share_titles`. It never gets a name, device, id,
+  reference, artwork, position, or anything of a private session.
+- `StateChanged` is emitted only when that view changes. Playback progress causes no signal and no
+  read, so there is no feedback loop. Retries carry the same request id, which maps to the same
+  `command_id` (uuid5), so nothing is ever cast twice.
+- Requests go over `ui.sock` (`receiver_client.py`). The proposed command is `integration.submit`
+  (below). Until the receiver has it, the client uses `resolve` + `commands.submit` with the
+  owner's rights and turns `ask` into `queue`, so Home Assistant never interrupts without the
+  owner.
+
+## Contract for the receiver (agent 1) and the TV app (agent 2)
+
+### Decision surfaces over another application
+
+`SurfaceCoordinator` is the missing piece behind CONTRACT section 8, "restores the previous app's
+focus through the bridge when the surface closes". The plugin gives it to the receiver with
+`registry.set_surface_coordinator(coordinator)` when the registry has that method. It is also
+reachable as `registry.couchloom_integrations.surfaces`.
+
+What the receiver should do:
+
+1. **Before** it emits a `surface` event that *opens* a surface (`_open_surface`), call
+   `ticket = await coordinator.opening(kind)` (kinds: `incoming_cast`, `pairing_request`,
+   `match`, `recovery`, `mirror`). Emit the event only after it returns; it answers within
+   about 1.5 s, also without a bridge. The bridge's guard must exist before the TV app takes the
+   keyboard: Stremio TV pauses itself on losing focus, and only a guard taken first lets the
+   bridge resume it.
+2. Keep one ticket per open surface, keyed by `(kind, id)`. The first ticket of a stack
+   remembers the application that was in front (`ticket.previous_app`).
+3. When a surface closes (`_close_surface`), emit the event first, then
+   `await coordinator.closed(ticket, restore_focus=...)`:
+   - `restore_focus=False` when the answer starts something on the TV: `request.decide` with
+     `play_now`, a `match.choose`, or a `recovery.choose` that opens a player. The new
+     application keeps the focus; the guard still ends.
+   - `restore_focus=True` for every other answer (queue, decline, expiry, cancel, pairing
+     allowed or declined), but only when it is the **last** open surface. Close the earlier
+     tickets of a stack with `restore_focus=False`.
+   `closed` gives focus back with the bridge's `Control.Execute {"command":"focus","app":…}`
+   (only the bridge's fixed list: couchside, stremio, flimmer, vacuumtube), then calls
+   `Interruptions.End`. It is safe to call twice.
+4. At shutdown, `await coordinator.close_all()` (ends guards without moving focus). The bridge
+   also ends `cast` guards by itself when `org.bigscreen.Cast` leaves the bus.
+
+Without the bridge, or with a bridge that does not know the `cast` owner, `opening` returns a
+ticket without a guard and `closed` still restores the focus. Nothing fails.
+
+The TV app (agent 2) does nothing for this. It shows the surface on the `surface` event and hides
+it on the closing event. It must not call `focus` itself.
+
+### Passive notices
+
+`GlanceToasts` is a `StatePublisher`. It compares queue snapshots and shows "Added to queue by
+<first name>" (several items: "N items added to the queue") as a Glance notification:
+`presentation` `passive`, top right, 6 s, key `couchloom-cast.queue`. It shows nothing for the
+first snapshot, private items, or items still waiting for a decision. If Glance refuses
+(`locked`) or is absent, the notice is dropped. Interactive decisions are never Glance overlays:
+they are the TV app's surfaces above.
+
+### Requested from the receiver: `integration.submit` on ui.sock
+
+```json
+{"id": "...", "command": "integration.submit", "source": "home_assistant", "command_id": "<uuid>",
+ "input": {"kind": "url", "url": "https://..."}, "action": "play_now" | "ask" | "queue",
+ "start_time": 734 | null}
+```
+
+The receiver resolves the URL, applies its own rules with Home Assistant as the sender
+(`{"id": "home_assistant", "name": "Home Assistant", "role": "integration"}`; `ask` becomes a T05
+request), deduplicates on `command_id`, and answers `{"command_id", "status"}`. Until it does,
+the fallback above applies.
+
+## Tests
+
+```sh
+pip install -e ../protocol -e ".[test]"
+python -m pytest tests          # unit + component; component tests need dbus-daemon (Linux, or Homebrew dbus)
+ruff check . && ruff format --check .
+```
+
+Every bus in a test is a `PrivateBus`: its own `dbus-daemon` without service files. The fakes
+refuse any other address (`RealBusRefused`). No test reads the session bus, the display or the
+home folder.

@@ -1,0 +1,232 @@
+"""The TV app against the real receiver process (`couchloom-castd --fixture`, over ui.sock).
+
+Needs the receiver installed in some environment: set COUCHLOOM_CASTD to its `couchloom-castd`
+(on the build box: a private venv with `pip install -e protocol -e receiver`). Skipped otherwise.
+Each test starts its own receiver with private config, state, cache and runtime dirs.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import signal
+import subprocess
+import time
+from pathlib import Path
+
+import pytest
+from conftest import pump
+
+CASTD = os.environ.get("COUCHLOOM_CASTD") or shutil.which("couchloom-castd")
+pytestmark = [
+    pytest.mark.integration,
+    pytest.mark.skipif(not CASTD, reason="couchloom-castd is not installed (set COUCHLOOM_CASTD)"),
+]
+
+
+class Receiver:
+    def __init__(self, root: Path, fixture: str) -> None:
+        self.root = root
+        self.fixture = fixture
+        self.socket = root / "runtime" / "couchloom-cast" / "ui.sock"
+        self.ready = root / "ready.json"
+        self.log = root / "castd.log"
+        self.process: subprocess.Popen | None = None
+
+    def start(self) -> None:
+        env = dict(os.environ, COUCHLOOM_CAST_TEST="1")
+        for name in ("config", "data", "state", "cache", "runtime"):
+            (self.root / name).mkdir(parents=True, exist_ok=True)
+            env[f"XDG_{name.upper()}_{'DIR' if name == 'runtime' else 'HOME'}"] = str(self.root / name)
+        (self.root / "runtime").chmod(0o700)
+        self.ready.unlink(missing_ok=True)
+        with self.log.open("a") as log:
+            self.process = subprocess.Popen(
+                [
+                    CASTD,
+                    "--fixture",
+                    self.fixture,
+                    "--ui-socket",
+                    str(self.socket),
+                    "--native-port",
+                    "0",
+                    "--browser-port",
+                    "0",
+                    "--native-host",
+                    "127.0.0.1",
+                    "--no-mdns",
+                    "--ready-file",
+                    str(self.ready),
+                ],
+                env=env,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+        end = time.monotonic() + 30
+        while not self.ready.exists():
+            if self.process.poll() is not None or time.monotonic() > end:
+                raise RuntimeError("the receiver did not start:\n" + self.log.read_text())
+            time.sleep(0.1)
+
+    def stop(self) -> None:
+        if self.process and self.process.poll() is None:
+            self.process.send_signal(signal.SIGTERM)
+            try:
+                self.process.wait(10)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+                self.process.wait()
+        self.process = None
+
+
+@pytest.fixture
+def castd(tmp_path):
+    started: list[Receiver] = []
+
+    def start(fixture: str) -> Receiver:
+        r = Receiver(tmp_path, fixture)
+        r.start()
+        started.append(r)
+        return r
+
+    yield start
+    for r in started:
+        r.stop()
+
+
+def connect(socket: Path):
+    from couchloom_cast_tv.model import CastModel
+    from couchloom_cast_tv.uisocket import SocketBackend
+
+    backend = SocketBackend(socket)
+    model = CastModel(backend)
+    resyncs = []
+    original = backend.resync
+    backend.resync = lambda: (resyncs.append(1), original())
+    finished: list[tuple] = []
+    model.commandFinished.connect(lambda *args: finished.append(args))
+    model.start()
+    assert pump(10, lambda: model.ready and model.connection == "online")
+    return model, finished, resyncs
+
+
+def result_of(finished: list[tuple], request_id: str, seconds: float = 10):
+    assert pump(seconds, lambda: any(f[0] == request_id for f in finished)), "no reply"
+    return next(f for f in finished if f[0] == request_id)
+
+
+def test_snapshot_decision_and_reconnect(qapp, castd):
+    receiver = castd("guest-request")
+    model, finished, resyncs = connect(receiver.socket)
+
+    # the owner snapshot names the decision to raise
+    assert model.surface == {"kind": "incoming_cast", "id": "r-coast"}
+    assert any(r["request_id"] == "r-coast" for r in model.snapshot["requests"])
+    assert "settings" in model.snapshot and "devices" in model.snapshot
+
+    # a decision round trip; its effects arrive as events, without a new snapshot
+    request_id = model.send("request.decide", {"request_id": "r-coast", "decision": "queue"})
+    _id, command, ok, _result, error = result_of(finished, request_id)
+    assert (command, ok) == ("request.decide", True), error
+    assert pump(5, lambda: model.surface is None)
+    assert not any(r["request_id"] == "r-coast" for r in model.snapshot["requests"])
+    assert not resyncs
+
+    # a setting changes through an event too
+    request_id = model.send("settings.set", {"key": "history.enabled", "value": True})
+    assert result_of(finished, request_id)[2]
+    assert pump(5, lambda: model.snapshot["settings"].get("history.enabled") is True)
+
+    # the receiver goes away and comes back: offline, then online with a fresh snapshot
+    receiver.stop()
+    assert pump(10, lambda: model.connection == "offline")
+    receiver.start()
+    assert pump(15, lambda: model.connection == "online")
+    assert model.snapshot["session_id"]
+    assert model.surface == {"kind": "incoming_cast", "id": "r-coast"}  # the fixture again
+
+
+def test_pairing_decision(qapp, castd):
+    receiver = castd("pairing-pending")
+    model, finished, resyncs = connect(receiver.socket)
+    assert model.surface == {"kind": "pairing_request", "id": "p-alex"}
+    request_id = model.send("pairing.decide", {"pairing_id": "p-alex", "allow": False})
+    assert result_of(finished, request_id)[2]
+    assert pump(5, lambda: model.surface is None and not model.snapshot["pairing"]["requests"])
+    assert not resyncs
+
+
+def test_settings_lists_in_the_receiver_shapes(qapp, castd):
+    receiver = castd("household-owner")
+    model, finished, _ = connect(receiver.socket)
+    _id, _c, ok, connections, error = result_of(finished, model.send("connections.list", {}))
+    assert ok, error
+    assert isinstance(connections, list) and all({"id", "name", "state"} <= set(c) for c in connections)
+    _id, _c, ok, players, error = result_of(finished, model.send("players.list", {}))
+    assert ok, error
+    assert "players" in players and "defaults" in players
+
+
+def test_the_surface_answers_with_the_remote(qapp, castd):
+    """The real app, started like the receiver starts it (--surface): OK on T05 queues the cast."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    from couchloom_cast_tv.app import QML_DIR, build, parse_args
+
+    receiver = castd("guest-request")
+    _app, engine, model, _backend = build(
+        parse_args(["--socket", str(receiver.socket), "--surface", "incoming_cast"])
+    )
+    engine.load(str(QML_DIR / "Main.qml"))
+    entry = engine.rootObjects()[0]
+    model.start()
+    surface = entry.property("surfaceWindow")
+    window = entry.property("window")
+    assert pump(10, lambda: surface.isVisible())
+    assert not window.isVisible()  # started for a decision: only the surface shows
+    surface.requestActivate()
+    pump(0.3)
+    focused = surface.activeFocusItem()
+    assert focused is not None and focused.objectName() in ("queueButton", "playNowButton")
+    QTest.keyClick(surface, Qt.Key.Key_Return)
+    assert pump(5, lambda: not surface.isVisible())
+    assert pump(5, lambda: model.surface is None)
+    request = json.dumps(model.snapshot.get("requests"))
+    assert "r-coast" not in request
+    engine.deleteLater()
+
+
+def art_refs(value) -> list[str]:
+    if isinstance(value, dict):
+        return [r for k, v in value.items() for r in (art_refs(v) if k not in ("artwork", "thumb") else [v])]
+    if isinstance(value, list):
+        return [r for v in value for r in art_refs(v)]
+    return []
+
+
+def test_artwork_and_history_replay_from_the_receiver(qapp, castd):
+    receiver = castd("household-owner")
+    model, finished, _ = connect(receiver.socket)
+    refs = [r for r in art_refs(model.snapshot) if r.startswith("/api/v1/art/")]
+    assert refs, "the fixture snapshot names pictures"
+    ref = refs[0]
+    assert model.art(ref) == ""
+    assert pump(10, lambda: model.art(ref).startswith("image://art/")), "no picture over art.get"
+    assert not model._art_unsupported
+
+    # history.replay is a known command. The fixture's history rows are shown but not stored
+    # (receiver fixture mode), so replaying one is refused as an unknown entry, not an unknown command.
+    history = model.snapshot.get("history") or []
+    assert history, "the fixture has history"
+    _id, command, ok, _result, error = result_of(
+        finished, model.send("history.replay", {"history_id": history[0]["history_id"], "action": "queue"})
+    )
+    assert command == "history.replay"
+    assert ok or (error["code"] == "not_found" and error["message"] != "Unknown command"), error
+    _id, _c, ok, _result, error = result_of(
+        finished, model.send("history.replay", {"history_id": history[0]["history_id"], "action": "later"})
+    )
+    assert not ok and error["code"] == "invalid_request"

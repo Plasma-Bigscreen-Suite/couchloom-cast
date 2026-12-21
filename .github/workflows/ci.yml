@@ -1,0 +1,246 @@
+# CI on every push and pull request; every push to main that passes CI is released as vX.Y.Z with
+# the install tarball (wheels for the TV, packaging, the TV app's source), get.sh, install.sh and
+# SHA256SUMS attached. Keep the job id `report`: the required status check is `report / CI passed`.
+#
+# One call of the shared workflow per Python package, because each package has its own pytest
+# settings (asyncio mode, markers, conftest) and a level is one pytest run. Every call installs the
+# same hashed lock (requirements-test.txt, made from requirements-test.in) and then the five
+# packages with --no-deps. Only the first call lints and reviews dependencies: both cover the
+# whole repository.
+#
+# Not here, on purpose:
+# - The TV app's tests (tv/) need Qt 6.11+, PySide6, Kirigami and KDE Bigscreen UI built against
+#   one Qt. They run in tv.yml, in a Fedora container, and do not gate this check yet.
+# - The web app's WebKit tests (web/tests/browser) and its tests against the real receiver
+#   (web/tests/receiver): see the web call below.
+# - The Android app lives in its own repository.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# Pushes to the default branch share one group and never cancel each other, so releases are made
+# in order; pull requests get a group per ref and cancel older runs.
+concurrency:
+  group: ${{ github.event_name == 'push' && 'release' || format('ci-{0}', github.ref) }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
+
+permissions: {}
+
+jobs:
+  # The wire contract: types, validators, fixtures. Also the repository's lint and dependency
+  # review.
+  protocol:
+    permissions:
+      contents: read
+    uses: shreyasajj/ci/.github/workflows/python.yml@latest
+    with:
+      name: protocol
+      # The TV runs Python 3.12.
+      python-version: "3.12"
+      install: pip install -r requirements-test.txt && pip install --no-deps -e protocol -e receiver -e media -e adapters -e integrations
+      source: protocol/src
+      unit: protocol/tests
+      # ruff is in the lock, so the pinned one runs. Its settings: pyproject.toml and each
+      # package's own (tv/ included; web/, design/ and docs/ excluded).
+      lint: |
+        ruff check: ruff check --output-format=github .
+        ruff format: ruff format --check .
+        shell syntax: for f in packaging/*.sh packaging/scripts/*.sh packaging/bigscreen-ui/*.sh tv/tools/*.sh; do sh -n "$f"; done
+        privacy: python packaging/checks/privacy.py
+
+  # The receiver daemon. Component: in-process, real listeners on loopback, private bus. Integration
+  # (-m integration): the real couchloom-castd process.
+  receiver:
+    permissions:
+      contents: read
+    uses: shreyasajj/ci/.github/workflows/python.yml@latest
+    with:
+      name: receiver
+      python-version: "3.12"
+      install: pip install -r requirements-test.txt && pip install --no-deps -e protocol -e receiver -e media -e adapters -e integrations
+      apt-packages: dbus-daemon
+      source: receiver/src
+      component: receiver/tests -m "not integration"
+      integration: receiver/tests -m integration
+      lint: ""
+      dependency-review: false
+
+  # Managed mpv, transfers, Immich, Music Assistant, WebRTC mirroring (aiortc loopback), AirPlay.
+  # The tests that drive a real mpv skip: mpv and ffmpeg are not installed here.
+  media:
+    permissions:
+      contents: read
+    uses: shreyasajj/ci/.github/workflows/python.yml@latest
+    with:
+      name: media
+      python-version: "3.12"
+      install: pip install -r requirements-test.txt && pip install --no-deps -e protocol -e receiver -e media -e adapters -e integrations
+      apt-packages: dbus-daemon
+      source: media/src
+      component: media/tests
+      lint: ""
+      dependency-review: false
+
+  # The player adapters and resolvers against wire-level fakes, on a private bus.
+  adapters:
+    permissions:
+      contents: read
+    uses: shreyasajj/ci/.github/workflows/python.yml@latest
+    with:
+      name: adapters
+      python-version: "3.12"
+      install: pip install -r requirements-test.txt && pip install --no-deps -e protocol -e receiver -e media -e adapters -e integrations
+      apt-packages: dbus-daemon
+      source: adapters/src
+      component: adapters/tests
+      lint: ""
+      dependency-review: false
+
+  # Couchloom Remote, Home Assistant and Glance; the component tests use private buses only.
+  integrations:
+    permissions:
+      contents: read
+    uses: shreyasajj/ci/.github/workflows/python.yml@latest
+    with:
+      name: integrations
+      python-version: "3.12"
+      install: pip install -r requirements-test.txt && pip install --no-deps -e protocol -e receiver -e media -e adapters -e integrations
+      apt-packages: dbus-daemon
+      source: integrations/src
+      unit: integrations/tests/unit
+      component: integrations/tests/component
+      lint: ""
+      dependency-review: false
+
+  # install.sh and uninstall.sh in a private HOME with a stub systemctl, the doctor and the
+  # privacy check.
+  packaging:
+    permissions:
+      contents: read
+    uses: shreyasajj/ci/.github/workflows/python.yml@latest
+    with:
+      name: packaging
+      python-version: "3.12"
+      install: pip install -r requirements-test.txt && pip install --no-deps -e protocol -e receiver -e media -e adapters -e integrations
+      apt-packages: dbus-daemon
+      source: packaging/checks packaging/doctor
+      component: packaging/tests
+      lint: ""
+      dependency-review: false
+
+  # The acceptance scenarios (docs/TEST-PLAN.md 1-6): the real receiver with the real plugins and
+  # wire-level fakes. tests/e2e/conftest.py turns a missing package or dbus-daemon into an error
+  # under CI, never a skip. The receiver runs as its own process, which coverage does not follow,
+  # so this level's own percentage is low; the components above cover those lines.
+  e2e:
+    permissions:
+      contents: read
+    uses: shreyasajj/ci/.github/workflows/python.yml@latest
+    with:
+      name: e2e
+      python-version: "3.12"
+      install: pip install -r requirements-test.txt && pip install --no-deps -e protocol -e receiver -e media -e adapters -e integrations
+      apt-packages: dbus-daemon
+      source: protocol/src receiver/src media/src adapters/src integrations/src
+      integration: tests/e2e
+      lint: ""
+      dependency-review: false
+
+  # The browser app's logic (web/src/js/core) and the Shortcut generator, with node --test and its
+  # built-in coverage (LCOV). Run from the repository root so the LCOV paths are repository
+  # paths; the Shortcut tests import web/src. Node's coverage counts the files the tests load
+  # only: the screens and DOM helpers under web/src/js/screens and web/src/js/ui are not in the
+  # number. No packages are needed (npm ci would only fetch the WebKit test tools).
+  #
+  # The WebKit tests (npm run test:browser, Playwright WebKit against the mock) are not a level
+  # yet: they have only run on macOS's WebKit, and their layout and screenshot checks have not
+  # been shown to hold on Linux's WebKit build. Add them as `component` once they have.
+  web:
+    permissions:
+      contents: read
+    uses: shreyasajj/ci/.github/workflows/node.yml@latest
+    with:
+      name: web
+      install: ""
+      unit: >-
+        node --test --experimental-test-coverage
+        --test-coverage-include='web/src/**' --test-coverage-include='shortcuts/build/**'
+        --test-reporter=spec --test-reporter-destination=stdout
+        --test-reporter=junit --test-reporter-destination="$CI_RESULTS_DIR/junit.xml"
+        --test-reporter=lcov --test-reporter-destination="$CI_COVERAGE_DIR/lcov.info"
+        'web/tests/unit/*.test.mjs' 'shortcuts/tests/*.test.mjs'
+      lint: ""
+      dependency-review: false
+
+  report:
+    needs: [protocol, receiver, media, adapters, integrations, packaging, e2e, web]
+    if: always()
+    permissions:
+      contents: read
+      actions: read
+    uses: shreyasajj/ci/.github/workflows/report.yml@latest
+    with:
+      needs: ${{ toJSON(needs) }}
+      # Measured on 21 December 2026 with these exact commands (Python 3.12 on Linux, Node 24):
+      # 11348 of 12318 lines, 92.1% combined (Python 92%, web core and Shortcut generator 96%).
+      # The gate sits just below that, so a drop fails the run, and moves up as coverage grows
+      # towards the 100% standard. The TV app (tv.yml) is not in this number.
+      gates: combined=91
+
+  version:
+    needs: report
+    if: github.event_name == 'push' && github.ref_name == github.event.repository.default_branch
+    permissions:
+      contents: read
+    uses: shreyasajj/ci/.github/workflows/next-version.yml@latest
+    with:
+      # The first release, when the repository has no vX.Y.Z tag yet.
+      initial-version: "0.1.0"
+
+  # packaging/scripts/release-files.sh: couchloom-cast-X.Y.Z.tar.gz (every package and its
+  # dependencies as wheels for Python 3.12 on x86_64, packaging/, the TV app's source),
+  # get.sh, install.sh and SHA256SUMS. The version goes into the file names and the tarball's
+  # VERSION file only; it is never committed.
+  build:
+    needs: version
+    if: needs.version.outputs.release == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: shreyasajj/ci/actions/python-setup@latest
+        with:
+          python-version: "3.12"
+      - name: Build
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          PYTHON: python
+        run: sh packaging/scripts/release-files.sh "$VERSION" dist
+      - name: Upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-dist
+          path: dist/*
+          overwrite: true # a re-run of build replaces the earlier attempt's artifact
+          if-no-files-found: error
+
+  publish:
+    needs: [version, build]
+    if: needs.version.outputs.release == 'true'
+    permissions:
+      contents: write
+    uses: shreyasajj/ci/.github/workflows/publish.yml@latest
+    with:
+      version: ${{ needs.version.outputs.version }}
+      tag: ${{ needs.version.outputs.tag }}
+      notes: ${{ needs.version.outputs.notes }}

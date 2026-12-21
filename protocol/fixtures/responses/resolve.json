@@ -1,0 +1,41 @@
+{
+ "_comment": "POST /api/v1/resolve: one YouTube link, resumable at 12:14.",
+ "_schema": "resolved",
+ "value": {
+  "preview_id": "pv-4794144a19994e9e9dce",
+  "candidates": [
+   {
+    "media": {
+     "type": "youtube_video",
+     "ref": {
+      "video_id": "ALPINELIGHT"
+     },
+     "title": "Alpine Light",
+     "subtitle": "Nature documentary · 2025",
+     "source": "YouTube",
+     "artwork": "/api/v1/art/Q854c8-siAdy-z7gNFHGDh_NO-kZwUDa",
+     "duration": 2707.0,
+     "live": false
+    },
+    "start_time": 734.0,
+    "start_time_source": "link",
+    "players": [
+     {
+      "id": "vacuumtube",
+      "name": "VacuumTube",
+      "verified": true,
+      "default": true,
+      "note": null
+     }
+    ],
+    "actions": [
+     "ask",
+     "queue"
+    ],
+    "notes": []
+   }
+  ],
+  "ambiguous": false,
+  "problem": null
+ }
+}

@@ -1,0 +1,52 @@
+{
+ "_comment": "409 from POST /api/v1/queue/move with an old base_revision: the latest queue is at the top level.",
+ "_schema": "stale_revision",
+ "value": {
+  "ok": false,
+  "error": {
+   "code": "stale_revision",
+   "message": "The queue changed; here is the latest"
+  },
+  "queue": {
+   "items": [
+    {
+     "item_id": "i-5ac3a7c1db814c109b26",
+     "command_id": "d42f047a5b774265b2e2ea3c5ec54618",
+     "status": "queued",
+     "media": {
+      "type": "youtube_video",
+      "ref": {
+       "video_id": "COASTBYRAIL"
+      },
+      "title": "Coast by Rail",
+      "subtitle": null,
+      "source": "YouTube",
+      "artwork": "/api/v1/art/a2Ho7k3Yu__9wjX78NedkV6qgHiGJ72N",
+      "duration": 1112.0,
+      "live": false
+     },
+     "player": {
+      "id": "vacuumtube",
+      "name": "VacuumTube"
+     },
+     "sender": {
+      "id": "e3fb061d-7e91-4c58-b16d-a6de6c5a8ec4",
+      "name": "Alex’s Pixel",
+      "role": "device",
+      "device": "Alex’s Pixel"
+     },
+     "detail": null,
+     "added_at": "2026-12-21T19:47:43Z",
+     "can": [
+      "move",
+      "remove"
+     ]
+    }
+   ],
+   "contributors": 1,
+   "paused_reason": null,
+   "revision": 26
+  },
+  "revision": 26
+ }
+}

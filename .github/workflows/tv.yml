@@ -1,0 +1,36 @@
+# The TV app's tests (tv/tests): the real app offscreen on KDE Bigscreen UI, the model against a
+# fake receiver, and the app against the real couchloom-castd.
+#
+# NOT A REQUIRED CHECK YET (follow-up). It needs Qt 6.11+, PySide6, Kirigami and KDE Bigscreen
+# UI built against one Qt, so it runs in a Fedora container (tv/tools/ci-setup.sh builds the
+# suite's pinned KDE Bigscreen UI commit, as bigscreen-remote's CI does) on that distribution's
+# Python rather than the TV's 3.12. It lives in its own workflow, not in ci.yml: the report there
+# reads every test artifact of its run, so a job in ci.yml would gate even outside `needs`.
+# Move it into ci.yml (a `tv` job in the report's needs) once it has been green here on GitHub's
+# runners for a while.
+name: TV app
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: tv-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions: {}
+
+jobs:
+  tv:
+    permissions:
+      contents: read
+    uses: shreyasajj/ci/.github/workflows/cpp.yml@latest
+    with:
+      name: tv
+      container: fedora:45@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c
+      bootstrap: dnf -y -q install git python3 bash
+      setup: sh tv/tools/ci-setup.sh
+      component: sh tv/tools/ci-tests.sh "$CI_RESULTS_DIR"
+      timeout-minutes: 45

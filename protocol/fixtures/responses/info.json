@@ -1,0 +1,28 @@
+{
+ "_comment": "GET /api/v1/info (no sign-in; both listeners). android_apk is null unless the receiver is configured with an APK that exists; the sample values here are not a real build.",
+ "_schema": "info",
+ "value": {
+  "protocol": 1,
+  "tv_id": "5a1e7c1e-0000-4000-8000-00000000c457",
+  "name": "Living Room TV",
+  "version": "0.1.0",
+  "pairing": "closed",
+  "browser_origin": "https://cast.home.example",
+  "pin": "q3Vt8bW1fixtureZp0Lk7Hn2xYcR5sDmA9eJ4uGvT6o",
+  "shortcut_url": "https://www.icloud.com/shortcuts/0123456789abcdef0123456789abcdef",
+  "artwork": null,
+  "android_apk": {
+   "version": "1.0.0",
+   "sha256": "4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f",
+   "size": 9437184,
+   "url": "/downloads/couchloom-cast-1.0.0.apk",
+   "package": "io.github.plasmabigscreensuite.couchloomcast",
+   "min_android": 26
+  },
+  "airplay": {
+   "enabled": true,
+   "reachable": true,
+   "name": "Living Room TV"
+  }
+ }
+}

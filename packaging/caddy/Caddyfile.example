@@ -1,0 +1,41 @@
+# Couchloom Cast behind Caddy: iPhone (Safari) and guests reach the receiver's browser upstream
+# (127.0.0.1:8772) through HTTPS on a name of your own. Android phones do not need this: they use
+# port 8771 with the TV's pinned certificate.
+#
+# 1. Pick a name that resolves to this TV on your network, e.g. cast.home.example (a DNS record
+#    on your router, or a public name you own pointing to the TV's LAN address).
+# 2. Set it on the TV: Couchloom Cast → Settings → Browser access → https://cast.home.example
+#    (the receiver checks Host and Origin against exactly this value).
+# 3. Run Caddy with this file. It obtains and renews the certificate itself; couchloom-cast-doctor
+#    warns 14 days before it would expire.
+
+cast.home.example {
+	# Public name with a DNS challenge (no port 80 open to the internet), for example:
+	#   tls {
+	#   	dns cloudflare {env.CF_API_TOKEN}
+	#   }
+	# Name only known on your LAN: Caddy's own CA (install its root on each iPhone once).
+	#   tls internal
+
+	encode zstd gzip
+
+	reverse_proxy 127.0.0.1:8772 {
+		# The receiver compares these with the configured address; keep them as the browser sent them.
+		header_up Host {host}
+		header_up X-Forwarded-Host {host}
+		header_up X-Forwarded-Proto https
+		# One hop: the receiver takes the last address as the phone's (rate limits, guest records).
+		header_up X-Forwarded-For {remote_host}
+		# Event streams (WebSocket) and long polls (pairing waits up to 25 s).
+		flush_interval -1
+		transport http {
+			read_timeout 60s
+		}
+	}
+
+	# The receiver sets its own security headers; add transport security for the name.
+	header Strict-Transport-Security "max-age=31536000"
+
+	# No access log of query strings or fragments: share links and invites carry their secret in the
+	# fragment, which never reaches a server, and Caddy logs nothing here unless told to.
+}

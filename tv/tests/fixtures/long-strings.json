@@ -1,0 +1,192 @@
+{
+  "_comment": "Sample data for TV app screenshots and tests only. Long titles and names for layout tests.",
+  "extends": "household-owner",
+  "settings": {
+    "tv.name": "The Upstairs Family Room Television Next To The Window",
+    "cec.wake_and_switch": true,
+    "guest.decision": "ask",
+    "history.enabled": true,
+    "artwork.colors": "artwork",
+    "airplay.enabled": true,
+    "browser.origin": "https://cast.home.example",
+    "setup.done": true
+  },
+  "queue": {
+    "contributors": 3,
+    "paused_reason": null,
+    "items": [
+      {
+        "item_id": "i-violet",
+        "command_id": "c-violet",
+        "status": "queued",
+        "added_at": "2026-12-21T20:30:00Z",
+        "can": [
+          "move",
+          "remove"
+        ],
+        "media": {
+          "type": "music_track",
+          "ref": {
+            "provider": "fixture",
+            "item_id": "violet-hour"
+          },
+          "title": "The Extraordinarily Long-Titled Documentary About Mountain Light, Weather and Patience, Extended Cut",
+          "subtitle": "June Vale · Afterglow",
+          "source": "Music Assistant",
+          "artwork": "fixture:violet-hour.jpg",
+          "duration": 227.0,
+          "live": false
+        },
+        "player": {
+          "id": "couchside",
+          "name": "Couchside"
+        },
+        "sender": {
+          "id": "d-maya",
+          "name": "Maximilian-Alexander Wolfeschlegelsteinhausen",
+          "role": "device"
+        }
+      },
+      {
+        "item_id": "i-coast",
+        "command_id": "c-coast",
+        "status": "queued",
+        "added_at": "2026-12-21T20:41:00Z",
+        "can": [
+          "move",
+          "remove"
+        ],
+        "media": {
+          "type": "youtube_video",
+          "ref": {
+            "video_id": "COASTBYRAIL"
+          },
+          "title": "The Extraordinarily Long-Titled Documentary About Mountain Light, Weather and Patience, Extended Cut",
+          "subtitle": null,
+          "source": "YouTube",
+          "artwork": "fixture:italian-summer-01.jpg",
+          "duration": 1112.0,
+          "live": false
+        },
+        "player": {
+          "id": "vacuumtube",
+          "name": "VacuumTube"
+        },
+        "sender": {
+          "id": "g-jules",
+          "name": "Maximilian-Alexander Wolfeschlegelsteinhausen",
+          "role": "guest"
+        }
+      },
+      {
+        "item_id": "i-blue",
+        "command_id": "c-blue",
+        "status": "queued",
+        "added_at": "2026-12-21T20:41:30Z",
+        "can": [
+          "move",
+          "remove"
+        ],
+        "media": {
+          "type": "file",
+          "ref": {
+            "transfer_id": "t-blue"
+          },
+          "title": "The Extraordinarily Long-Titled Documentary About Mountain Light, Weather and Patience, Extended Cut",
+          "subtitle": null,
+          "source": "Phone",
+          "artwork": "fixture:italian-summer-06.jpg",
+          "duration": 24.0,
+          "live": false
+        },
+        "player": {
+          "id": "direct",
+          "name": "Video player"
+        },
+        "sender": {
+          "id": "d-alex",
+          "name": "Maximilian-Alexander Wolfeschlegelsteinhausen",
+          "role": "device"
+        }
+      }
+    ]
+  },
+  "now_playing": {
+    "item_id": "i-alpine",
+    "command_id": "c-alpine",
+    "status": "playing",
+    "media": {
+      "type": "youtube_video",
+      "ref": {
+        "video_id": "ALPINELIGHT"
+      },
+      "title": "The Extraordinarily Long-Titled Documentary About Mountain Light, Weather and Patience, Extended Cut",
+      "subtitle": "Nature documentary · 2025",
+      "source": "YouTube",
+      "artwork": "fixture:alpine-light.jpg",
+      "duration": 2707.0,
+      "live": false
+    },
+    "player": {
+      "id": "vacuumtube",
+      "name": "VacuumTube"
+    },
+    "sender": {
+      "id": "d-alex",
+      "name": "Alex",
+      "device": "Alex’s Pixel",
+      "role": "device"
+    },
+    "position": 734.0,
+    "position_at": "2026-12-21T20:42:00Z",
+    "duration": 2707.0,
+    "rate": 0.0,
+    "capabilities": [
+      "play",
+      "pause",
+      "seek",
+      "stop"
+    ],
+    "volume": {
+      "mode": "absolute",
+      "level": 0.36,
+      "muted": false,
+      "target": "Living Room TV"
+    },
+    "detail": null
+  },
+  "devices": [
+    {
+      "device_id": "d-alex",
+      "name": "Alex",
+      "device_name": "Alex’s Pixel with a very long device name indeed",
+      "platform": "android",
+      "paired_at": "2026-11-02T18:10:00Z",
+      "last_seen": "2026-12-21T20:42:00Z",
+      "online": true,
+      "permissions": {
+        "interrupt": "play_now",
+        "wake": true,
+        "remote": true,
+        "private_albums": true,
+        "history": true
+      }
+    },
+    {
+      "device_id": "d-maya",
+      "name": "Maya",
+      "device_name": "Maya’s iPhone with a very long device name indeed",
+      "platform": "web",
+      "paired_at": "2026-11-03T09:00:00Z",
+      "last_seen": "2026-12-21T20:30:00Z",
+      "online": true,
+      "permissions": {
+        "interrupt": "ask",
+        "wake": false,
+        "remote": true,
+        "private_albums": false,
+        "history": true
+      }
+    }
+  ]
+}

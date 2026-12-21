@@ -1,3 +1,68 @@
 # Couchloom Cast
 
-Local casting and control for KDE Plasma Bigscreen.
+Local casting and control for KDE Plasma Bigscreen. Share a link, a photo or a file from a phone;
+the television opens it in the right app, at the supplied time, and keeps playing when the phone
+is put down. Everything stays on the home network.
+
+| Part | Folder | What it is |
+|---|---|---|
+| Receiver | [receiver/](receiver/README.md) | `couchloom-castd`, a per-user service: TV identity, pairing, guests, permissions, the queue, history, the phone and browser gateway. It keeps a cast alive when the TV view closes. |
+| Contract | [protocol/](protocol/README.md) | [CONTRACT.md](protocol/CONTRACT.md), the ports the plugins implement, schemas and fixtures. |
+| TV app | [tv/](tv/README.md) | `couchloom-cast`, a KDE Bigscreen UI application (screens T01–T20). |
+| Android | [couchloom-cast-android](https://github.com/Plasma-Bigscreen-Suite/couchloom-cast-android) | Kotlin and Compose app in its own repository; no Google Play services; works on GrapheneOS. |
+| Browser | [web/](web/README.md) | Safari web app and guest page, served by the receiver behind your own HTTPS name. |
+| Apple Shortcut | [shortcuts/](shortcuts/README.md) | `Cast to Couchloom` for the iPhone Share Sheet. |
+| Players and sources | [adapters/](adapters/README.md), [media/](media/README.md) | VacuumTube, Stremio TV, Couchside and Music Assistant, read-only Immich, direct playback with mpv, file transfers, mirroring, optional AirPlay. |
+| Suite glue | [integrations/](integrations/README.md) | Couchloom Remote (CEC, volume, navigation keys), Home Assistant, Glance. Changes in the other suite repositories: [UPSTREAM.md](integrations/UPSTREAM.md). |
+| Packaging | [packaging/](packaging/) | Installer, service unit, launch entry, release files, doctor, [diagnostics](packaging/docs/DIAGNOSTICS.md). |
+
+## Install on a television
+
+Per user, no root. From a checkout:
+
+```sh
+sh packaging/install.sh --source .      # service, TV app, launch entry "Couchloom Cast"
+couchloom-cast-doctor                   # what is missing and what to do about it
+sh packaging/uninstall.sh               # settings and pairings are kept
+```
+
+The TV app needs KDE Bigscreen UI (`org.kde.bigscreen.ui`) at the suite's pinned revision. Where
+the distribution has no package, `packaging/bigscreen-ui/build-private-prefix.sh` builds it
+without root. A missing module never stops the service; the installer says what to do.
+
+A new installation starts private: no phones, no guest invite, no history, AirPlay off, no
+browser access until you give the TV an HTTPS name ([web/docs/DEPLOY.md](web/docs/DEPLOY.md)).
+
+## Phones
+
+- **Android and GrapheneOS**: the app from [couchloom-cast-android](https://github.com/Plasma-Bigscreen-Suite/couchloom-cast-android).
+- **iPhone and iPad**: the web app from the TV's QR code, the Shortcut once you have signed it on
+  an Apple device, or AirPlay where `uxplay` is installed.
+- **Guests**: scan the guest QR; nothing to install.
+
+## Develop and test
+
+Python 3.12, one workspace:
+
+```sh
+uv sync --all-packages --extra test
+uv run pytest receiver/tests protocol/tests adapters/tests media/tests integrations/tests
+uv run pytest tests/e2e                 # the acceptance scenarios against the real receiver
+```
+
+The TV app's tests need Qt, PySide6 and KDE Bigscreen UI (`tv/README.md`); the web tests need
+Node 24 (`web/README.md`). The Android app and its tests live in their own repository.
+What each level of testing may claim is in [docs/TEST-PLAN.md](docs/TEST-PLAN.md); what has
+actually been run, and on what, is in [docs/REPORT.md](docs/REPORT.md) and
+[tests/e2e/MATRIX.md](tests/e2e/MATRIX.md).
+
+## Screens
+
+| Screens | Source index | Pictures |
+|---|---|---|
+| T01–T20 (television) | [tv/docs/SCREENS.md](tv/docs/SCREENS.md) | `tv/docs/screens/`, `tv/docs/compare/` |
+| P01–P24 (browser) | [web/docs/SCREENS.md](web/docs/SCREENS.md) | `web/docs/screens/`, `web/docs/screens/compare/` |
+| P01–P23 (Android) | [couchloom-cast-android](https://github.com/Plasma-Bigscreen-Suite/couchloom-cast-android) | `docs/screens/` in that repository |
+
+The supplied design is in [design/](design/START-HERE.md). Its pictures, names, codes and
+addresses are sample data and are used in fixtures and screenshot tests only.

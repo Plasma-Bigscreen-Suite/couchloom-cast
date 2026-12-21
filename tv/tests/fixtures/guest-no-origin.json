@@ -1,0 +1,32 @@
+{
+  "_comment": "Sample data for TV app screenshots and tests only. T04 without a browser address.",
+  "extends": "household-owner",
+  "guest": {
+    "invite": null,
+    "sessions": []
+  },
+  "receiver": {
+    "state": "ready",
+    "browser_origin": null,
+    "airplay": {
+      "enabled": true,
+      "reachable": true,
+      "name": "Living Room TV"
+    },
+    "cec": {
+      "connected": true,
+      "tv_power": "on",
+      "active_source": true
+    }
+  },
+  "settings": {
+    "tv.name": "Living Room TV",
+    "cec.wake_and_switch": true,
+    "guest.decision": "ask",
+    "history.enabled": true,
+    "artwork.colors": "artwork",
+    "airplay.enabled": true,
+    "browser.origin": null,
+    "setup.done": true
+  }
+}

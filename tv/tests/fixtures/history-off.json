@@ -1,0 +1,15 @@
+{
+  "_comment": "Sample data for TV app screenshots and tests only. Cast history turned off.",
+  "extends": "household-owner",
+  "settings": {
+    "tv.name": "Living Room TV",
+    "cec.wake_and_switch": true,
+    "guest.decision": "ask",
+    "history.enabled": false,
+    "artwork.colors": "artwork",
+    "airplay.enabled": true,
+    "browser.origin": "https://cast.home.example",
+    "setup.done": true
+  },
+  "history": []
+}

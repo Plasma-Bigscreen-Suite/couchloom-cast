@@ -1,0 +1,231 @@
+# Couchloom Cast contract, version 1
+
+The one shared agreement between the receiver, the TV app, the phone and browser clients, the
+playback adapters and the suite integrations. Change it here first, additively, and record the
+change in `protocol/CHANGES.md`. Python types for it live in `protocol/src/couchloom_protocol/`.
+
+Units on every wire and in every Python interface: **seconds** (float) for positions and
+durations, **0..1** for volume, **UTC ISO 8601** (`2026-12-21T20:42:00Z`) for instants. The TV app
+converts seconds to QML milliseconds exactly once, in its model layer.
+
+## 1. Processes and ownership
+
+| Process | Package | Owns |
+|---|---|---|
+| `couchloom-castd` (systemd user service) | `receiver/` | TV identity, pairing, sessions, permissions, the queue, history, command deduplication, the gateway. It keeps running when the TV view closes or another app has focus. |
+| `couchloom-cast` (window, `.desktop` entry) | `tv/` | Every screen T01–T20. It holds no state of its own: it renders the receiver's local snapshot and sends local commands. |
+| in-process plugins of the receiver | `adapters/`, `media/` | Player adapters, resolvers, direct player, transfers, Immich reader, mirror receiver, AirPlay supervisor. Loaded through the ports in `couchloom_protocol.ports`. |
+| suite glue | `integrations/` | Couchloom Remote (CEC, volume, allow-listed navigation), Home Assistant, Glance. Also ports. |
+
+Paths: config `~/.config/couchloom-cast/`, state `~/.local/share/couchloom-cast/`, runtime
+`$XDG_RUNTIME_DIR/couchloom-cast/` (0700), temporary media `~/.cache/couchloom-cast/transfers/`.
+All honour the `XDG_*` variables so tests run in private directories.
+
+## 2. Listeners
+
+| Listener | Default | For | Auth |
+|---|---|---|---|
+| Native TLS | `0.0.0.0:8771`, the TV's own long-lived identity certificate (self-signed, Ed25519/P-256) | Android app | Certificate pin (SPKI SHA-256, base64url) learned at pairing, then bearer device token |
+| Browser upstream | `127.0.0.1:8772` plain HTTP, only reachable through the owner's reverse proxy | Safari web app, guests, Shortcut handoff | `browser_origin` must be configured; exact `Origin`/`Host` match, `Secure; HttpOnly; SameSite=Strict` cookie, CSRF header |
+| Local UI | Unix socket `$XDG_RUNTIME_DIR/couchloom-cast/ui.sock` (0600) | TV app, integrations, tests | Same Unix user |
+
+Both network listeners serve the same `/api/v1` routes through one authorization layer.
+With no `browser_origin` configured, the browser listener serves only a page that says how to
+enable browser pairing; nothing is ever served that asks a person to bypass a certificate warning.
+The bridge's bearer token and the Immich, Music Assistant and Home Assistant credentials never leave the receiver.
+
+Discovery: mDNS `_couchloom-cast._tcp`, TXT `tv_id`, `name`, `protocol=1`, `fp=<first 16 chars of the pin>`. Never a secret.
+
+## 3. Identities and roles
+
+`tv_id`: UUID, persisted, independent of address and name. `device_id`: UUID per paired phone or browser. Guests get a `guest_id` per invite session.
+
+| Role | Gets |
+|---|---|
+| `owner` | Local UI socket only. Everything. |
+| `device` | A paired phone or browser. Permissions per device: `interrupt` (`play_now`, `ask`, `queue_only`, `block`; new devices start at `ask`), `wake`, `remote`, `private_albums`, `history`. A device can never change its own permissions. |
+| `guest` | One TV, until the invite ends. May resolve, queue, ask to play now, see the queue (titles and first names only), manage its own pending items. Nothing else. |
+
+Every route checks the role and permission on the receiver. Errors use
+`{"ok": false, "error": {"code", "message"}}` with codes: `invalid_request`, `unauthorized`,
+`forbidden`, `not_found`, `conflict`, `stale_revision`, `rate_limited`, `expired`, `unavailable`,
+`unsupported`, `too_large`, `internal`.
+
+## 4. Pairing and guests
+
+- `GET /api/v1/info` (no auth): `{"protocol":1,"tv_id","name","version","pairing":"available"|"closed","browser_origin":string|null,"pin":string}`.
+- The TV (T03) asks the receiver for a pairing offer: an 8-character code from `23456789ABCDEFGHJKMNPQRSTVWXYZ` shown as `7KQ4-MXD2`, valid 5 minutes, one use, withdrawn after 5 wrong tries, replaced by **New code**. The QR carries `https://<origin or tv address>/pair#v=1&tv=<tv_id>&pin=<pin>&o=<one-time offer token>`; the fragment never reaches a server log.
+- `POST /api/v1/pair/start` `{"device_name","platform":"android"|"ios"|"web","code"|"offer","client_nonce"}` → `{"pairing_id","confirm_code","expires_at"}`. `confirm_code` equals the code on the TV; for a code typed after discovery it is bound to the TLS session's pin so a relay shows a different value. T17 shows device name and code; nothing is granted without **Allow pairing**; timeout is a decline.
+- `GET /api/v1/pair/{pairing_id}` (long poll ≤25 s) → `{"state":"pending"|"approved"|"declined"|"expired"|"canceled", "device_id"?, "token"?}`. The token is returned once (native) or set as the cookie (browser). `POST /api/v1/pair/{pairing_id}/cancel`.
+- Rate limit: 20 pairing attempts a minute per address, 32 paired devices.
+- Guests: the TV (T04) creates an invite (default 2 hours, **Add 30 minutes**, **End access**). QR: `https://<browser_origin>/g#i=<invite token>`. `POST /api/v1/guest/join` `{"invite","name"}` → cookie session `{"guest_id","expires_at"}`. Ending or expiry closes the sessions, expires their pending requests and rotates the invite.
+- `GET /api/v1/session` → `{"role","device_id"|"guest_id","name","permissions":{...},"private_session":bool,"csrf":string}`. `DELETE /api/v1/session` signs out.
+
+## 5. Media, commands and results
+
+```jsonc
+// Media: what is to be shown. `ref` is typed and safe to persist; never a signed URL or a path.
+{"type": "youtube_video",            // youtube_video | youtube_playlist | youtube_live | movie | series | episode
+                                      // | music_track | music_album | music_playlist | immich_assets | immich_album
+                                      // | file | stream | webpage | mirror
+ "ref": {"video_id": "…"},           // per type, see couchloom_protocol.media
+ "title": "Alpine Light", "subtitle": "Nature documentary", "source": "YouTube",
+ "artwork": "/api/v1/art/9f…",       // opaque, receiver-served, permission-checked; null when none
+ "duration": 2707.0,                  // null when unknown
+ "live": false}
+```
+
+`POST /api/v1/resolve` `{"input":{"kind":"url","url"}|{"kind":"immich","album_id"?,"asset_ids":[…],"start_index"?,"live"?}|{"kind":"transfer","transfer_id"}|{"kind":"mirror"}|{"kind":"history","history_id"}}`
+→ `{"preview_id","candidates":[{"media":Media,"start_time":734.0|null,"start_time_source":"link"|null,"players":[{"id","name","verified":bool,"default":bool,"note"?}],"actions":["play_now"|"ask"|"queue"],"notes":[…]}],"ambiguous":bool,"problem":{"code","message","alternatives":[…]}|null}`.
+Resolving never starts playback and never changes the TV. `problem.code`: `sign_in_required`, `drm`, `unsupported_media`, `expired`, `invalid_url`, `blocked_address`, `no_match`, `provider_unavailable`, `player_missing`.
+
+`POST /api/v1/commands`
+`{"command_id": uuid (client-made, stable across retries), "tv_id", "preview_id", "candidate": 0, "action": "play_now"|"ask"|"queue", "player": id|null, "start_time": seconds|null, "remember_player": bool, "private": bool}`
+→ `{"command_id","status","item_id"|null,"request_id"|null,"revision"}`.
+
+- The sender is taken from the authenticated session, never from the body. A wrong `tv_id` is `conflict`.
+- The same `command_id` always returns the first outcome; a different body with the same id is `conflict`. Deduplication is in the receiver's store and survives reconnects and receiver restarts.
+- `GET /api/v1/commands/{command_id}` reconciles an uncertain result. `POST /api/v1/commands/{command_id}/cancel`. `POST /api/v1/commands/{command_id}/queue` turns a pending ask into a queue item atomically: exactly one of approve, decline, cancel, expire and to-queue wins.
+
+Statuses (distinct, never merged): `queued`, `awaiting_approval`, `opening`, `ready`, `playing`,
+`paused`, `ended`, `declined`, `expired`, `canceled`, `failed`. `ready` means the adapter
+observed the app showing the item (for example Stremio details) without confirmed playback;
+`playing` needs an observed player state for the same item. A status carries
+`"detail": {"code","message","player"?}` when there is something to say.
+
+## 6. Snapshot and events
+
+`GET /api/v1/state` and the first message of `GET /api/v1/events` (WebSocket) give a snapshot
+tailored to the viewer (guests and devices without a permission get redacted fields, private
+sessions show as `{"private": true}` to everyone else). See `protocol/fixtures/*.json`.
+
+```jsonc
+{"type":"snapshot","protocol":1,"session_id":"…","revision":412,
+ "tv":{"id","name","version"},
+ "receiver":{"state":"ready"|"starting"|"degraded","browser_origin":…,"airplay":{"enabled":false,"reachable":false,"name":…},"cec":{"connected":bool,"tv_power":"on"|"standby"|"unknown","active_source":bool}},
+ "now_playing": null | {"item_id","command_id","status","media":Media,"player":{"id","name"},"sender":{"id","name","role"},
+     "position":734.0,"position_at":"…Z","duration":2707.0,"rate":1.0,"capabilities":["play","pause","seek","stop","next","previous","captions","shuffle","repeat"],
+     "volume":{"mode":"absolute"|"step"|"none","level":0.36|null,"muted":false,"target":"Living Room speaker"},"detail":…},
+ "queue":{"items":[{"item_id","command_id","status":"queued","media":Media,"player":…,"sender":…,"added_at","can":["move","remove","retry"]}],"contributors":3,"paused_reason":null|"awaiting_person"|"player_unavailable"},
+ "requests":[{"request_id","command_id","sender":…,"media":Media,"will_pause":"Alpine Light"|null,"expires_at","default_action":"queue"}],
+ "photos": null | {"album":{"id","title","count"},"items":[{"asset_id","kind":"photo"|"video","duration":…,"thumb":"/api/v1/art/…","location":…}],"index":3,"playing":true,"options":{"duration":8,"transition":"crossfade","loop":true,"fit":"fit","live":false}},
+ "mirror": null | {"mirror_id","sender":…,"kind":"webrtc"|"airplay","state":"connecting"|"live","width","height"},
+ "transfers":[{"transfer_id","name","size","received","state":"receiving"|"validating"|"ready"|"failed"|"canceled"}],
+ "you":{"role","id","name","permissions":…,"private_session":false}}
+```
+
+After the snapshot the socket sends `{"type":"event","revision":n,"event":"…","data":{…}}` with
+strictly increasing revisions per `session_id`: `now_playing`, `queue`, `request`, `command`
+(`{"command_id","status","detail"}`), `photos`, `mirror`, `transfer`, `receiver`, `permissions`,
+`revoked`. A client that sees a gap, a new `session_id` or a reconnect takes a new snapshot.
+Position is not streamed; clients interpolate from `position`, `position_at` and `rate`.
+
+## 7. Queue, control, remote
+
+- `POST /api/v1/queue/move` `{"item_id","before": item_id|null,"base_revision"}` → `stale_revision` returns the current queue. `DELETE /api/v1/queue/{item_id}`, `POST /api/v1/queue/skip`, `POST /api/v1/queue/{item_id}/retry`, `POST /api/v1/queue/clear`. Guests: only their own `queued` items.
+- `POST /api/v1/control` `{"command_id","action":"play"|"pause"|"stop"|"seek"|"seek_by"|"next"|"previous"|"volume_set"|"volume_up"|"volume_down"|"mute"|"unmute"|"captions"|"shuffle"|"repeat","value"?,"item_id"}`. Rejected with `unsupported` unless listed in `now_playing.capabilities` / `volume.mode`; `item_id` must be the current item (no seek on something that replaced it).
+- `POST /api/v1/remote` `{"key":"up"|"down"|"left"|"right"|"ok"|"back"|"home"}` (permission `remote`; closed list). `POST /api/v1/remote/text` `{"text"}` only while the receiver reports a focused, authorized text field. `POST /api/v1/remote/power` `{"on":bool}` (permission `wake` for on).
+- Photos: `POST /api/v1/photos/control` `{"action":"next"|"previous"|"goto"|"play"|"pause"|"options","index"?,"options"?}`. `GET /api/v1/immich/albums`, `GET /api/v1/immich/albums/{id}` (permission `private_albums`), thumbnails only through `/api/v1/art/`.
+- Transfers: `POST /api/v1/transfers` `{"name","size","mime"}` → `{"transfer_id","chunk"}`; `PUT /api/v1/transfers/{id}?offset=n` (raw bytes, bounded); `DELETE /api/v1/transfers/{id}`. Size cap and free-space check on the receiver; files are removed on cancel, expiry, session end and at start-up after a crash.
+- Mirror: `POST /api/v1/mirror` `{"command_id"}` → `{"mirror_id","ice":[]}` then signalling messages `{"type":"mirror_signal","mirror_id","sdp"|"candidate"}` on the events socket (authenticated, same session). `DELETE /api/v1/mirror/{id}`.
+- History (opt-in on T16): `GET /api/v1/history`, `DELETE /api/v1/history/{id}`, `DELETE /api/v1/history`, `PUT /api/v1/session/private` `{"private":bool}`. History rows hold Media `ref`s only.
+- Devices: `GET /api/v1/players?type=…`, `PUT /api/v1/players/default` `{"type","player"}` (only with `remember_player` consent and the permission to configure).
+
+## 8. Local UI socket
+
+Newline-delimited JSON, one object per line, both directions, on `ui.sock`. The receiver sends
+the owner snapshot on connect and then the same events plus owner-only ones
+(`pairing_request`, `pairing_offer`, `guest_invite`, `settings`, `surface`). The TV app sends
+`{"id","command",…}` and gets `{"id","ok","result"|"error"}`:
+
+`pairing.offer`, `pairing.cancel`, `pairing.decide {pairing_id, allow}`, `guest.open`,
+`guest.extend`, `guest.end`, `request.decide {request_id, decision: "play_now"|"queue"|"decline"}`,
+`match.choose {command_id, candidate}`/`match.cancel`, `queue.*`, `control.*`, `photos.*`,
+`mirror.stop`, `recovery.choose`, `settings.get`, `settings.set {key, value}`,
+`devices.list`, `devices.set_permission`, `devices.revoke`, `connections.list`,
+`connections.test {id}`, `connections.configure`, `connections.disconnect`, `players.list`,
+`players.set_default`, `players.reset`, `history.*`, `tv.rename`.
+
+`surface` events tell the TV app which decision surface to raise over another app
+(`incoming_cast` T05, `pairing_request` T17, `match` T08, `recovery` T20, `mirror` T12). The
+receiver starts the TV app with a fixed command when none is connected, and restores the
+previous app's focus through the bridge when the surface closes.
+
+Settings keys (per TV): `tv.name`, `cec.wake_and_switch` (false), `guest.decision`
+(`ask`|`queue_only`|`block`), `history.enabled` (false), `artwork.colors` (`artwork`|`theme`),
+`airplay.enabled` (false), `browser.origin` (null), `setup.done` (false).
+
+## 9. Fresh install
+
+Private access, public invites, history and AirPlay are off; no devices; no queue; `setup.done`
+false so the TV app opens T01. Sample titles, rooms, codes and pictures exist only in
+`protocol/fixtures/` and are loaded only with `couchloom-castd --fixture <name>` (refused
+unless `COUCHLOOM_CAST_TEST=1`).
+
+## 10. Additions (2026-12-21)
+
+Additive; logged in `CHANGES.md`. Each shape has a schema in `couchloom_protocol.schemas` and a
+fixture in `fixtures/responses/` (`{"_comment","_schema","value"}`; `value` validates against
+`_schema`).
+
+- **Pin.** The pin is the SHA-256 of the certificate's SubjectPublicKeyInfo (DER) in unpadded
+  base64url: always **43 characters** (`[A-Za-z0-9_-]{43}`). mDNS `fp` is its first 16.
+- **Text input.** Snapshots for the TV (`owner`) and phones (`device`) carry
+  `text_input {"focused": bool, "authorized": bool, "label": string|null}`; guests never get it.
+  `focused`: a text field has focus on the TV now (checked about once a second while a phone or
+  the TV is connected). `authorized`: this viewer may type (`remote` permission). `label` is
+  null in version 1. Changes arrive as the event `text_input` with the same object.
+  `POST /api/v1/remote/text` still answers `409 conflict` when nothing is focused.
+- **Responses** (bodies are the object itself; schema names in brackets):
+  `POST /api/v1/resolve` [`resolved`] as in section 5, fixture `resolve.json`;
+  `GET /api/v1/immich/albums` [`immich_albums`] `{"albums":[{"id","title","count"}]}`;
+  `GET /api/v1/immich/albums/{id}` [`immich_album`] `{"album":{"id","title","count"},"items":[{"asset_id","kind":"photo"|"video","duration","thumb","location"}]}`
+  (`thumb` is a receiver `/api/v1/art/…` path); both need `private_albums`.
+  `GET /api/v1/players[?type=<media type>]` [`players`]
+  `{"players":[{"id","name","installed","reachable","media_types":[…],"verified","note","default_for":[…]}],"defaults":{"<media type>":"<player id>"|null}}`.
+  `GET /api/v1/history` [`history`] `{"enabled":bool,"items":[row…]}`.
+- **Stale revision.** `409` [`stale_revision`]
+  `{"ok":false,"error":{"code":"stale_revision","message"},"queue":Queue,"revision":int}`: the
+  latest queue as this caller may see it sits at the top level next to `error`, with the
+  snapshot revision it belongs to. Apply it, then retry with that `queue.revision` as `base_revision`.
+- **Mirroring signals.** The phone always makes the offer. Phone → TV on the events socket:
+  `{"type":"mirror_signal","mirror_id","sdp":{"type":"offer","sdp"}}`, then optional
+  `{"type":"mirror_signal","mirror_id","candidate":{"candidate","sdpMid"?,"sdpMLineIndex"?}|null}`
+  (`null` = end of candidates). TV → phone [`mirror_signal_out`]: one
+  `{"type":"mirror_signal","mirror_id","sdp":{"type":"answer","sdp"}}` that already carries the
+  TV's host candidates (the TV does not trickle; other implementations may send `candidate`
+  messages in the same shape). Only LAN host candidates are used. State is reported through the
+  `mirror` block (`connecting` → `live` → gone). Without WebRTC support on the TV,
+  `POST /api/v1/mirror` answers `503 unavailable` with a plain message.
+- **History for phones.** Device snapshots never carry `history`; phones read
+  `GET /api/v1/history` (only their own rows; the `history` permission is required). The `history`
+  event `{"changed":true}` goes to the TV only. Fixture `snapshot-device.json` is a phone's view.
+- **Photos kept by the player.** When the `immich_viewer` player keeps the slideshow itself, the
+  `photos` block mirrors it; `POST /api/v1/photos/control` behaves the same.
+- **Substitute matches.** A candidate found on a different music service than the link carries
+  a note to that effect and makes the preview `ambiguous`: it is shown as a match on the TV and
+  never played without a person choosing it.
+- `immich_album` refs may carry `asset_ids` (a partial selection, never `live`).
+- **Info additions.** `GET /api/v1/info` (no sign-in) [`info`] also carries:
+  `shortcut_url` (the owner's link to the signed Cast to Couchloom Shortcut, exactly
+  `https://www.icloud.com/shortcuts/<32 hex>`, from the TV setting `shortcut.url`; null until set),
+  `artwork` (always null in version 1: this answer needs no sign-in, so it never shows what is
+  playing), `android_apk` (`{"version","sha256","size","url","signer_sha256"?,"min_android"?,"package"?}`
+  with `url` = `/downloads/<file>.apk` on the browser origin, or null when the TV offers no APK)
+  and `airplay` (`{"enabled","reachable","name"}`; `name` is null while AirPlay is off).
+  Fixture `responses/info.json`.
+- **Web app.** The browser listener serves the web app (`web/src`, installed under
+  `share/couchloom-cast/web`) at `/` once `browser.origin` is set; before that every path answers
+  the "browser pairing is not set up" page. The app's routes (`APP_PATHS` in `web/src/js/routes.js`)
+  fall back to `index.html`; other unknown paths, `/api/…` and `/downloads/…` never fall back (404).
+  Headers are the ones in `web/README.md`, with `Cache-Control: no-cache` (revalidated) on every
+  static file and `Service-Worker-Allowed: /` on `/sw.js`. `/downloads/<file>.apk` exists only
+  when an APK is configured. **The native TLS listener serves no pages and no downloads**: a
+  browser there would meet the TV's self-signed certificate. The TV's Android-setup QR (P01) must
+  point at `<browser_origin>/setup` (and the APK at `<browser_origin>/downloads/…`); without a
+  browser origin or without an APK, P01 says the download is not offered by this TV.
+- **Local socket additions.** `integration.submit` (Home Assistant through `integrations/`; sender
+  role `integration`), `art.get {path}` → `{mime, size, data(base64)}`, `history.replay
+  {history_id, action?}`. The TV app is launched as `couchloom-cast --surface <kind>`.
+- **Music destination.** `OpenRequest.room` is null for this TV's own music player; a name only
+  for a specifically configured destination.

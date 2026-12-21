@@ -1,0 +1,47 @@
+{
+  "_comment": "Sample data for TV app screenshots and tests only. T06 with a live stream: no seeking.",
+  "extends": "household-owner",
+  "now_playing": {
+    "item_id": "i-alpine",
+    "command_id": "c-alpine",
+    "status": "playing",
+    "media": {
+      "type": "video",
+      "ref": {
+        "url": "https://media.home.example/alpine-light.mp4"
+      },
+      "title": "Harbour camera",
+      "subtitle": "Live stream",
+      "source": "Website link",
+      "artwork": "fixture:alpine-light.jpg",
+      "duration": null,
+      "live": true
+    },
+    "player": {
+      "id": "direct",
+      "name": "Video player"
+    },
+    "sender": {
+      "id": "d-alex",
+      "name": "Alex",
+      "device": "Alex’s Pixel",
+      "role": "device"
+    },
+    "position": null,
+    "position_at": "2026-12-21T20:42:00Z",
+    "duration": null,
+    "rate": 1.0,
+    "capabilities": [
+      "play",
+      "pause",
+      "stop"
+    ],
+    "volume": {
+      "mode": "absolute",
+      "level": 0.36,
+      "muted": false,
+      "target": "Living Room TV"
+    },
+    "detail": null
+  }
+}

@@ -1,0 +1,54 @@
+# Couchloom Cast: a uv workspace of the Python packages, so one lock pins every dependency for CI,
+# the release script and the e2e suite alike. The packages keep their own pyproject.toml and
+# versions; this file publishes nothing.
+#
+#   uv sync --all-packages --extra test     # one .venv with every package, editable
+#   uv run pytest tests/e2e                 # the acceptance scenarios (tests/e2e/conftest.py)
+
+[project]
+name = "couchloom-cast-workspace"
+version = "0.0.0"
+description = "Couchloom Cast: the workspace of its Python packages (not published)"
+requires-python = ">=3.12,<3.13"  # the TV runs Python 3.12
+dependencies = [
+    "couchloom-protocol",
+    "couchloom-receiver",
+    "couchloom-media",
+    "couchloom-adapters",
+    "couchloom-integrations",
+]
+
+[project.optional-dependencies]
+test = [
+    "pytest>=8",
+    "pytest-asyncio>=0.24",
+    "pytest-aiohttp>=1.0",
+    "pytest-cov>=6",
+    "ruff==0.17.6",
+]
+
+[tool.uv]
+package = false
+
+[tool.uv.workspace]
+members = ["protocol", "receiver", "media", "adapters", "integrations"]
+
+[tool.uv.sources]
+couchloom-protocol = { workspace = true }
+couchloom-receiver = { workspace = true }
+couchloom-media = { workspace = true }
+couchloom-adapters = { workspace = true }
+couchloom-integrations = { workspace = true }
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+# dbus-next 0.2.3 on Python 3.13+; the TV runs 3.12.
+filterwarnings = ["ignore:.typing.no_type_check_decorator. is deprecated:DeprecationWarning"]
+
+[tool.ruff]
+line-length = 110
+extend-exclude = ["web", "android", "shortcuts", "design", "docs"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "ASYNC"]

@@ -1,0 +1,450 @@
+"""Ports: the small interfaces the receiver core calls and the adapters implement.
+
+The receiver (receiver/) depends only on this module, never on adapters/, media/ or
+integrations/ directly. Those packages register implementations through the entry point group
+``couchloom_cast.plugins`` (a callable ``register(registry: Registry) -> None``).
+
+Units: seconds (float) for time, 0..1 for volume, timezone-aware UTC datetimes for instants.
+Every method is cancellable and must bound its own waiting; none may raise for an ordinary
+failure: return the result type with ``ok=False`` and a code from ``PROBLEM_CODES``.
+"""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Protocol, runtime_checkable
+
+MEDIA_TYPES = (
+    "youtube_video",
+    "youtube_playlist",
+    "youtube_live",
+    "movie",
+    "series",
+    "episode",
+    "music_track",
+    "music_album",
+    "music_playlist",
+    "immich_assets",
+    "immich_album",
+    "file",
+    "stream",
+    "webpage",
+    "mirror",
+)
+
+STATUSES = (
+    "queued",
+    "awaiting_approval",
+    "opening",
+    "ready",
+    "playing",
+    "paused",
+    "ended",
+    "declined",
+    "expired",
+    "canceled",
+    "failed",
+)
+TERMINAL_STATUSES = ("ended", "declined", "expired", "canceled", "failed")
+
+CAPABILITIES = ("play", "pause", "seek", "stop", "next", "previous", "captions", "shuffle", "repeat")
+VOLUME_MODES = ("absolute", "step", "none")
+
+PROBLEM_CODES = (
+    "sign_in_required",
+    "drm",
+    "unsupported_media",
+    "expired",
+    "invalid_url",
+    "blocked_address",
+    "no_match",
+    "provider_unavailable",
+    "player_missing",
+    "player_unreachable",
+    "not_ready",
+    "timeout",
+    "wrong_item",
+    "unsupported",
+    "no_space",
+    "too_large",
+    "canceled",
+    "internal",
+)
+
+
+@dataclass(frozen=True, slots=True)
+class Media:
+    """What is to be shown. ``ref`` is typed per ``type`` and safe to persist."""
+
+    type: str
+    ref: Mapping[str, Any]
+    title: str | None = None
+    subtitle: str | None = None
+    source: str | None = None
+    artwork_url: str | None = None  # upstream URL; the receiver proxies it as /api/v1/art/<opaque>
+    duration: float | None = None
+    live: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class Problem:
+    code: str
+    message: str
+    alternatives: Sequence[str] = ()  # e.g. ("find_in_stremio", "mirror", "choose_player")
+
+
+@dataclass(frozen=True, slots=True)
+class Candidate:
+    media: Media
+    start_time: float | None = None  # only from the link or a verified saved position
+    start_time_source: str | None = None  # "link" | "saved" | None
+    player_ids: Sequence[str] = ()  # compatible players, best first
+    notes: Sequence[str] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class Resolution:
+    candidates: Sequence[Candidate] = ()
+    ambiguous: bool = False  # more than one candidate and a person must choose (T08)
+    problem: Problem | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class PlayerInfo:
+    id: str  # "vacuumtube" | "stremio" | "couchside" | "direct" | "immich_viewer" | "browser" | ...
+    name: str
+    installed: bool
+    reachable: bool
+    media_types: Sequence[str]
+    verified_playback: bool = True  # False: it can only open a page (P23 "page opener")
+    note: str | None = None  # why it is missing or limited, in plain words
+
+
+@dataclass(frozen=True, slots=True)
+class Volume:
+    mode: str = "none"
+    level: float | None = None
+    muted: bool | None = None
+    target: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class PlaybackState:
+    """What the adapter observed. ``item_key`` identifies the content actually in the player."""
+
+    status: str  # one of STATUSES the adapter can observe: opening, ready, playing, paused, ended, failed
+    item_key: str | None  # e.g. the real YouTube video id; compared with the request before seek/report
+    position: float | None = None
+    position_at: datetime | None = None
+    duration: float | None = None
+    rate: float = 1.0
+    live: bool = False
+    capabilities: Sequence[str] = ()
+    volume: Volume = field(default_factory=Volume)
+    title: str | None = None
+    subtitle: str | None = None
+    artwork_url: str | None = None
+    problem: Problem | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class OpenRequest:
+    command_id: str  # reuse as the adapter's idempotency key: the same id never opens twice
+    media: Media
+    start_time: float | None = None
+    # None (or ""): this TV's own music destination (the Music Assistant player configured for this
+    # TV, by default its Sendspin player). A name is set only when a request targets a specifically
+    # configured destination; the receiver never passes the TV's display name here (2026-12-21).
+    room: str | None = None
+    local_path: Path | None = None  # for type "file": the managed temporary file
+
+
+@dataclass(frozen=True, slots=True)
+class OpenResult:
+    ok: bool
+    status: str = "failed"  # "opening" | "ready" | "playing" | "failed"
+    item_key: str | None = None
+    problem: Problem | None = None
+    uncertain: bool = False  # the adapter does not know whether the app acted; reconcile, do not resend
+
+
+@dataclass(frozen=True, slots=True)
+class ControlResult:
+    ok: bool
+    problem: Problem | None = None
+
+
+StateListener = Callable[[str, PlaybackState | None], None]  # (player_id, state)
+
+
+@runtime_checkable
+class PlayerAdapter(Protocol):
+    id: str
+
+    async def info(self) -> PlayerInfo: ...
+    async def open(self, request: OpenRequest) -> OpenResult: ...
+    async def control(
+        self, action: str, value: float | bool | str | None, item_key: str | None
+    ) -> ControlResult:
+        """``action`` is a capability, or volume_set/volume_up/volume_down/mute/unmute.
+
+        Must fail with ``wrong_item`` when ``item_key`` is given and is not what is playing.
+        """
+        ...
+
+    async def state(self) -> PlaybackState | None: ...
+    def subscribe(self, listener: StateListener) -> Callable[[], None]: ...
+    async def focus(self) -> ControlResult: ...
+    async def close(self) -> None: ...
+
+
+@runtime_checkable
+class Resolver(Protocol):
+    """Turns one input into candidates. Never starts playback, never focuses an app."""
+
+    id: str
+
+    def claims(self, url: str) -> bool: ...
+    async def resolve(self, url: str, *, room: str | None) -> Resolution:
+        """``room`` as in ``OpenRequest.room``: None means this TV's own destination."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class FetchResult:
+    ok: bool
+    status: int = 0
+    content_type: str | None = None
+    final_url: str | None = None
+    body: bytes = b""
+    problem: Problem | None = None
+
+
+@runtime_checkable
+class SafeFetcher(Protocol):
+    """The only way a resolver or the direct player may reach the network.
+
+    Refuses loopback, link-local, private and otherwise non-public addresses (after DNS, on
+    every redirect, pinning the connection to the checked address), non-HTTP(S) schemes,
+    credentials in URLs, and bodies over ``max_bytes``. Owner-configured local services are
+    reached through their own scoped adapter, never through this.
+    """
+
+    async def fetch(
+        self,
+        url: str,
+        *,
+        method: str = "GET",
+        max_bytes: int = 1_048_576,
+        headers: Mapping[str, str] | None = None,
+        truncate: bool = False,  # added: return the first max_bytes instead of failing too_large
+    ) -> FetchResult: ...
+    async def check(self, url: str) -> Problem | None: ...
+
+
+@dataclass(frozen=True, slots=True)
+class PhotoItem:
+    asset_id: str
+    kind: str  # "photo" | "video"
+    duration: float | None = None
+    location: str | None = None
+    width: int | None = None
+    height: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class PhotoAlbum:
+    id: str
+    title: str
+    count: int
+
+
+@runtime_checkable
+class PhotoSource(Protocol):
+    """Read-only by construction: the interface has no method that writes, and the
+    implementation's HTTP layer must refuse every verb but GET (and the documented read-only
+    POST searches), which the network tests assert."""
+
+    async def status(self) -> ControlResult: ...
+    async def albums(self) -> Sequence[PhotoAlbum]: ...
+    async def album_items(self, album_id: str) -> Sequence[PhotoItem]: ...
+    async def items(self, asset_ids: Sequence[str]) -> Sequence[PhotoItem]: ...
+    async def thumbnail(self, asset_id: str) -> tuple[bytes, str] | None: ...
+    async def original(self, asset_id: str) -> AsyncIterator[bytes]: ...
+
+
+@dataclass(frozen=True, slots=True)
+class TransferInfo:
+    transfer_id: str
+    name: str
+    size: int
+    received: int
+    state: str  # receiving | validating | ready | failed | canceled
+    mime: str | None = None
+    path: Path | None = None
+    problem: Problem | None = None
+
+
+@runtime_checkable
+class TransferStore(Protocol):
+    async def create(self, owner: str, name: str, size: int, mime: str | None) -> TransferInfo: ...
+    async def write(self, transfer_id: str, offset: int, data: bytes) -> TransferInfo: ...
+    async def finish(self, transfer_id: str) -> TransferInfo: ...  # validates the real content
+    async def cancel(self, transfer_id: str) -> None: ...
+    async def release(self, transfer_id: str) -> None: ...  # playback/queue no longer needs it
+    async def cleanup(self, *, startup: bool = False) -> int: ...  # returns files removed
+    async def get(self, transfer_id: str) -> TransferInfo | None: ...
+
+
+@runtime_checkable
+class TransferLifetimes(Protocol):
+    """Optional extra of a ``TransferStore`` (added 2026-12-21). The receiver calls these when
+    present; either may be a plain or an ``async`` method."""
+
+    def end_owner(self, owner: str) -> Any: ...  # the session ended: drop everything it sent
+    def extend(self, transfer_id: str, seconds: float) -> Any: ...  # a queued file must outlive its lifetime
+
+
+@dataclass(frozen=True, slots=True)
+class RoomState:
+    cec_connected: bool = False
+    tv_power: str = "unknown"  # on | standby | unknown
+    active_source: bool = False
+    volume: Volume = field(default_factory=Volume)
+
+
+@runtime_checkable
+class RoomControl(Protocol):
+    """Couchloom Remote (org.bigscreen.Remote). Wake only when asked by the core, which has
+    already checked approval, permission and the TV setting."""
+
+    async def state(self) -> RoomState: ...
+    async def wake_and_select(self) -> ControlResult: ...  # bounded retries; no-op when already on and active
+    async def power_off(self) -> ControlResult: ...
+    async def volume(self, action: str, value: float | None = None) -> ControlResult: ...
+    async def key(self, key: str) -> ControlResult: ...  # closed list: up down left right ok back home
+    async def text(self, text: str) -> ControlResult: ...  # only with a focused, authorized text field
+    async def text_entry_active(self) -> bool: ...
+
+
+@runtime_checkable
+class MirrorReceiver(Protocol):
+    async def start(
+        self, mirror_id: str, send_signal: Callable[[dict], Awaitable[None]]
+    ) -> ControlResult: ...
+    async def signal(self, mirror_id: str, message: dict) -> None: ...
+    async def stop(self, mirror_id: str) -> None: ...
+
+
+@dataclass(frozen=True, slots=True)
+class MirrorState:
+    """Added 2026-12-21."""
+
+    mirror_id: str
+    state: str  # connecting | live | ended | failed
+    width: int | None = None
+    height: int | None = None
+    audio: str = "none"  # none | unsupported
+    problem: Problem | None = None
+
+
+@runtime_checkable
+class MirrorStateSource(Protocol):
+    """Optional extra of a ``MirrorReceiver`` (added 2026-12-21). When present the receiver
+    subscribes at start; ``send_signal({"state": ...})`` keeps working as well."""
+
+    def state(self, mirror_id: str) -> MirrorState | None: ...
+    def subscribe(self, listener: Callable[[MirrorState], None]) -> Callable[[], None]: ...
+
+
+@runtime_checkable
+class SlideshowSession(Protocol):
+    """The ``immich_viewer`` adapter's slideshow (added 2026-12-21)."""
+
+    listeners: list[Callable[[Any], None]]  # called with the session after every change
+
+    def snapshot(self) -> Mapping[str, Any]: ...  # the contract ``photos`` block without ``thumb``
+
+
+@runtime_checkable
+class SlideshowPlayer(Protocol):
+    """Optional extra of the ``immich_viewer`` player (added 2026-12-21). When present the
+    adapter keeps the slideshow (clock, order, live album) and the receiver mirrors
+    ``session.snapshot()`` into the ``photos`` block; ``control`` takes next, previous, goto
+    (value = index), play, pause and stop; options go through ``set_options``."""
+
+    session: SlideshowSession | None
+    on_session: list[Callable[[SlideshowSession | None], None]]
+
+    def set_options(self, **options: Any) -> ControlResult: ...
+
+
+@runtime_checkable
+class SurfaceCoordinator(Protocol):
+    """Focus guard and restore around the TV app's decision surfaces (added 2026-12-21;
+    ``integrations/README.md``). The receiver awaits ``opening(kind)`` before it emits the
+    ``surface`` event that opens a surface, keeps one ticket per open surface, and after the
+    closing event calls ``closed(ticket, restore_focus=...)``: True only when the last surface of
+    a stack closes without starting something (the stack's first ticket, which remembers the app
+    that was in front, is closed last); False after Play now, a chosen match or a recovery that
+    opens something. When the TV app disconnects with surfaces open, every ticket is closed and
+    the first restores the focus; at shutdown ``close_all()`` ends the guards without moving it."""
+
+    async def opening(self, surface: str) -> Any: ...  # a ticket; kinds as in SURFACES
+    async def closed(self, ticket: Any, *, restore_focus: bool = True) -> None: ...
+    async def close_all(self) -> None: ...
+
+
+@dataclass(frozen=True, slots=True)
+class ServiceStatus:
+    id: str  # immich | music_assistant | home_assistant | airplay
+    name: str
+    state: str  # connected | off | error | not_configured | unsupported
+    detail: str | None = None  # never a credential
+
+
+@runtime_checkable
+class Connection(Protocol):
+    id: str
+
+    async def status(self) -> ServiceStatus: ...
+    async def test(self) -> ServiceStatus: ...
+    async def configure(self, values: Mapping[str, str]) -> ServiceStatus: ...
+    async def disconnect(self) -> ServiceStatus: ...
+    def describe(
+        self,
+    ) -> Mapping[str, Any]: ...  # field list for the setup form; secrets marked, never echoed
+
+
+@runtime_checkable
+class StatePublisher(Protocol):
+    """Home Assistant and similar: receives redacted snapshots (private sessions already removed)."""
+
+    async def publish(self, snapshot: Mapping[str, Any]) -> None: ...
+
+
+class Registry(Protocol):
+    fetcher: SafeFetcher
+    config_dir: Path
+    state_dir: Path
+    cache_dir: Path
+    # Added 2026-12-21: the room name (the TV's name setting), as a callable; read it lazily,
+    # because plugins are loaded before the receiver fills it in.
+    tv_name: Callable[[], str] | str | None
+
+    def add_player(self, adapter: PlayerAdapter) -> None: ...
+    def add_resolver(
+        self, resolver: Resolver, *, priority: int = 0
+    ) -> None: ...  # higher first; music hosts before YouTube
+    def set_photo_source(self, source: PhotoSource) -> None: ...
+    def set_transfer_store(self, store: TransferStore) -> None: ...
+    def set_room_control(self, room: RoomControl) -> None: ...
+    def set_mirror_receiver(self, receiver: MirrorReceiver) -> None: ...
+    def add_connection(self, connection: Connection) -> None: ...
+    def add_publisher(self, publisher: StatePublisher) -> None: ...
+    def set_fetcher(self, fetcher: SafeFetcher) -> None: ...
+    # Optional (added 2026-12-21); the receiver offers it, plugins check with getattr first.
+    def set_surface_coordinator(self, coordinator: SurfaceCoordinator) -> None: ...

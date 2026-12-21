@@ -1,0 +1,131 @@
+# couchloom-adapters
+
+Resolvers and player adapters for Couchloom Cast. Installed as the `couchloom_cast.plugins`
+entry point `adapters` (`couchloom_adapters.plugin:register`); it needs the `media` plugin
+(`couchloom-media`) for the safe fetcher, the Immich source, Music Assistant, the transfer store
+and the managed mpv player.
+
+Settings: `<config>/adapters.json` (optional) `{"bridge_config": "<path>", "catalog": "<Cinemeta
+base URL>" | null}`. The Bigscreen Bridge token is read from the bridge's own
+`~/.config/bigscreen-bridge/config.json` (0600 file in a 0700 folder) and never logged.
+
+## Resolvers (priority order, highest first)
+
+| Priority | Resolver | Claims | Result |
+|---:|---|---|---|
+| 200 | `immich` | Links on the **configured** Immich server only: `/photos/<id>`, `/albums/<id>`, `/albums/<id>/photos/<id>`, `/share/<key>` | `immich_assets` / `immich_album` (start index, live only for whole albums) |
+| 100 | `music` | `music.youtube.com`, `music.apple.com`, `open.spotify.com`, `tidal.com`, `deezer.com` (before YouTube) | Music Assistant item by URI; if the linked service is not set up in Music Assistant: `provider_unavailable`, with confirmed matches from other services offered as `ambiguous` candidates marked `substitute` (title + artist + album or ISRC must agree), never played silently |
+| 50 | `youtube` | `youtube.com/watch`, `youtu.be`, `/shorts/`, `/live/`, `m.`, `/embed/`, `youtube-nocookie.com`; `t=`/`start=` in seconds or `1h2m3s`; `list=` | `youtube_video` (start time from the link; dropped for live), `youtube_playlist`; title via public oEmbed through the safe fetcher |
+| 40 | `film` | IMDb, `stremio://`, `web.stremio.com`, `app.strem.io`, TMDB, Trakt, Letterboxd | Known ids first; titles through **Cinemeta** (`https://v3-cinemeta.strem.io`, Stremio's official metadata add-on, no account or key; only the title/id is sent, through `SafeFetcher`). One exact match → candidate; several → `ambiguous` (T08); none → `no_match` with `manual_search`. Episodes are exact (`series_id` + `video_id`) |
+| -100 | `web` | Any other `http(s)` link | Direct media (content type **and** magic bytes / manifest), HLS/DASH (nested hosts checked, master playlists probed one level for live/DRM), OpenGraph/oEmbed pages, else a `webpage` for the browser. Problems: `sign_in_required`, `drm`, `unsupported_media`, `expired`, `invalid_url`, `blocked_address`, each with recovery alternatives |
+
+Every network read goes through the receiver's `SafeFetcher` (`registry.fetcher`): public
+addresses only, every redirect hop re-checked, no cookies, size caps. Nothing in this package
+opens its own HTTP connection except to the Bigscreen Bridge on `127.0.0.1`.
+
+## Player adapters: capability matrix
+
+"Fake" = verified by tests against fakes that speak the real wire format (the Bigscreen Bridge
+WebSocket and `org.bigscreen.Bridge.Control` D-Bus envelope, the VacuumTube/Stremio/Couchside
+hook states, the Music Assistant WebSocket API, the Immich REST API). "Real" = needs the real
+app on the television, which was **not** exercised (see the end of this file).
+
+| Adapter | Open | Start time | Transport | Volume | Live | Verified by | Needs the real app for |
+|---|---|---|---|---|---|---|---|
+| `vacuumtube` | Bridge WS `open` (video / playlist), once per `command_id` | One `seek` only after **this** video is playing, seek is advertised, duration is known and not growing (live detection), `start < duration` | play / pause / seek (Control over D-Bus when present, else WS) | `volume_set`, `volume_mute` over WS | Shown as live, no seek | Fake (wrong video first, live, slow readiness, dropped socket after open → `uncertain`, D-Bus Control on a private bus) | Real hook timing, ads, the real seek accuracy |
+| `stremio` | Bridge WS `open` movie / series / episode (`{series_id, video_id}`), no `resume` | none (Stremio shows the detail page; status `ready`) | Via the bridge when Stremio plays | via the bridge | n/a | Fake | Detail page → stream choice in the real app |
+| `couchside` | One Music Assistant `player_queues/play_media` (option `play`) on the room's player, then Bridge `open couchside now_playing` (UI only) | n/a | `players/cmd/*` | Music Assistant player volume | n/a | Fake MA (schema 28 auth, events), fake bridge | Real Music Assistant providers and Sendspin output |
+| `immich_viewer` | Session in the receiver (no external app) | Start index / start asset | play, pause, next, previous, goto, stop; options | n/a | Live album refresh (whole albums only) | Fake Immich (every request recorded; read-only proven) | Real Immich server versions |
+| `direct` | Managed mpv child through the filtering proxy | `start` before load (not for live) | play, pause, seek, stop | mpv volume / mute | Duration unknown → live | **Real mpv 0.37 on the build host** with `--vo=null --ao=null` (MP4 from a start time, HLS, private-address segment and redirect refused, local-file playlist refused) | Picture and sound on the real screen |
+| `browser` | `xdg-open` / `gio open` / `kde-open` (argv, no shell) | none | none | none | n/a | Unit (launcher injected) | Anything: `verified_playback = False`; status is `ready`, never `playing` |
+
+`info()` reports `installed`, `reachable` and a plain reason (`hook not installed`, `bridge not
+reachable`, `Music Assistant not connected`, `mpv not installed` ...).
+
+Idempotency: every adapter runs `open` once per `command_id` (`base.Ledger`); a repeat or a
+concurrent duplicate gets the first outcome. If the request may have reached the app but no
+answer came back, the result is `uncertain=True` and the adapter reconciles from the observed
+state (the bridge snapshot, Music Assistant events, mpv properties) instead of sending again.
+
+## Diagnostics for a failed playback
+
+1. **Resolution**: the problem code says where it stopped: `blocked_address` (a private, local
+   or rebinding host, including a nested HLS/DASH host or a redirect hop), `sign_in_required`
+   (401/login redirect/password form), `expired` (403/410, signed link), `drm`, `unsupported_media`
+   (HTML pretending to be video, unknown format), `no_match` / `ambiguous` (film catalog),
+   `provider_unavailable` (Music Assistant lacks that service).
+2. **Player info**: `GET` the receiver's player list; `installed=false` or `reachable=false`
+   carries the reason. For VacuumTube/Stremio/Couchside it is the bridge snapshot
+   (`installed`, `running`, `hook_installed`, `control_available`).
+3. **Open result**: `not_ready` (app did not load in time), `timeout` with `uncertain=true`
+   (sent, not confirmed; the state reconciles), `wrong_item` (another video stayed on screen),
+   `player_unreachable` (bridge down or token refused).
+4. **Direct player**: `FilteringProxy.decisions` lists every host the player asked for and the
+   verdict (never paths or query strings). A `credential` row before each allowed request is
+   FFmpeg's normal first try before it sends the proxy credential.
+5. **Bridge**: `BridgeLink.last_error` keeps the last bridge error code; bridge codes are mapped
+   to contract problems (`readiness_timeout` → `timeout`, `not_installed` → `player_missing` ...).
+
+## Fakes (`couchloom_adapters.testing`)
+
+Importable by other agents' tests: `FakeBridge` (WebSocket + Control envelope + optional
+dbus-next `ServiceInterface`), `FakeVacuumTube` (`wrong_first`, live, slow readiness),
+`FakeStremio`, `FakeCouchside`, `FakeMusicAssistant`, `FakeImmich`, `Sites` (media host with
+MP4, HLS, DRM, sign-in, 403/410, redirect to `127.0.0.1`, a rebinding host), `TestNetwork`
+(public-looking names that dial local servers), `FakeRegistry`, and fixtures (`fixtures.py`:
+Alpine Light at 12:14 of 45:07, The Crossing 1961 Mystery / 2023 Drama, Violet Hour by June
+Vale on Afterglow, Italian summer with 9 items: item 4 red bicycle, item 6 a 0:24 video).
+`pytest_fixtures` provides an autouse private HOME/XDG/runtime environment and removes the
+session bus address unless `COUCHLOOM_TEST_PRIVATE_BUS=1`.
+
+## Tests
+
+```
+uv pip install -e ../protocol -e ../media -e . pytest pytest-asyncio pytest-cov aiortc
+python -m pytest adapters/tests media/tests --cov=couchloom_adapters --cov=couchloom_media
+```
+
+Results on 2026-12-21:
+
+- macOS (no mpv, no D-Bus): 158 passed, 5 skipped (real mpv ×4, private bus ×1); 89 % line coverage of both packages.
+- Build host (Ubuntu 24.04, Python 3.12.3, mpv 0.37.0, FFmpeg 6.1.1), private HOME and XDG dirs,
+  `dbus-run-session`, `COUCHLOOM_TEST_PRIVATE_BUS=1`: **163 passed, 0 skipped**, 90 %.
+
+## Suite revisions read
+
+- Bigscreen Bridge `c87a354` (`ci/coverage-gate`): WS API, Control envelope, codes.
+- VacuumTube `origin/bigscreen-bridge` `dcdf8c3` (checkout `ci/shared-ci` `f5661bd`): hook states.
+- Stremio TV `5b012e8`: open movie/series/episode, `delivery: detail`.
+- Couchside `05ace3b` (`feat/speaker-dials-music-assistant`): music-assistant-client 1.8, Sendspin.
+- Plasma Ambient `69af5a9` (`feat/motion-scenery`): Immich use (random search only).
+- UxPlay README 1.74 (options, ports, DRM limits).
+
+## Real-app verification (not done: needs the owner's go-ahead)
+
+These touch the live television, its session bus and its apps. Run them only when the owner
+agrees and nobody is watching; each plays something on the real screen.
+
+```
+ssh <user>@<television>
+cd ~/src/bigscreen-suite/couchloom-cast-adapters      # rsync of protocol/, media/, adapters/
+~/.local/bin/uv venv -p 3.12 .venv
+~/.local/bin/uv pip install -p .venv/bin/python -e ./protocol -e ./media -e ./adapters
+T=".venv/bin/python -m couchloom_adapters.tools.try_open"
+# 1. VacuumTube through the real bridge (real session bus and token): a link with t=734
+$T vacuumtube 'https://youtu.be/<video id>?t=734'
+# 2. Stremio detail page for a known IMDb id, and an exact episode
+$T stremio 'https://www.imdb.com/title/<tt id>/'
+$T stremio 'stremio:///detail/series/<tt id>/<tt id>:1:2'
+# 3. Couchside / Music Assistant (Connections must hold the MA address and token)
+$T --config ~/.config/couchloom-cast couchside 'https://music.apple.com/<country>/album/<name>/<id>?i=<track>'
+# 4. Immich viewer (Connections must hold the Immich address and key)
+$T --config ~/.config/couchloom-cast immich_viewer 'https://<immich host>/albums/<album id>'
+# 5. Direct player on the real screen and speakers
+$T direct 'https://<public test stream>/index.m3u8'
+# 6. AirPlay: needs uxplay and gstreamer1.0-libav installed by the owner, then
+#    Settings -> Connections -> AirPlay on, and an iPhone on the same network.
+```
+
+`try_open` resolves the link, opens it once with a new command id, prints the state every
+second for 60 s (`--seconds`), then closes the adapter (it does not stop the app). It prints no
+secrets.

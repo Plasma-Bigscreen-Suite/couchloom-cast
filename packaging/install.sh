@@ -1,0 +1,130 @@
+#!/bin/sh
+# Couchloom Cast installer, per user, no root.
+#
+#   install.sh --package DIR    install the wheels of a release (what get.sh unpacked)
+#   install.sh --source DIR     install from a checkout (development)
+#   options: --version V   --no-start (do not enable or start the service)
+#            --skip-python (layout, units, desktop entry and checks only; for tests)
+#
+# Folders: ~/.local/share/couchloom-cast/releases/<version> (virtual environment), "current" link,
+# ~/.local/bin/couchloom-cast (TV app) and couchloom-castd, the user unit couchloom-castd.service,
+# the desktop entry and icon. Settings, pairings and history stay in ~/.config/couchloom-cast and
+# ~/.local/share/couchloom-cast/*.db and are never touched here.
+set -eu
+
+package=""
+source_dir=""
+version=""
+start=1
+python_install=1
+while [ $# -gt 0 ]; do
+    case "$1" in
+    --package) package=$2; shift 2 ;;
+    --source) source_dir=$2; shift 2 ;;
+    --version) version=$2; shift 2 ;;
+    --no-start) start=0; shift ;;
+    --skip-python) python_install=0; shift ;;
+    -h | --help) sed -n '2,13p' "$0"; exit 0 ;;
+    *) echo "Unknown option: $1" >&2; exit 2 ;;
+    esac
+done
+
+if [ "$(id -u)" = 0 ]; then
+    echo "Run this as the television's user, not as root." >&2
+    exit 1
+fi
+here=$(cd "$(dirname "$0")" && pwd)
+[ -n "$package$source_dir" ] || source_dir=$(cd "$here/.." && pwd)
+root=${package:-$source_dir}
+[ -n "$version" ] || version=$(cat "$root/VERSION" 2>/dev/null || echo 0.0.0-dev)
+case "$version" in *[!A-Za-z0-9.+-]*) echo "Bad version: $version" >&2; exit 2 ;; esac
+
+data=${XDG_DATA_HOME:-$HOME/.local/share}
+config=${XDG_CONFIG_HOME:-$HOME/.config}
+share=$data/couchloom-cast
+# A new folder per install: a venv cannot move, and the running release is never overwritten.
+release=$share/releases/$version-$(date +%Y%m%d%H%M%S)
+bin=$HOME/.local/bin
+units=$config/systemd/user
+umask 077
+mkdir -p "$share/releases" "$bin" "$units" "$data/applications" "$data/icons/hicolor/scalable/apps"
+
+warn() { printf 'Warning: %s\n' "$*" >&2; }
+
+# Python 3.12: the receiver and the TV app are tested with it (the TV runs 3.12.3).
+python=""
+for candidate in python3.12 python3; do
+    if command -v "$candidate" >/dev/null 2>&1 &&
+        "$candidate" -c 'import sys; sys.exit(sys.version_info[:2] != (3, 12))' 2>/dev/null; then
+        python=$(command -v "$candidate")
+        break
+    fi
+done
+
+if [ "$python_install" = 1 ]; then
+    [ -n "$python" ] || { echo "Couchloom Cast needs Python 3.12 (python3.12)." >&2; exit 1; }
+    "$python" -m venv "$release"
+    pip="$release/bin/python -m pip --disable-pip-version-check -q"
+    if [ -n "$package" ]; then
+        # Only the release's own wheels and their pinned dependencies (wheels/requirements.txt).
+        $pip install --no-index --find-links "$package/wheels" -r "$package/wheels/requirements.txt"
+    else
+        for part in protocol receiver media adapters integrations tv; do
+            [ -f "$source_dir/$part/pyproject.toml" ] && $pip install "$source_dir/$part"
+        done
+    fi
+    # The TV app ships as source until it has its own package.
+    if [ ! -f "$root/tv/pyproject.toml" ] && [ -d "$root/tv/src/couchloom_cast_tv" ]; then
+        mkdir -p "$release/share"
+        cp -R "$root/tv/src/couchloom_cast_tv" "$release/share/"
+        site=$("$release/bin/python" -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')
+        echo "$release/share" > "$site/couchloom-cast-tv.pth"
+    fi
+else
+    mkdir -p "$release/bin"
+fi
+ln -sfn "releases/${release##*/}" "$share/current"
+
+cat > "$bin/couchloom-cast" <<EOF
+#!/bin/sh
+exec "$share/current/bin/python" -m couchloom_cast_tv "\$@"
+EOF
+ln -sfn "$share/current/bin/couchloom-castd" "$bin/couchloom-castd"
+install -m 0755 "$here/doctor/couchloom_cast_doctor.py" "$bin/couchloom-cast-doctor"
+chmod 0755 "$bin/couchloom-cast"
+
+install -m 0644 "$here/systemd/couchloom-castd.service" "$units/couchloom-castd.service"
+install -m 0644 "$here/desktop/couchloom-cast.desktop" "$data/applications/couchloom-cast.desktop"
+icon=$root/tv/src/couchloom_cast_tv/data/couchloom-cast.svg
+if [ -f "$icon" ]; then
+    install -m 0644 "$icon" "$data/icons/hicolor/scalable/apps/couchloom-cast.svg"
+else
+    warn "the app icon was not found; the menu shows a generic one."
+fi
+command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database -q "$data/applications" || true
+
+# KDE Bigscreen UI: only the TV app's screens need it; the receiver never does. Warn, never fail.
+qml_found=0
+for dir in "$data/bigscreen-suite/bigscreen-ui/lib"/*/qml /usr/lib/*/qt6/qml /usr/lib/qt6/qml /usr/lib64/qt6/qml; do
+    [ -f "$dir/org/kde/bigscreen/ui/qmldir" ] && qml_found=1
+done
+if [ "$qml_found" = 0 ]; then
+    warn "KDE Bigscreen UI (org.kde.bigscreen.ui) is not installed, so the Couchloom Cast app will
+show only a message. Casting from phones keeps working. To see what to install,
+run: bigscreen-suite doctor"
+fi
+command -v mpv >/dev/null 2>&1 || warn "mpv is not installed: direct videos and music files cannot play on this TV."
+
+if [ "$start" = 1 ] && command -v systemctl >/dev/null 2>&1; then
+    systemctl --user daemon-reload || warn "systemctl --user is not available; start couchloom-castd yourself."
+    systemctl --user enable --now couchloom-castd.service ||
+        warn "couchloom-castd did not start; run: couchloom-cast-doctor"
+    systemctl --user restart couchloom-castd.service 2>/dev/null || true
+fi
+
+# Older releases: keep the current one and the one before it.
+# shellcheck disable=SC2012 # folder names are versions and timestamps written above
+ls -1t "$share/releases" 2>/dev/null | tail -n +3 | while read -r old; do
+    [ "$old" = "${release##*/}" ] || rm -rf "${share:?}/releases/$old"
+done
+echo "Couchloom Cast $version is installed. Open Couchloom Cast on the TV to pair a phone."

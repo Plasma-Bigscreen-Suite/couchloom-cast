@@ -1,0 +1,5 @@
+{
+  "_comment": "Sample data for TV app screenshots and tests only. T12: a still stands in for the phone's picture.",
+  "extends": "mirror",
+  "_mirror_frame": "fixture:italian-summer-03.jpg"
+}

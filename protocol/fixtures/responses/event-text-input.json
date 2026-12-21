@@ -1,0 +1,14 @@
+{
+ "_comment": "A text field on the TV gained focus; the remote may type.",
+ "_schema": "event",
+ "value": {
+  "type": "event",
+  "revision": 29,
+  "event": "text_input",
+  "data": {
+   "focused": true,
+   "authorized": true,
+   "label": null
+  }
+ }
+}

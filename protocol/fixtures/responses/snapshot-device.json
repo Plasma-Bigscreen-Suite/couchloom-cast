@@ -1,0 +1,137 @@
+{
+ "_comment": "Events socket snapshot for a paired phone (role device): no history, pairing, settings or devices.",
+ "_schema": "snapshot",
+ "value": {
+  "type": "snapshot",
+  "protocol": 1,
+  "session_id": "s-62a2d74bf2ca4de9a806",
+  "revision": 26,
+  "tv": {
+   "id": "ad0436b5-4feb-4f07-99d4-3e69eefdeba9",
+   "name": "Living Room TV",
+   "version": "0.1.0"
+  },
+  "clock": "2026-12-21T19:47:43Z",
+  "receiver": {
+   "state": "ready",
+   "browser_origin": null,
+   "airplay": {
+    "enabled": false,
+    "reachable": false,
+    "name": "Living Room TV"
+   },
+   "cec": {
+    "connected": true,
+    "tv_power": "on",
+    "active_source": true
+   }
+  },
+  "now_playing": {
+   "item_id": "i-00b803a45e3d4113a0ef",
+   "command_id": "678dd27996994a65a4501ea0bec101fa",
+   "status": "playing",
+   "media": {
+    "type": "youtube_video",
+    "ref": {
+     "video_id": "ALPINELIGHT"
+    },
+    "title": "Alpine Light",
+    "subtitle": "Nature documentary · 2025",
+    "source": "YouTube",
+    "artwork": "/api/v1/art/Q854c8-siAdy-z7gNFHGDh_NO-kZwUDa",
+    "duration": 2707.0,
+    "live": false
+   },
+   "player": {
+    "id": "vacuumtube",
+    "name": "VacuumTube"
+   },
+   "sender": {
+    "id": "e3fb061d-7e91-4c58-b16d-a6de6c5a8ec4",
+    "name": "Alex’s Pixel",
+    "role": "device",
+    "device": "Alex’s Pixel"
+   },
+   "detail": null,
+   "position": 734.0,
+   "position_at": "2026-12-21T19:47:43Z",
+   "duration": 2707.0,
+   "rate": 1.0,
+   "capabilities": [
+    "play",
+    "pause",
+    "seek",
+    "stop"
+   ],
+   "volume": {
+    "mode": "absolute",
+    "level": 0.36,
+    "muted": false,
+    "target": "Living Room TV"
+   },
+   "live": false
+  },
+  "queue": {
+   "items": [
+    {
+     "item_id": "i-5ac3a7c1db814c109b26",
+     "command_id": "d42f047a5b774265b2e2ea3c5ec54618",
+     "status": "queued",
+     "media": {
+      "type": "youtube_video",
+      "ref": {
+       "video_id": "COASTBYRAIL"
+      },
+      "title": "Coast by Rail",
+      "subtitle": null,
+      "source": "YouTube",
+      "artwork": "/api/v1/art/a2Ho7k3Yu__9wjX78NedkV6qgHiGJ72N",
+      "duration": 1112.0,
+      "live": false
+     },
+     "player": {
+      "id": "vacuumtube",
+      "name": "VacuumTube"
+     },
+     "sender": {
+      "id": "e3fb061d-7e91-4c58-b16d-a6de6c5a8ec4",
+      "name": "Alex’s Pixel",
+      "role": "device",
+      "device": "Alex’s Pixel"
+     },
+     "detail": null,
+     "added_at": "2026-12-21T19:47:43Z",
+     "can": [
+      "move",
+      "remove"
+     ]
+    }
+   ],
+   "contributors": 1,
+   "paused_reason": null,
+   "revision": 26
+  },
+  "requests": [],
+  "photos": null,
+  "mirror": null,
+  "transfers": [],
+  "text_input": {
+   "focused": true,
+   "authorized": true,
+   "label": null
+  },
+  "you": {
+   "role": "device",
+   "id": "e3fb061d-7e91-4c58-b16d-a6de6c5a8ec4",
+   "name": "Alex’s Pixel",
+   "permissions": {
+    "interrupt": "ask",
+    "wake": false,
+    "remote": true,
+    "private_albums": true,
+    "history": true
+   },
+   "private_session": false
+  }
+ }
+}
