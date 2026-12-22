@@ -1,0 +1,479 @@
+"""Component tests of the real app (KDE Bigscreen UI, offscreen): D-pad walks, Back, modals and
+focus return, the focus ring never clipped, decision surfaces, long strings, right-to-left,
+reduced motion and the 720p / 1080p / 4K pictures."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+
+import pytest
+from conftest import TV, pump
+
+KEYS = {
+    "down": "Key_Down",
+    "up": "Key_Up",
+    "left": "Key_Left",
+    "right": "Key_Right",
+    "ok": "Key_Return",
+    "back": "Key_Escape",
+}
+
+
+class Running:
+    """One app instance on a fixture, with helpers to press remote keys and look at focus."""
+
+    def __init__(self, fixture: str, screen: str | None = None, extra: list[str] | None = None) -> None:
+        from couchloom_cast_tv.app import QML_DIR, build, parse_args
+
+        argv = ["--fixture", fixture, *(["--screen", screen] if screen else []), *(extra or [])]
+        _app, self.engine, self.model, self.backend = build(parse_args(argv))
+        self.engine.load(str(QML_DIR / "Main.qml"))
+        roots = self.engine.rootObjects()
+        assert roots, "Main.qml did not load"
+        self.entry = roots[0]
+        assert not self.entry.property("failed"), self.entry.property("reason")
+        self.window = self.entry.property("window")
+        self.surface = self.entry.property("surfaceWindow")
+        self.model.start()
+        pump(1.2)
+
+    # -- keys and focus --------------------------------------------------------------------------
+
+    @property
+    def target(self):
+        return self.surface if self.surface is not None and self.surface.isVisible() else self.window
+
+    def press(self, *names: str, settle: float = 0.3) -> None:
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        for name in names:
+            target = self.target
+            target.requestActivate()
+            pump(0.05)
+            QTest.keyClick(target, getattr(Qt.Key, KEYS[name]))
+            pump(settle)
+
+    def focus(self):
+        return self.target.activeFocusItem()
+
+    def focus_name(self) -> str:
+        item = self.focus()
+        return item.objectName() if item is not None else ""
+
+    def find(self, name: str, window=None):
+        root = (window or self.window).contentItem()
+        stack = [root]
+        while stack:
+            item = stack.pop()
+            if item.objectName() == name:
+                return item
+            stack.extend(item.childItems())
+        return None
+
+    def items(self, window=None):
+        stack = [(window or self.target).contentItem()]
+        while stack:
+            item = stack.pop()
+            yield item
+            stack.extend(item.childItems())
+
+    def sent(self, command: str) -> list[dict]:
+        return [m for m in self.backend.sent if m.get("command") == command]
+
+    def close(self) -> None:
+        for w in (self.surface, self.window):
+            if w is not None:
+                w.close()
+        self.engine.deleteLater()
+        pump(0.1)
+
+
+@pytest.fixture
+def run(qapp):
+    opened: list[Running] = []
+
+    def start(fixture: str, screen: str | None = None, extra: list[str] | None = None) -> Running:
+        app = Running(fixture, screen, extra)
+        opened.append(app)
+        return app
+
+    yield start
+    for app in opened:
+        app.close()
+
+
+# -- the focus ring ------------------------------------------------------------------------------------
+
+
+def ring_outset(item) -> float:
+    """How far the item's focus mark reaches outside it: our FocusRing, else the library's own."""
+    stack = list(item.childItems())
+    while stack:
+        child = stack.pop()
+        outset = child.property("outset")
+        if isinstance(outset, (int, float)) and child.isVisible():
+            return float(outset)
+        stack.extend(child.childItems())
+    return 0.0
+
+
+def assert_ring_not_clipped(item, window) -> None:
+    from PySide6.QtCore import QRectF
+
+    outset = ring_outset(item)
+    rect = item.mapRectToScene(QRectF(0, 0, item.width(), item.height()))
+    rect = rect.adjusted(-outset, -outset, outset, outset)
+    tolerance = 0.75
+    parent = item.parentItem()
+    while parent is not None:
+        if parent.clip():
+            box = parent.mapRectToScene(QRectF(0, 0, parent.width(), parent.height()))
+            assert box.adjusted(-tolerance, -tolerance, tolerance, tolerance).contains(rect), (
+                f"{item.objectName() or item.metaObject().className()} ring {rect} clipped by "
+                f"{parent.objectName() or parent.metaObject().className()} {box}"
+            )
+        parent = parent.parentItem()
+    size = window.contentItem()
+    screen = QRectF(0, 0, size.width(), size.height()).adjusted(-tolerance, -tolerance, tolerance, tolerance)
+    assert screen.contains(rect), f"{item.objectName()} ring {rect} leaves the screen"
+
+
+WALKS = [
+    ("household-owner", "T02", ["down", "right", "right", "down", "left", "up"]),
+    ("household-owner", "T07", ["down", "down", "right", "up", "left"]),
+    ("photos", "T09", ["down", "right", "right", "down", "left", "up", "up"]),
+    ("household-owner", "T13", ["down", "down", "right", "down", "down", "left", "down"]),
+    ("household-owner", "T14", ["right", "down", "down", "down"]),
+    ("household-owner", "T15", ["down", "down", "right", "down", "down", "down"]),
+    ("household-owner", "T16", ["down", "down", "down", "right", "down", "down", "down", "down"]),
+    ("pairing-offer", "T03", ["down", "right", "left", "up"]),
+    ("guest-access", "T04", ["right", "left", "down"]),
+    ("music", "T18", ["right", "right", "left"]),
+    ("household-owner", "T19", ["right", "left"]),
+    ("direct-player", "T06", ["down", "right", "right", "up"]),
+]
+
+
+@pytest.mark.parametrize("fixture, screen, keys", WALKS, ids=[w[1] for w in WALKS])
+def test_dpad_walk_keeps_focus_and_the_ring_whole(run, fixture, screen, keys):
+    app = run(fixture, screen)
+    assert app.focus() is not None, f"{screen}: nothing has focus at the start"
+    for key in keys:
+        app.press(key)
+        item = app.focus()
+        assert item is not None and item.isVisible(), f"{screen}: focus lost after {key}"
+        assert_ring_not_clipped(item, app.target)
+
+
+# -- Back, layers and focus return ------------------------------------------------------------------
+
+
+def test_back_pops_one_view_and_focus_returns_to_the_opener(run):
+    app = run("household-owner", "T02")
+    pair = app.find("pairButton")
+    pair.forceActiveFocus()
+    pump(0.1)
+    app.press("ok", settle=0.6)
+    assert app.find("pairPage") is not None or app.focus_name() != "pairButton"
+    app.press("back", settle=0.6)
+    assert app.focus_name() == "pairButton"
+
+
+def test_back_closes_the_drawer_first_then_the_page(run):
+    app = run("photos", "T09")
+    options = app.find("optionsButton")
+    options.forceActiveFocus()
+    pump(0.1)
+    app.press("ok", settle=0.6)
+    drawer = app.find("slideshowOptions") or next(
+        (i for i in app.items(app.window) if i.objectName() == "photoDuration"), None
+    )
+    assert drawer is not None
+    assert app.focus_name() != "optionsButton"
+    app.press("back", settle=0.6)
+    assert app.focus_name() == "optionsButton"
+
+
+def test_confirm_dialog_back_keeps_things_as_they_were(run):
+    app = run("household-owner", "T22")
+    clear = app.find("clearHistory")
+    if clear is None or not clear.isVisible():
+        pytest.skip("this fixture has no history to clear")
+    clear.forceActiveFocus()
+    pump(0.1)
+    app.press("ok", settle=0.5)
+    assert app.focus_name() in ("keepButton", "confirmButton")
+    app.press("back", settle=0.5)
+    assert app.focus_name() == "clearHistory"
+    assert not app.sent("history.clear")
+
+
+# -- decision surfaces ----------------------------------------------------------------------------------
+
+
+def decision(run, fixture: str):
+    app = run(fixture)
+    assert app.surface.isVisible(), f"{fixture}: no decision surface"
+    return app
+
+
+def test_incoming_cast_ok_takes_the_default_and_back_declines(run):
+    app = decision(run, "guest-request")
+    request = app.model.snapshot["requests"][0]
+    default = {"play_now": "playNowButton", "queue": "queueButton"}.get(
+        request.get("default_action"), "queueButton"
+    )
+    assert app.focus_name() == default
+    app.press("back")
+    assert app.sent("request.decide")[-1]["decision"] == "decline"
+    assert app.sent("request.decide")[-1]["request_id"] == request["request_id"]
+
+
+def test_incoming_cast_play_now(run):
+    app = decision(run, "guest-request")
+    app.find("playNowButton", app.surface).forceActiveFocus()
+    pump(0.1)
+    app.press("ok")
+    assert app.sent("request.decide")[-1]["decision"] == "play_now"
+    assert not app.surface.isVisible()  # hidden at once, until the receiver moves on
+
+
+def test_pairing_request_allow_and_decline(run):
+    app = decision(run, "pairing-pending")
+    pairing_id = app.model.snapshot["pairing"]["requests"][0]["pairing_id"]
+    app.press("back")
+    assert app.sent("pairing.decide")[-1] == {
+        **app.sent("pairing.decide")[-1],
+        "pairing_id": pairing_id,
+        "allow": False,
+    }
+    app2 = decision(run, "pairing-pending")
+    app2.find("allowButton", app2.surface).forceActiveFocus()
+    pump(0.1)
+    app2.press("ok")
+    assert app2.sent("pairing.decide")[-1]["allow"] is True
+
+
+def test_match_choose_and_cancel(run):
+    app = decision(run, "match")
+    match = app.model.snapshot["match"]
+    app.press("ok")
+    chosen = app.sent("match.choose")[-1]
+    assert chosen["command_id"] == match["command_id"]
+    assert chosen["candidate"] in [c["index"] for c in match["candidates"]]
+    app2 = decision(run, "match")
+    app2.press("back")
+    assert app2.sent("match.cancel")[-1]["command_id"] == match["command_id"]
+
+
+def test_recovery_first_way_forward_and_back_closes(run):
+    app = decision(run, "recovery")
+    recovery = app.model.snapshot["recovery"]
+    app.press("ok")
+    sent = app.sent("recovery.choose")[-1]
+    assert sent["recovery_id"] == recovery["recovery_id"]
+    assert sent["choice"] == recovery["problem"]["alternatives"][0]
+    app2 = decision(run, "recovery")
+    app2.press("back")
+    assert app2.sent("recovery.choose")[-1]["choice"] == "close"
+
+
+def test_mirror_back_asks_before_stopping(run):
+    app = decision(run, "mirror")
+    mirror_id = app.model.snapshot["mirror"]["mirror_id"]
+    app.press("back", settle=0.5)
+    assert not app.sent("mirror.stop")
+    assert app.focus_name() in ("confirmButton", "keepButton")
+    app.press("back", settle=0.5)
+    assert app.focus_name() == "stopMirroring" and not app.sent("mirror.stop")
+    app.press("ok")
+    assert app.sent("mirror.stop")[-1]["mirror_id"] == mirror_id
+
+
+# -- long strings, right-to-left, reduced motion ------------------------------------------------------
+
+
+def text_items(app, window):
+    for item in app.items(window):
+        name = item.metaObject().className()
+        if ("Text" in name or "Label" in name) and item.isVisible() and item.property("text"):
+            yield item
+
+
+@pytest.mark.parametrize("screen", ["T02", "T07", "T16"])
+def test_long_strings_stay_on_screen(run, screen):
+    from PySide6.QtCore import QRectF
+
+    app = run("long-strings", screen)
+    width = app.window.contentItem().width()
+    for item in text_items(app, app.window):
+        rect = item.mapRectToScene(QRectF(0, 0, item.width(), item.height()))
+        if rect.width() <= 0 or item.opacity() == 0:
+            continue
+        assert rect.left() >= -1 and rect.right() <= width + 1, (
+            f"{screen}: {item.property('text')[:40]!r} runs off screen at {rect}"
+        )
+
+
+def test_long_strings_on_the_incoming_cast(run):
+    from PySide6.QtCore import QRectF
+
+    app = run("long-strings-request")
+    assert app.surface.isVisible()
+    width = app.surface.contentItem().width()
+    for item in text_items(app, app.surface):
+        rect = item.mapRectToScene(QRectF(0, 0, item.width(), item.height()))
+        assert rect.right() <= width + 1
+
+
+def test_right_to_left_keeps_text_on_screen_and_the_dpad_working(run, qapp):
+    """Right-to-left: the app's layouts mirror and nothing runs off screen. The rail stays on the
+    left: KDE Bigscreen UI's ApplicationWindow places its sidebar on the left at the pinned commit."""
+    from PySide6.QtCore import QRectF, Qt
+
+    qapp.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+    try:
+        app = run("household-owner", "T02")
+        width = app.window.contentItem().width()
+        for item in text_items(app, app.window):
+            rect = item.mapRectToScene(QRectF(0, 0, item.width(), item.height()))
+            if rect.width() > 0 and item.opacity() > 0:
+                assert rect.left() >= -1 and rect.right() <= width + 1, item.property("text")
+        for key in ("down", "right", "left", "up"):
+            app.press(key)
+            item = app.focus()
+            assert item is not None and item.isVisible()
+            assert_ring_not_clipped(item, app.window)
+    finally:
+        qapp.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+
+
+def theme_values(app) -> dict:
+    from PySide6.QtCore import QUrl
+    from PySide6.QtQml import QQmlComponent
+
+    from couchloom_cast_tv.app import QML_DIR
+
+    component = QQmlComponent(app.engine)
+    component.setData(
+        f'import QtQuick\nimport "{QUrl.fromLocalFile(str(QML_DIR)).toString()}"\n'
+        "QtObject { readonly property bool reduced: Theme.reducedMotion;"
+        " readonly property int quick: Theme.quick }".encode(),
+        QUrl.fromLocalFile(str(QML_DIR / "ThemeProbe.qml")),
+    )
+    probe = component.create()
+    assert probe is not None, component.errorString()
+    return {"reduced": probe.property("reduced"), "quick": probe.property("quick")}
+
+
+def test_reduced_motion_removes_animation(run, monkeypatch):
+    monkeypatch.setenv("COUCHLOOM_CAST_REDUCED_MOTION", "1")
+    app = run("photos", "T10")
+    values = theme_values(app)
+    assert values == {"reduced": True, "quick": 0}
+
+
+def test_motion_is_short_otherwise(run, monkeypatch):
+    monkeypatch.delenv("COUCHLOOM_CAST_REDUCED_MOTION", raising=False)
+    app = run("household-owner", "T02")
+    values = theme_values(app)
+    if values["reduced"]:
+        pytest.skip("the system asks for reduced motion here")
+    assert 0 < values["quick"] <= 200
+
+
+def press_on(app, name: str, settle: float = 0.6) -> None:
+    """Put the focus on a named control, then press OK on the remote."""
+    item = app.find(name)
+    assert item is not None, f"no {name}"
+    item.forceActiveFocus()
+    pump(0.1)
+    assert app.focus_name() == name
+    app.press("ok", settle=settle)
+
+
+def test_recent_cast_ok_plays_it_again(run):
+    app = run("household-owner", "T02")
+    first = app.model.snapshot["history"][0]["history_id"]
+    press_on(app, "recentCard0")
+    replays = [(m["history_id"], m["action"]) for m in app.sent("history.replay")]
+    assert replays == [(first, "play_now")]
+
+
+def test_history_entry_offers_play_again_and_add_to_queue(run):
+    app = run("household-owner", "T22")
+    entry = app.model.snapshot["history"][0]["history_id"]
+    press_on(app, "history_" + entry)
+    assert app.focus_name() == "replay"  # the menu opens on Play again
+    app.press("ok", settle=0.6)
+    press_on(app, "history_" + entry)
+    app.press("down")
+    assert app.focus_name() == "replayToQueue"
+    app.press("ok", settle=0.6)
+    replays = [(m["history_id"], m["action"]) for m in app.sent("history.replay")]
+    assert replays == [(entry, "play_now"), (entry, "queue")]
+    assert app.focus_name() == "history_" + entry  # focus returns to the entry
+
+
+def test_progress_lines_show_a_knob_at_the_position(run):
+    app = run("household-owner", "T07")
+    knob = app.find("positionKnob")
+    assert knob is not None and knob.isVisible()
+    bar = knob.parentItem()
+    centre = knob.x() + knob.width() / 2
+    assert abs(centre - bar.property("visualPosition") * bar.width()) <= 1.5
+
+
+def test_every_screen_opens(run):
+    """T01-T20 (and T21, T22) each open with something focused."""
+    specs = json.loads((TV / "tests" / "screens.json").read_text(encoding="utf-8"))
+    for screen, fixture in specs.items():
+        app = run(fixture, None if screen in ("T05", "T08", "T12", "T17", "T20") else screen)
+        assert app.focus() is not None, f"{screen}: nothing focused"
+        app.close()
+
+
+# -- 720p, 1080p, 4K ------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("width, height, scale", [(1280, 720, "1"), (1920, 1080, "1.5"), (3840, 2160, "3")])
+def test_pictures_at_720p_1080p_and_4k(tmp_path, width, height, scale):
+    screens = tmp_path / "screens.json"
+    screens.write_text(
+        json.dumps(
+            {
+                "screens": [
+                    {
+                        "name": "tv",
+                        "x": 0,
+                        "y": 0,
+                        "width": width,
+                        "height": height,
+                        "logicalDpi": 96,
+                        "dpr": 1,
+                    }
+                ]
+            }
+        )
+    )
+    env = dict(
+        os.environ,
+        QT_QPA_PLATFORM=f"offscreen:configfile={screens}",
+        QT_SCALE_FACTOR=scale,
+        COUCHLOOM_CAST_TEST="1",
+    )
+    out = tmp_path / "T02.png"
+    code = subprocess.call(
+        [sys.executable, str(TV / "tools" / "shoot.py"), "--one", "T02", "household-owner", str(out)],
+        env=env,
+        timeout=120,
+    )
+    assert code == 0
+    from PySide6.QtGui import QImage
+
+    image = QImage(str(out))
+    assert (image.width(), image.height()) == (width, height)

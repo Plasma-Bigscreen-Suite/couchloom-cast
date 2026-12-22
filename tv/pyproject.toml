@@ -1,0 +1,41 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "couchloom-cast-tv"
+version = "0.1.0"
+description = "Couchloom Cast on the TV: the Plasma Bigscreen app (PySide6 and KDE Bigscreen UI)"
+license = "MIT"
+requires-python = ">=3.12"
+# PySide6, Kirigami and KDE Bigscreen UI come from the system (they must be built against the same
+# Qt), so they are not listed here: install into an environment that sees the system's packages.
+dependencies = ["segno>=1.6"]
+
+[project.optional-dependencies]
+test = ["pytest>=8", "pytest-cov>=7", "coverage>=7.10"]
+
+[project.scripts]
+couchloom-cast = "couchloom_cast_tv.app:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+couchloom_cast_tv = ["qml/*.qml", "qml/qmldir", "data/*.svg", "data/icons/*.svg", "colors/*.colors"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["integration: starts a real receiver process (needs COUCHLOOM_CASTD or couchloom-castd)"]
+
+[tool.coverage.run]
+# The app started as a process of its own (`python -m couchloom_cast_tv`, tools/shoot.py) counts.
+patch = ["subprocess"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
+ignore = ["RUF001", "RUF002", "RUF003"]

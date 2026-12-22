@@ -1,0 +1,20 @@
+# Everything CI installs on Python 3.12 (the TV's Python): the runtime dependencies of the five
+# Python packages (protocol, receiver, media, adapters, integrations), the optional WebRTC
+# mirroring extra (media[mirror], so its loopback tests run instead of skipping) and the test
+# tools. Keep in step with the packages' pyproject.toml files. Locked with hashes in
+# requirements-test.txt:
+#
+#   uv pip compile --python-version 3.12 --python-platform x86_64-manylinux_2_28 \
+#     --generate-hashes --strip-extras -o requirements-test.txt requirements-test.in
+#
+# CI installs the lock, then the packages themselves with --no-deps.
+aiohttp>=3.11,<4
+zeroconf>=0.132,<1
+cryptography>=42
+dbus-next==0.2.3
+aiortc>=1.9,<2
+pytest>=8
+pytest-asyncio>=0.24
+pytest-aiohttp>=1.0
+pytest-cov>=6
+ruff==0.17.6

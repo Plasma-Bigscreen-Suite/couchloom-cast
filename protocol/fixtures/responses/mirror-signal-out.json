@@ -1,0 +1,12 @@
+{
+ "_comment": "Receiver → phone on the events socket after the phone's offer: one SDP answer that already carries the TV's host candidates. The phone always offers; the TV never trickles.",
+ "_schema": "mirror_signal_out",
+ "value": {
+  "type": "mirror_signal",
+  "mirror_id": "m-00b3ebf912d94eee9481",
+  "sdp": {
+   "type": "answer",
+   "sdp": "v=0\r\no=- 0 0 IN IP4 192.168.1.20\r\ns=-\r\n…"
+  }
+ }
+}

@@ -1,0 +1,140 @@
+# Couchloom Cast: diagnostics
+
+Start with the doctor. It reads only local files and asks nothing of other services, except a TLS
+handshake with your browser address unless you pass `--offline`:
+
+```sh
+couchloom-cast-doctor            # one line per check: ok, warn or fail, with what to do
+couchloom-cast-doctor --json     # the same, for scripts
+couchloom-cast-doctor --offline  # skip the browser certificate check
+```
+
+| Check | What it looks at |
+|---|---|
+| Receiver | `systemctl --user is-active / is-enabled couchloom-castd.service` |
+| Phones | something listens on the native TLS port (8771 unless `receiver.json` says otherwise) |
+| Browser upstream | something listens on `127.0.0.1:8772` (only a failure when browser access is on) |
+| Local socket | `$XDG_RUNTIME_DIR/couchloom-cast/ui.sock` exists and only you can open it |
+| TV certificate | `identity.cert.pem` is readable and valid; a warning 30 days before it ends |
+| Browser certificate | your browser address answers with a valid certificate; a warning 14 days before it ends |
+| KDE Bigscreen UI | `org.kde.bigscreen.ui` is installed (warns; casting works without it) |
+| mpv | `mpv` is on `PATH` (warns; YouTube, films and photos work without it) |
+
+The receiver's own log is in the user journal:
+
+```sh
+journalctl --user -u couchloom-castd -n 200
+```
+
+The log holds no tokens, cookies, invite links, signed URLs, album keys or temporary paths; the e2e
+suite checks this after every scenario. When you share a log, it is still worth reading it first.
+
+Folders, all private to your user:
+
+| What | Where |
+|---|---|
+| Settings (`receiver.json`, `settings.json`, `media/*.json`) | `~/.config/couchloom-cast/` |
+| Identity, paired devices, history | `~/.local/share/couchloom-cast/` |
+| Thumbnails and transfers in progress | `~/.cache/couchloom-cast/` |
+| Local socket, ready file | `$XDG_RUNTIME_DIR/couchloom-cast/` |
+| Installed releases | `~/.local/share/couchloom-cast/releases/`, `current` points at the one in use |
+
+## Pairing
+
+**The phone cannot find the TV.** Phones find the TV by mDNS (`_couchloom-cast._tcp`) on the local
+network. Check that the phone and the TV are on the same network and that the network passes
+multicast (guest networks and some mesh systems do not). On the TV, `avahi-browse -rt _couchloom-cast._tcp`
+should list it. If `receiver.json` has `"mdns": false`, enter the address by hand on the phone.
+
+**The code is refused.** Pairing codes last a short time and are used once. Open Settings → Pair a
+phone on the TV again for a new one.
+
+**The numbers on the phone and the TV differ.** Do not allow it. The confirmation number is derived
+from the TV's certificate as the phone saw it; a different number means the phone is not talking
+to this TV directly.
+
+**A paired phone suddenly says the TV is not the one it paired with.** The TV's identity was
+replaced (`identity.rotate`), which makes a new key: every phone has to pair again, on purpose.
+Renewing the certificate (`identity.renew`; the certificate lasts ten years) keeps the key, so phones stay paired.
+
+**Safari or a guest page says "Browser access is off" or gets 403.**
+- Browser access needs the public address set on the TV (the browser address in Settings,
+  `https://cast.home.example` in the examples) and a reverse proxy in front of `127.0.0.1:8772`;
+  see `packaging/caddy/Caddyfile.example`.
+- The address in the settings must be exactly what the browser shows, with no port and no path.
+  The receiver refuses requests whose host or origin differs.
+- The proxy must pass the host (`header_up Host {host}` and `X-Forwarded-Host`); without it every
+  request is refused as "Wrong host".
+- The doctor's browser certificate check tells whether the name resolves and the proxy answers.
+
+**A guest link does not work.** An invite lasts 2 hours unless the owner adds time; ending or
+expiry closes its sessions and replaces the link. Open guest access on the TV for a new QR code.
+
+## Failed playback
+
+Every failed cast has a reason on the phone and on the TV. The codes:
+
+| Code | Meaning | What to do |
+|---|---|---|
+| `sign_in_required` | the site needs an account the TV does not have | open it in the app it belongs to |
+| `drm` | the video is protected | play it in its own app on the TV |
+| `unsupported_media` | the link is not a video, audio or photo the TV can play | send the page's video link instead |
+| `expired` | a temporary link ran out before the TV fetched it | share it again |
+| `invalid_url` | not a web address | check the link |
+| `blocked_address` | the link points at this TV, a local or private address | links to your own network are refused on purpose |
+| `no_match` | no film or episode matched the title | pick from the alternatives or search on the TV |
+| `provider_unavailable` | the service it needs is not reachable (see below) | check that service |
+| `player_missing` | the app that plays it is not installed or not set up | see below |
+
+**YouTube opens nothing.** YouTube plays in VacuumTube through the Bigscreen bridge. Check that
+the bridge is running (`systemctl --user status bigscreen-bridge`) and that
+`~/.config/bigscreen-bridge/config.json` exists and is private (0600).
+
+**Films open the right title but do not start.** That is by design: films and episodes open in
+Stremio at the title, and you pick the stream. Nothing is played or skipped for you.
+
+**A direct video or HLS link fails at once.** Run the doctor: mpv must be installed. Then check
+the log for the problem code.
+
+**Music says `player_missing`.** Music plays through Music Assistant. Check
+`~/.config/couchloom-cast/media/music_assistant.json` (address, token, player) on the TV in
+the connection settings. Known issue in this release: the room name the receiver sends must match a
+Music Assistant player name; see `tests/e2e/MATRIX.md`.
+
+**Photos from a private album are refused.** The phone needs the private albums permission,
+given to that device on the TV.
+
+**Mirroring (AirPlay) is not offered.** AirPlay needs UxPlay installed and enabled in Settings;
+when it is not, phones are told it is unavailable instead of being shown a broken option.
+
+## Unavailable optional services
+
+Couchloom Cast keeps working without any of these; only the features that need them stop, and
+they say so.
+
+| Service | Without it | How to check |
+|---|---|---|
+| Bigscreen bridge | YouTube, app focus, Home Assistant entities | `systemctl --user status bigscreen-bridge` |
+| Couchloom Remote (`org.bigscreen.Remote`) | Wake the TV, remote keys from the phone | `systemctl --user status bigscreen-remote`; wake needs CEC and the device's permission |
+| Home Assistant | the Couchloom Cast entities; casting itself is unaffected | Home Assistant → Bigscreen bridge integration |
+| Music Assistant | music | its web page; the player named in `media/music_assistant.json` |
+| Immich | photos and albums | its web page; the key in the TV's connection settings |
+| Glance | the small "Added to queue by …" notices | `systemctl --user status plasma-glance` |
+| KDE Bigscreen UI | the TV app's screens (it shows only a message) | `bigscreen-suite doctor` |
+| Reverse proxy | Safari and guests | the doctor's browser certificate check |
+
+**Home Assistant shows "unsupported" for Couchloom Cast.** The bridge needs the release that knows
+the `cast` component; until then the entities are not offered at all. When it is current, restart
+the bridge after the receiver has started once.
+
+**Home Assistant shows no title while something plays.** Private sessions (private albums, guest
+casts the owner marked private) are never published to Home Assistant, by design.
+
+## Install and uninstall
+
+- `install.sh` never needs sudo and never fails because KDE Bigscreen UI is missing; it prints a
+  warning with the next step.
+- `uninstall.sh` removes the program, the unit, the launcher and the menu entry and keeps your
+  settings and paired devices; `uninstall.sh --purge` removes those too.
+- A failed upgrade can be rolled back by pointing `~/.local/share/couchloom-cast/current` at the
+  previous folder in `releases/` and restarting the service.

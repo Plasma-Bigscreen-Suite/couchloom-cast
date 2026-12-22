@@ -1,0 +1,90 @@
+{
+ "_comment": "GET /api/v1/players (optional ?type=<media type> filters by media_types).",
+ "_schema": "players",
+ "value": {
+  "players": [
+   {
+    "id": "vacuumtube",
+    "name": "VacuumTube",
+    "installed": true,
+    "reachable": true,
+    "media_types": [
+     "youtube_video",
+     "youtube_playlist",
+     "youtube_live"
+    ],
+    "verified": true,
+    "note": null,
+    "default_for": []
+   },
+   {
+    "id": "stremio",
+    "name": "Stremio TV",
+    "installed": true,
+    "reachable": true,
+    "media_types": [
+     "movie",
+     "series",
+     "episode"
+    ],
+    "verified": true,
+    "note": null,
+    "default_for": []
+   },
+   {
+    "id": "couchside",
+    "name": "Couchside",
+    "installed": true,
+    "reachable": true,
+    "media_types": [
+     "music_track",
+     "music_album",
+     "music_playlist"
+    ],
+    "verified": true,
+    "note": null,
+    "default_for": []
+   },
+   {
+    "id": "direct",
+    "name": "Video player",
+    "installed": true,
+    "reachable": true,
+    "media_types": [
+     "file",
+     "stream",
+     "webpage"
+    ],
+    "verified": true,
+    "note": null,
+    "default_for": []
+   },
+   {
+    "id": "immich_viewer",
+    "name": "Immich",
+    "installed": true,
+    "reachable": true,
+    "media_types": [
+     "immich_assets",
+     "immich_album"
+    ],
+    "verified": true,
+    "note": null,
+    "default_for": []
+   },
+   {
+    "id": "browser",
+    "name": "Web browser",
+    "installed": true,
+    "reachable": true,
+    "media_types": [
+     "webpage"
+    ],
+    "verified": false,
+    "note": null,
+    "default_for": []
+   }
+  ],
+  "defaults": {}
+ }
+}

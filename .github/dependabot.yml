@@ -1,0 +1,47 @@
+# .github/dependabot.yml: weekly grouped updates of the pinned GitHub Actions (the shreyasajj/ci
+# workflows are used at @latest and need no updates), the hashed pip locks CI installs
+# (requirements-test.txt at the root, tv/requirements-ci.txt for the TV app's container job) and
+# the web app's npm dev tools. Every update is auto-merged once CI passes (automerge.yml).
+# shortcuts/ has no package.json: its tests use Node's standard library only.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    # Wait a week before proposing a new release; security updates are not delayed.
+    cooldown:
+      default-days: 7
+    groups:
+      github-actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: fix(deps)
+
+  - package-ecosystem: pip
+    directories:
+      - /
+      - /tv
+    schedule:
+      interval: weekly
+    # Wait a week before proposing a new release; security updates are not delayed.
+    cooldown:
+      default-days: 7
+    groups:
+      pip:
+        patterns: ["*"]
+    commit-message:
+      prefix: fix(deps)
+
+  - package-ecosystem: npm
+    directory: /web
+    schedule:
+      interval: weekly
+    # Wait a week before proposing a new release; security updates are not delayed.
+    cooldown:
+      default-days: 7
+    groups:
+      npm:
+        patterns: ["*"]
+    commit-message:
+      prefix: fix(deps)

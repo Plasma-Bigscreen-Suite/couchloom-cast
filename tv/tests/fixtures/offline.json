@@ -1,0 +1,5 @@
+{
+  "_comment": "Sample data for TV app screenshots and tests only. The receiver is not reachable.",
+  "extends": "household-owner",
+  "_offline": true
+}

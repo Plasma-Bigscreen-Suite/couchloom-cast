@@ -1,0 +1,131 @@
+{
+ "_comment": "Sample data for TV app screenshots and tests only. Replies of the fake receiver to list commands, in the receiver's shapes (connections.list is a list; players.list is protocol/fixtures/responses/players.json with the defaults set).",
+ "connections.list": [
+  {
+   "id": "immich",
+   "name": "Immich",
+   "state": "connected",
+   "detail": "Photos and videos · Display only",
+   "fields": {}
+  },
+  {
+   "id": "music_assistant",
+   "name": "Music Assistant",
+   "state": "connected",
+   "detail": "Living Room TV · Couchside",
+   "fields": {}
+  },
+  {
+   "id": "home_assistant",
+   "name": "Home Assistant",
+   "state": "connected",
+   "detail": "Couchloom Bridge",
+   "fields": {}
+  },
+  {
+   "id": "airplay",
+   "name": "AirPlay",
+   "state": "connected",
+   "detail": null,
+   "fields": {}
+  }
+ ],
+ "players.list": {
+  "players": [
+   {
+    "id": "vacuumtube",
+    "name": "VacuumTube",
+    "installed": true,
+    "reachable": true,
+    "media_types": [
+     "youtube_video",
+     "youtube_playlist",
+     "youtube_live"
+    ],
+    "verified": true,
+    "note": null,
+    "default_for": []
+   },
+   {
+    "id": "stremio",
+    "name": "Stremio TV",
+    "installed": true,
+    "reachable": true,
+    "media_types": [
+     "movie",
+     "series",
+     "episode"
+    ],
+    "verified": true,
+    "note": null,
+    "default_for": []
+   },
+   {
+    "id": "couchside",
+    "name": "Couchside",
+    "installed": true,
+    "reachable": true,
+    "media_types": [
+     "music_track",
+     "music_album",
+     "music_playlist"
+    ],
+    "verified": true,
+    "note": null,
+    "default_for": []
+   },
+   {
+    "id": "direct",
+    "name": "Video player",
+    "installed": true,
+    "reachable": true,
+    "media_types": [
+     "file",
+     "stream",
+     "webpage"
+    ],
+    "verified": true,
+    "note": null,
+    "default_for": []
+   },
+   {
+    "id": "immich_viewer",
+    "name": "Immich",
+    "installed": true,
+    "reachable": true,
+    "media_types": [
+     "immich_assets",
+     "immich_album"
+    ],
+    "verified": true,
+    "note": null,
+    "default_for": []
+   },
+   {
+    "id": "browser",
+    "name": "Web browser",
+    "installed": true,
+    "reachable": true,
+    "media_types": [
+     "webpage"
+    ],
+    "verified": false,
+    "note": null,
+    "default_for": []
+   }
+  ],
+  "defaults": {
+   "youtube_video": "vacuumtube",
+   "movie": "stremio",
+   "music_track": "couchside",
+   "immich_album": "immich_viewer",
+   "file": "direct"
+  }
+ },
+ "connections.test": {
+  "id": "immich",
+  "name": "Immich",
+  "state": "connected",
+  "detail": null
+ }
+}

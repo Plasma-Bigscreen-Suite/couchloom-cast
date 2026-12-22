@@ -1,0 +1,22 @@
+{
+  "_comment": "Owner snapshot of a fresh install (T01). Private access, public invites, history and AirPlay off; no devices; no queue.",
+  "type": "snapshot", "protocol": 1, "session_id": "fixture-fresh", "revision": 1,
+  "tv": {"id": "5a1e7c1e-0000-4000-8000-00000000f8e5", "name": "Living Room TV", "version": "0.1.0"},
+  "clock": "2026-12-21T20:42:00",
+  "receiver": {"state": "ready", "browser_origin": null,
+    "airplay": {"enabled": false, "reachable": false, "name": "Living Room TV"},
+    "cec": {"connected": false, "tv_power": "unknown", "active_source": false}},
+  "now_playing": null,
+  "queue": {"contributors": 0, "paused_reason": null, "items": []},
+  "requests": [],
+  "photos": null, "mirror": null, "transfers": [],
+  "history": [],
+  "pairing": {"offer": null, "requests": []},
+  "guest": {"invite": null, "sessions": []},
+  "surface": null, "match": null, "recovery": null,
+  "devices": [],
+  "settings": {"tv.name": "Living Room TV", "cec.wake_and_switch": false, "guest.decision": "ask",
+    "history.enabled": false, "artwork.colors": "artwork", "airplay.enabled": false,
+    "browser.origin": null, "setup.done": false},
+  "you": {"role": "owner", "id": "local", "name": "Living Room TV", "permissions": {}, "private_session": false}
+}

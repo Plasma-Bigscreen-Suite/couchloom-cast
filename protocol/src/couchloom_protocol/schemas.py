@@ -1,0 +1,862 @@
+"""Strict validators for every request, response, snapshot and event in CONTRACT.md.
+
+Each schema validates Python values decoded from JSON (``schema.validate(value)`` raises
+``SchemaError`` with a JSON path) and exports a JSON Schema (``schema.json()``) for clients in
+other languages: ``couchloom-protocol-schemas <dir>`` writes one file per name in ``SCHEMAS``.
+Requests refuse unknown keys; responses, snapshots and events allow keys added later
+(contract changes are additive), except where noted.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import sys
+from abc import ABC, abstractmethod
+from collections.abc import Callable, Mapping, Sequence
+from pathlib import Path
+from typing import Any
+
+from . import constants as C
+from .media import MediaError, validate_ref
+
+__all__ = ["REQUESTS", "RESPONSES", "SCHEMAS", "SchemaError", "validate"]
+
+
+class SchemaError(ValueError):
+    def __init__(self, path: str, message: str):
+        super().__init__(f"{path or '$'}: {message}")
+        self.path = path or "$"
+        self.message = message
+
+
+class Schema(ABC):
+    @abstractmethod
+    def validate(self, value: Any, path: str = "$") -> Any:
+        """Return ``value`` when it matches, else raise ``SchemaError`` naming its JSON path."""
+
+    @abstractmethod
+    def json(self) -> dict[str, Any]:
+        """This schema as a JSON Schema fragment."""
+
+
+class Any_(Schema):
+    def validate(self, value, path="$"):
+        return value
+
+    def json(self):
+        return {}
+
+
+class Null(Schema):
+    def validate(self, value, path="$"):
+        if value is not None:
+            raise SchemaError(path, "must be null")
+        return value
+
+    def json(self):
+        return {"type": "null"}
+
+
+class Bool(Schema):
+    def validate(self, value, path="$"):
+        if not isinstance(value, bool):
+            raise SchemaError(path, "must be true or false")
+        return value
+
+    def json(self):
+        return {"type": "boolean"}
+
+
+class Str(Schema):
+    def __init__(
+        self,
+        max_len: int = 300,
+        min_len: int = 0,
+        pattern: str | None = None,
+        enum: Sequence[str] | None = None,
+    ):
+        self.max_len, self.min_len, self.enum = max_len, min_len, tuple(enum) if enum else None
+        self.pattern = re.compile(pattern) if pattern else None
+
+    def validate(self, value, path="$"):
+        if not isinstance(value, str):
+            raise SchemaError(path, "must be a string")
+        if self.enum is not None:
+            if value not in self.enum:
+                raise SchemaError(path, "must be one of " + ", ".join(self.enum))
+            return value
+        if not self.min_len <= len(value) <= self.max_len:
+            raise SchemaError(path, f"must be {self.min_len}-{self.max_len} characters")
+        if re.search(r"[\x00-\x08\x0b-\x1f\x7f]", value):
+            raise SchemaError(path, "must not contain control characters")
+        if self.pattern is not None and not self.pattern.fullmatch(value):
+            raise SchemaError(path, "has an invalid format")
+        return value
+
+    def json(self):
+        if self.enum is not None:
+            return {"type": "string", "enum": list(self.enum)}
+        out: dict[str, Any] = {"type": "string", "maxLength": self.max_len}
+        if self.min_len:
+            out["minLength"] = self.min_len
+        if self.pattern is not None:
+            out["pattern"] = "^(?:" + self.pattern.pattern + ")$"
+        return out
+
+
+class Num(Schema):
+    def __init__(self, low: float | None = None, high: float | None = None, integer: bool = False):
+        self.low, self.high, self.integer = low, high, integer
+
+    def validate(self, value, path="$"):
+        if isinstance(value, bool) or not isinstance(value, int | float):
+            raise SchemaError(path, "must be a number")
+        if self.integer and not isinstance(value, int):
+            raise SchemaError(path, "must be an integer")
+        if value != value or value in (float("inf"), float("-inf")):
+            raise SchemaError(path, "must be finite")
+        if self.low is not None and value < self.low:
+            raise SchemaError(path, f"must be at least {self.low}")
+        if self.high is not None and value > self.high:
+            raise SchemaError(path, f"must be at most {self.high}")
+        return value
+
+    def json(self):
+        out: dict[str, Any] = {"type": "integer" if self.integer else "number"}
+        if self.low is not None:
+            out["minimum"] = self.low
+        if self.high is not None:
+            out["maximum"] = self.high
+        return out
+
+
+def Int(low: int | None = None, high: int | None = None) -> Num:
+    return Num(low, high, integer=True)
+
+
+class Arr(Schema):
+    def __init__(self, item: Schema, max_items: int = 1000, min_items: int = 0):
+        self.item, self.max_items, self.min_items = item, max_items, min_items
+
+    def validate(self, value, path="$"):
+        if not isinstance(value, list):
+            raise SchemaError(path, "must be a list")
+        if not self.min_items <= len(value) <= self.max_items:
+            raise SchemaError(path, f"must have {self.min_items}-{self.max_items} items")
+        for i, v in enumerate(value):
+            self.item.validate(v, f"{path}[{i}]")
+        return value
+
+    def json(self):
+        out = {"type": "array", "items": self.item.json(), "maxItems": self.max_items}
+        if self.min_items:
+            out["minItems"] = self.min_items
+        return out
+
+
+class Obj(Schema):
+    def __init__(
+        self,
+        required: Mapping[str, Schema] | None = None,
+        optional: Mapping[str, Schema] | None = None,
+        extra: bool = False,
+        values: Schema | None = None,
+    ):
+        self.required = dict(required or {})
+        self.optional = dict(optional or {})
+        self.extra = extra
+        self.values = values  # schema for every value of a free-form map
+
+    def validate(self, value, path="$"):
+        if not isinstance(value, dict):
+            raise SchemaError(path, "must be an object")
+        for key, schema in self.required.items():
+            if key not in value:
+                raise SchemaError(f"{path}.{key}", "is required")
+            schema.validate(value[key], f"{path}.{key}")
+        for key, schema in self.optional.items():
+            if key in value:
+                schema.validate(value[key], f"{path}.{key}")
+        if self.values is not None:
+            for key, v in value.items():
+                if not isinstance(key, str) or len(key) > 64:
+                    raise SchemaError(path, "has an invalid key")
+                self.values.validate(v, f"{path}.{key}")
+        elif not self.extra:
+            unknown = set(value) - set(self.required) - set(self.optional)
+            if unknown:
+                raise SchemaError(path, "unknown keys: " + ", ".join(sorted(map(str, unknown))))
+        return value
+
+    def json(self):
+        out: dict[str, Any] = {"type": "object"}
+        props = {k: s.json() for k, s in {**self.required, **self.optional}.items()}
+        if props:
+            out["properties"] = props
+        if self.required:
+            out["required"] = list(self.required)
+        if self.values is not None:
+            out["additionalProperties"] = self.values.json()
+        else:
+            out["additionalProperties"] = self.extra
+        return out
+
+
+class OneOf(Schema):
+    def __init__(self, *options: Schema):
+        self.options = options
+
+    def validate(self, value, path="$"):
+        errors = []
+        for option in self.options:
+            try:
+                return option.validate(value, path)
+            except SchemaError as error:
+                errors.append(error)
+        best = max(errors, key=lambda e: len(e.path))
+        raise best
+
+    def json(self):
+        return {"anyOf": [o.json() for o in self.options]}
+
+
+class Check(Schema):
+    """A schema plus a Python check that JSON Schema cannot express."""
+
+    def __init__(self, base: Schema, check: Callable[[Any, str], None]):
+        self.base, self.check = base, check
+
+    def validate(self, value, path="$"):
+        self.base.validate(value, path)
+        self.check(value, path)
+        return value
+
+    def json(self):
+        return self.base.json()
+
+
+def Maybe(schema: Schema) -> OneOf:
+    return OneOf(schema, Null())
+
+
+def validate(name: str, value: Any) -> Any:
+    """Validate ``value`` against ``SCHEMAS[name]``."""
+    return SCHEMAS[name].validate(value)
+
+
+# -- shared pieces ------------------------------------------------------------------------------------
+
+ID = Str(128, 1, r"[A-Za-z0-9_.:-]+")
+UUID = Str(36, 36, r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+COMMAND_ID = Str(64, 8, r"[A-Za-z0-9_-]+")
+NAME = Str(64, 1)
+TEXT = Str(300)
+INSTANT = Str(40, 20, r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z")
+INSTANT_LOOSE = Str(40, 19, r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z?")
+SECONDS = Num(0, 1e7)
+URL = Str(2048, 1, r"https?://\S+")
+
+
+def _ref_check(value, path):
+    try:
+        validate_ref(value["type"], value["ref"])
+    except MediaError as error:
+        raise SchemaError(path + ".ref", str(error)) from None
+
+
+MEDIA = Check(
+    Obj(
+        {"type": Str(enum=C.MEDIA_TYPES), "ref": Obj(extra=True)},
+        {
+            "title": Maybe(TEXT),
+            "subtitle": Maybe(TEXT),
+            "source": Maybe(TEXT),
+            "artwork": Maybe(Str(600)),
+            "duration": Maybe(SECONDS),
+            "live": Bool(),
+        },
+        extra=True,
+    ),
+    _ref_check,
+)
+PRIVATE = Obj({"private": Bool()}, {"item_id": Maybe(ID)})
+PERMISSIONS = Obj(
+    optional={
+        "interrupt": Str(enum=C.INTERRUPT_RULES),
+        "wake": Bool(),
+        "remote": Bool(),
+        "private_albums": Bool(),
+        "history": Bool(),
+    },
+)
+SENDER = Obj(
+    {"name": Maybe(NAME), "role": Str(enum=C.SENDER_ROLES)},
+    {"id": Maybe(ID), "device": Maybe(NAME)},
+    extra=True,
+)
+PLAYER_REF = Obj({"id": ID, "name": NAME}, extra=True)
+VOLUME = Obj(
+    {"mode": Str(enum=C.VOLUME_MODES)},
+    {"level": Maybe(Num(0, 1)), "muted": Maybe(Bool()), "target": Maybe(NAME)},
+    extra=True,
+)
+DETAIL = Maybe(Obj({"code": ID, "message": TEXT}, {"player": Maybe(ID)}, extra=True))
+PROBLEM = Obj(
+    {"code": Str(enum=C.PROBLEM_CODES), "message": TEXT},
+    {"alternatives": Arr(ID, 10), "detail": Maybe(TEXT)},
+    extra=True,
+)
+STATUS = Str(enum=C.STATUSES)
+
+
+def _false(value, path):
+    if value is not False:
+        raise SchemaError(path, "must be false")
+
+
+def _code_xor_offer(value, path):
+    if ("code" in value) == ("offer" in value):
+        raise SchemaError(path, "exactly one of code and offer is required")
+
+
+ERROR = Obj(
+    {
+        "ok": Check(Bool(), _false),
+        "error": Obj({"code": Str(enum=C.ERROR_CODES), "message": TEXT}, extra=True),
+    },
+    extra=True,
+)
+
+# -- requests (strict) ------------------------------------------------------------------------------
+
+PAIR_START = Check(
+    Obj(
+        {
+            "device_name": NAME,
+            "platform": Str(enum=C.PLATFORMS),
+            "client_nonce": Str(64, 16, r"[A-Za-z0-9_-]+"),
+        },
+        {"code": Str(32, 1), "offer": Str(128, 16, r"[A-Za-z0-9_-]+")},
+    ),
+    _code_xor_offer,
+)
+GUEST_JOIN = Obj({"invite": Str(128, 16, r"[A-Za-z0-9_-]+"), "name": NAME})
+RESOLVE = Obj(
+    {
+        "input": OneOf(
+            Obj({"kind": Str(enum=("url",)), "url": Str(2048, 1)}),
+            Obj(
+                {"kind": Str(enum=("immich",)), "asset_ids": Arr(ID, 500)},
+                {"album_id": Maybe(ID), "start_index": Maybe(Int(0, 100000)), "live": Bool()},
+            ),
+            Obj({"kind": Str(enum=("transfer",)), "transfer_id": ID}),
+            Obj({"kind": Str(enum=("mirror",))}),
+            Obj({"kind": Str(enum=("history",)), "history_id": ID}),
+        )
+    },
+    {"room": Maybe(NAME)},
+)
+COMMAND = Obj(
+    {"command_id": COMMAND_ID, "tv_id": ID, "preview_id": ID, "action": Str(enum=C.ACTIONS)},
+    {
+        "candidate": Maybe(Int(0, 50)),
+        "player": Maybe(ID),
+        "start_time": Maybe(SECONDS),
+        "remember_player": Bool(),
+        "private": Bool(),
+    },
+)
+QUEUE_MOVE = Obj({"item_id": ID, "before": Maybe(ID), "base_revision": Int(0)})
+CONTROL = Obj(
+    {"command_id": COMMAND_ID, "action": Str(enum=C.CONTROL_ACTIONS), "item_id": ID},
+    {"value": Maybe(OneOf(Num(-1e7, 1e7), Bool(), Str(32)))},
+)
+REMOTE = Obj({"key": Str(enum=C.REMOTE_KEYS)})
+REMOTE_TEXT = Obj({"text": Str(256, 0)})
+REMOTE_POWER = Obj({"on": Bool()})
+PHOTO_OPTIONS = Obj(
+    optional={
+        "duration": Int(2, 600),
+        "transition": Str(enum=("crossfade", "slide", "none")),
+        "loop": Bool(),
+        "fit": Str(enum=("fit", "fill")),
+        "live": Bool(),
+    },
+)
+PHOTOS_CONTROL = Obj(
+    {"action": Str(enum=C.PHOTO_ACTIONS)}, {"index": Int(0, 100000), "options": PHOTO_OPTIONS}
+)
+TRANSFER_CREATE = Obj(
+    {"name": Str(255, 1), "size": Int(1, 2**42)}, {"mime": Maybe(Str(128, 1, r"[\w.+-]+/[\w.+-]+"))}
+)
+MIRROR_START = Obj({"command_id": COMMAND_ID})
+MIRROR_SIGNAL = Obj(
+    {"type": Str(enum=("mirror_signal",)), "mirror_id": ID},
+    {"sdp": Obj(extra=True), "candidate": Maybe(Obj(extra=True))},
+)
+SESSION_PRIVATE = Obj({"private": Bool()})
+PLAYERS_DEFAULT = Obj({"type": Str(enum=C.MEDIA_TYPES), "player": Maybe(ID)})
+INTEGRATION_SUBMIT = Obj(  # added 2026-12-21: local UI socket, Home Assistant through integrations/
+    {
+        "source": Str(enum=("home_assistant",)),
+        "command_id": COMMAND_ID,
+        "input": Obj({"kind": Str(enum=("url",)), "url": Str(2048, 1)}),
+        "action": Str(enum=("play_now", "ask", "queue")),
+    },
+    {"start_time": Maybe(SECONDS)},
+)
+UI_COMMAND = Obj({"id": OneOf(Str(64, 1), Int()), "command": Str(64, 1, r"[a-z_]+(\.[a-z_]+)*")}, extra=True)
+
+# -- responses ----------------------------------------------------------------------------------------
+
+INFO = Obj(
+    {
+        "protocol": Int(1),
+        "tv_id": ID,
+        "name": NAME,
+        "version": Str(32),
+        "pairing": Str(enum=("available", "closed")),
+        "browser_origin": Maybe(URL),
+        "pin": Str(64, 43, r"[A-Za-z0-9_-]+"),
+    },
+    {  # added 2026-12-21
+        "shortcut_url": Maybe(Str(80, 1, C.SHORTCUT_URL_PATTERN)),
+        "artwork": Null(),  # reserved: no room picture before pairing in version 1
+        "android_apk": Maybe(
+            Obj(
+                {
+                    "version": Str(32, 1),
+                    "sha256": Str(64, 64, r"[0-9a-f]{64}"),
+                    "size": Int(1),
+                    "url": Str(200, 1),
+                },
+                {
+                    "signer_sha256": Maybe(Str(64, 64, r"[0-9a-f]{64}")),
+                    "min_android": Maybe(Int(1, 100)),
+                    "package": Maybe(Str(128, 1, r"[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+")),
+                },
+            )
+        ),
+        "airplay": Obj({"enabled": Bool(), "reachable": Bool(), "name": Maybe(NAME)}),
+    },
+    extra=True,
+)
+PAIR_STARTED = Obj(
+    {"pairing_id": ID, "confirm_code": Str(9, 9, r"[0-9A-Z]{4}-[0-9A-Z]{4}"), "expires_at": INSTANT},
+    extra=True,
+)
+PAIR_STATE = Obj({"state": Str(enum=C.PAIRING_STATES)}, {"device_id": ID, "token": Str(128, 32)}, extra=True)
+SESSION = Obj(
+    {
+        "role": Str(enum=C.ROLES),
+        "name": Maybe(NAME),
+        "permissions": PERMISSIONS,
+        "private_session": Bool(),
+        "csrf": Str(128),
+    },
+    {"device_id": ID, "guest_id": ID, "expires_at": INSTANT},
+    extra=True,
+)
+PLAYER_CHOICE = Obj(
+    {"id": ID, "name": NAME, "verified": Bool(), "default": Bool()}, {"note": Maybe(TEXT)}, extra=True
+)
+CANDIDATE = Obj(
+    {
+        "media": MEDIA,
+        "start_time": Maybe(SECONDS),
+        "start_time_source": Maybe(Str(enum=("link", "saved"))),
+        "players": Arr(PLAYER_CHOICE, 20),
+        "actions": Arr(Str(enum=C.ACTIONS), 3),
+        "notes": Arr(TEXT, 20),
+    },
+    extra=True,
+)
+RESOLVED = Obj(
+    {
+        "preview_id": Maybe(ID),
+        "candidates": Arr(CANDIDATE, 50),
+        "ambiguous": Bool(),
+        "problem": Maybe(PROBLEM),
+    },
+    extra=True,
+)
+COMMAND_RESULT = Obj(
+    {
+        "command_id": COMMAND_ID,
+        "status": STATUS,
+        "item_id": Maybe(ID),
+        "request_id": Maybe(ID),
+        "revision": Int(0),
+    },
+    {"detail": DETAIL},
+    extra=True,
+)
+
+# -- snapshot -----------------------------------------------------------------------------------------
+
+NOW_PLAYING = OneOf(
+    PRIVATE,
+    Obj(
+        {"item_id": ID, "status": STATUS, "media": MEDIA, "player": PLAYER_REF, "sender": SENDER},
+        {
+            "command_id": Maybe(ID),
+            "position": Maybe(SECONDS),
+            "position_at": Maybe(INSTANT),
+            "duration": Maybe(SECONDS),
+            "rate": Num(0, 16),
+            "capabilities": Arr(Str(enum=C.CAPABILITIES), 20),
+            "volume": VOLUME,
+            "detail": DETAIL,
+        },
+        extra=True,
+    ),
+)
+QUEUE_ITEM = OneOf(
+    PRIVATE,
+    Obj(
+        {"item_id": ID, "status": STATUS, "media": MEDIA, "player": PLAYER_REF, "sender": SENDER},
+        {
+            "command_id": Maybe(ID),
+            "added_at": INSTANT,
+            "can": Arr(Str(enum=("move", "remove", "retry")), 3),
+            "detail": DETAIL,
+        },
+        extra=True,
+    ),
+)
+QUEUE = Obj(
+    {
+        "items": Arr(QUEUE_ITEM, 500),
+        "contributors": Int(0),
+        "paused_reason": Maybe(Str(enum=C.QUEUE_PAUSED_REASONS)),
+    },
+    {"revision": Int(0)},
+    extra=True,
+)
+REQUEST = Obj(
+    {
+        "request_id": ID,
+        "sender": SENDER,
+        "media": MEDIA,
+        "will_pause": Maybe(TEXT),
+        "expires_at": INSTANT,
+        "default_action": Str(enum=("queue",)),
+    },
+    {"command_id": Maybe(ID), "player": Maybe(PLAYER_REF), "created_at": INSTANT},
+    extra=True,
+)
+PHOTO_ITEM = Obj(
+    {"asset_id": ID, "kind": Str(enum=("photo", "video"))},
+    {"duration": Maybe(SECONDS), "thumb": Maybe(Str(600)), "location": Maybe(TEXT)},
+    extra=True,
+)
+PHOTOS = Obj(
+    {
+        "album": Maybe(Obj({"id": Maybe(ID), "title": Maybe(TEXT), "count": Int(0)}, extra=True)),
+        "items": Arr(PHOTO_ITEM, 100000),
+        "index": Int(0),
+        "playing": Bool(),
+        "options": Obj(
+            {"duration": Num(1, 600), "transition": Str(32), "loop": Bool(), "fit": Str(16), "live": Bool()},
+            extra=True,
+        ),
+    },
+    extra=True,
+)
+MIRROR = Obj(
+    {
+        "mirror_id": ID,
+        "sender": SENDER,
+        "kind": Str(enum=("webrtc", "airplay")),
+        "state": Str(enum=C.MIRROR_STATES),
+    },
+    {"width": Maybe(Int(0)), "height": Maybe(Int(0)), "started_at": INSTANT},
+    extra=True,
+)
+TRANSFER = Obj(
+    {
+        "transfer_id": ID,
+        "name": Str(255),
+        "size": Int(0),
+        "received": Int(0),
+        "state": Str(enum=C.TRANSFER_STATES),
+    },
+    extra=True,
+)
+RECEIVER = Obj(
+    {
+        "state": Str(enum=("ready", "starting", "degraded")),
+        "browser_origin": Maybe(URL),
+        "airplay": Obj({"enabled": Bool(), "reachable": Bool()}, {"name": Maybe(NAME)}, extra=True),
+        "cec": Obj(
+            {
+                "connected": Bool(),
+                "tv_power": Str(enum=("on", "standby", "unknown")),
+                "active_source": Bool(),
+            },
+            extra=True,
+        ),
+    },
+    extra=True,
+)
+YOU = Obj(
+    {
+        "role": Str(enum=C.ROLES),
+        "id": Maybe(ID),
+        "name": Maybe(NAME),
+        "permissions": PERMISSIONS,
+        "private_session": Bool(),
+    },
+    {"expires_at": Maybe(INSTANT)},
+    extra=True,
+)
+HISTORY_ROW = Obj(
+    {"history_id": ID, "at": INSTANT_LOOSE, "title": Maybe(TEXT)},
+    {
+        "player": Maybe(NAME),
+        "artwork": Maybe(Str(600)),
+        "detail": Maybe(TEXT),
+        "media": MEDIA,
+        "sender": Maybe(SENDER),
+    },
+    extra=True,
+)
+PAIRING_OFFER = Obj(
+    {"code": Str(9, 9, r"[0-9A-Z]{4}-[0-9A-Z]{4}"), "expires_at": INSTANT, "qr": Str(1024)},
+    {"created_at": INSTANT, "pin": Str(64)},
+    extra=True,
+)
+PAIRING_REQUEST = Obj(
+    {
+        "pairing_id": ID,
+        "device_name": NAME,
+        "platform": Str(enum=C.PLATFORMS),
+        "confirm_code": Str(9, 9, r"[0-9A-Z]{4}-[0-9A-Z]{4}"),
+        "expires_at": INSTANT,
+    },
+    {"created_at": INSTANT},
+    extra=True,
+)
+GUEST_INVITE = Obj(
+    {"url": Maybe(Str(1024)), "expires_at": INSTANT, "sessions": Int(0)}, {"created_at": INSTANT}, extra=True
+)
+GUEST_SESSION = Obj({"guest_id": ID, "name": NAME, "expires_at": INSTANT}, {"joined_at": INSTANT}, extra=True)
+DEVICE = Obj(
+    {"device_id": ID, "name": NAME, "platform": Str(enum=C.PLATFORMS), "permissions": PERMISSIONS},
+    {"device_name": Maybe(NAME), "paired_at": INSTANT, "last_seen": Maybe(INSTANT), "online": Bool()},
+    extra=True,
+)
+SURFACE = Obj({"kind": Str(enum=C.SURFACES), "id": ID}, {"open": Bool()}, extra=True)
+MATCH = Obj(
+    {"command_id": ID, "candidates": Arr(Obj({"index": Int(0), "media": MEDIA}, extra=True), 50)},
+    {
+        "preview_id": Maybe(ID),
+        "sender": SENDER,
+        "player": Maybe(PLAYER_REF),
+        "reason": TEXT,
+        "kind": Str(32),
+        "expires_at": INSTANT,
+    },
+    extra=True,
+)
+RECOVERY = Obj(
+    {"recovery_id": ID, "media": MEDIA, "problem": PROBLEM},
+    {"command_id": Maybe(ID), "sender": SENDER, "preserved": Maybe(TEXT)},
+    extra=True,
+)
+SETTINGS = Obj(
+    optional={
+        "tv.name": NAME,
+        "cec.wake_and_switch": Bool(),
+        "guest.decision": Str(enum=("ask", "queue_only", "block")),
+        "history.enabled": Bool(),
+        "artwork.colors": Str(enum=("artwork", "theme")),
+        "airplay.enabled": Bool(),
+        "browser.origin": Maybe(URL),
+        "setup.done": Bool(),
+        "shortcut.url": Maybe(Str(80, 1, C.SHORTCUT_URL_PATTERN)),
+    },
+    extra=True,
+)
+
+# -- added 2026-12-21 (receiver): shapes other clients had to assume ------------------------------------
+
+TEXT_INPUT = Obj({"focused": Bool(), "authorized": Bool(), "label": Maybe(TEXT)})
+ALBUM = Obj({"id": ID, "title": TEXT, "count": Int(0)}, extra=True)
+IMMICH_ALBUMS = Obj({"albums": Arr(ALBUM, 10000)}, extra=True)
+IMMICH_ALBUM = Obj({"album": ALBUM, "items": Arr(PHOTO_ITEM, 100000)}, extra=True)
+PLAYER_INFO = Obj(
+    {
+        "id": ID,
+        "name": NAME,
+        "installed": Bool(),
+        "reachable": Bool(),
+        "media_types": Arr(Str(enum=C.MEDIA_TYPES), 32),
+        "verified": Bool(),
+        "note": Maybe(TEXT),
+        "default_for": Arr(Str(enum=C.MEDIA_TYPES), 32),
+    },
+    extra=True,
+)
+PLAYERS_LIST = Obj(
+    {"players": Arr(PLAYER_INFO, 64), "defaults": Obj(extra=True)},
+    extra=True,
+)
+HISTORY_LIST = Obj({"enabled": Bool(), "items": Arr(HISTORY_ROW, 1000)}, extra=True)
+STALE_REVISION = Obj(
+    {
+        "ok": Check(Bool(), _false),
+        "error": Obj({"code": Str(enum=("stale_revision",)), "message": TEXT}),
+        "queue": QUEUE,  # the latest queue, as this caller may see it
+        "revision": Int(0),  # the snapshot revision it belongs to
+    }
+)
+# receiver → phone on the events socket: the TV's single SDP answer (it carries the TV's
+# candidates; the TV does not trickle) and, from other implementations, optional candidates.
+MIRROR_SIGNAL_OUT = Obj(
+    {"type": Str(enum=("mirror_signal",)), "mirror_id": ID},
+    {
+        "sdp": Obj({"type": Str(enum=("answer",))}, extra=True),  # plus "sdp": the SDP text (CRLF lines)
+        "candidate": Maybe(
+            Obj({"candidate": Str(1024)}, {"sdpMid": Maybe(Str(64)), "sdpMLineIndex": Maybe(Int(0, 64))})
+        ),
+    },
+)
+
+SNAPSHOT = Obj(
+    {
+        "type": Str(enum=("snapshot",)),
+        "protocol": Int(1, 1),
+        "session_id": ID,
+        "revision": Int(0),
+        "tv": Obj({"id": ID, "name": NAME, "version": Str(32)}, extra=True),
+        "receiver": RECEIVER,
+        "now_playing": Maybe(NOW_PLAYING),
+        "queue": QUEUE,
+        "requests": Arr(REQUEST, 100),
+        "photos": Maybe(OneOf(PRIVATE, PHOTOS)),
+        "mirror": Maybe(MIRROR),
+        "transfers": Arr(TRANSFER, 100),
+        "you": YOU,
+    },
+    {
+        "_comment": Str(500),
+        "clock": INSTANT_LOOSE,
+        "history": Arr(HISTORY_ROW, 1000),
+        "pairing": Obj({"offer": Maybe(PAIRING_OFFER), "requests": Arr(PAIRING_REQUEST, 50)}, extra=True),
+        "guest": Obj({"invite": Maybe(GUEST_INVITE), "sessions": Arr(GUEST_SESSION, 64)}, extra=True),
+        "surface": Maybe(SURFACE),
+        "match": Maybe(MATCH),
+        "recovery": Maybe(RECOVERY),
+        "devices": Arr(DEVICE, 64),
+        "settings": SETTINGS,
+        "text_input": TEXT_INPUT,
+    },
+    extra=True,
+)
+
+EVENT_DATA: dict[str, Schema] = {
+    "now_playing": Maybe(NOW_PLAYING),
+    "queue": QUEUE,
+    "request": Obj(
+        {"request_id": ID, "state": Str(enum=("pending", *C.STATUSES))},
+        {"request": Maybe(REQUEST)},
+        extra=True,
+    ),
+    "command": Obj(
+        {"command_id": ID, "status": STATUS}, {"detail": DETAIL, "item_id": Maybe(ID)}, extra=True
+    ),
+    "photos": Maybe(OneOf(PRIVATE, PHOTOS)),
+    "mirror": Maybe(MIRROR),
+    "transfer": TRANSFER,
+    "receiver": RECEIVER,
+    "permissions": Obj({"permissions": PERMISSIONS}, extra=True),
+    "revoked": Obj({"reason": Str(64)}, extra=True),
+    "pairing_request": Obj(
+        {"pairing_id": ID, "state": Str(enum=C.PAIRING_STATES)},
+        {"request": Maybe(PAIRING_REQUEST)},
+        extra=True,
+    ),
+    "pairing_offer": Obj({"offer": Maybe(PAIRING_OFFER)}, extra=True),
+    "guest_invite": Obj({"invite": Maybe(GUEST_INVITE), "sessions": Arr(GUEST_SESSION, 64)}, extra=True),
+    "settings": SETTINGS,
+    "surface": Obj({"surface": Maybe(SURFACE)}, {"closed": Maybe(SURFACE)}, extra=True),
+    "match": Obj({"match": Maybe(MATCH)}, extra=True),
+    "recovery": Obj({"recovery": Maybe(RECOVERY)}, extra=True),
+    "devices": Obj({"devices": Arr(DEVICE, 64)}, extra=True),
+    "history": Obj({"changed": Bool()}, extra=True),
+    "revision": Obj(),
+    "text_input": TEXT_INPUT,
+}
+
+
+def _event_check(value, path):
+    schema = EVENT_DATA.get(value["event"])
+    if schema is None:
+        raise SchemaError(path + ".event", "unknown event")
+    schema.validate(value["data"], path + ".data")
+
+
+EVENT = Check(
+    Obj(
+        {"type": Str(enum=("event",)), "revision": Int(0), "event": Str(64), "data": Any_()},
+        {"session_id": ID},
+        extra=True,
+    ),
+    _event_check,
+)
+
+REQUESTS: dict[str, Schema] = {
+    "pair_start": PAIR_START,
+    "guest_join": GUEST_JOIN,
+    "resolve": RESOLVE,
+    "command": COMMAND,
+    "queue_move": QUEUE_MOVE,
+    "control": CONTROL,
+    "remote": REMOTE,
+    "remote_text": REMOTE_TEXT,
+    "remote_power": REMOTE_POWER,
+    "photos_control": PHOTOS_CONTROL,
+    "transfer_create": TRANSFER_CREATE,
+    "mirror_start": MIRROR_START,
+    "mirror_signal": MIRROR_SIGNAL,
+    "session_private": SESSION_PRIVATE,
+    "players_default": PLAYERS_DEFAULT,
+    "ui_command": UI_COMMAND,
+    "integration_submit": INTEGRATION_SUBMIT,
+}
+RESPONSES: dict[str, Schema] = {
+    "error": ERROR,
+    "info": INFO,
+    "pair_started": PAIR_STARTED,
+    "pair_state": PAIR_STATE,
+    "session": SESSION,
+    "resolved": RESOLVED,
+    "command_result": COMMAND_RESULT,
+    "snapshot": SNAPSHOT,
+    "event": EVENT,
+    "media": MEDIA,
+    "immich_albums": IMMICH_ALBUMS,
+    "immich_album": IMMICH_ALBUM,
+    "players": PLAYERS_LIST,
+    "history": HISTORY_LIST,
+    "stale_revision": STALE_REVISION,
+    "mirror_signal_out": MIRROR_SIGNAL_OUT,
+}
+SCHEMAS: dict[str, Schema] = {**REQUESTS, **RESPONSES}
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Write every schema as ``<dir>/<name>.schema.json``."""
+    args = list(sys.argv[1:] if argv is None else argv)
+    if len(args) != 1:
+        print("usage: couchloom-protocol-schemas <output-directory>", file=sys.stderr)
+        return 2
+    out = Path(args[0])
+    out.mkdir(parents=True, exist_ok=True)
+    for name, schema in SCHEMAS.items():
+        document = {"$schema": "https://json-schema.org/draft/2020-12/schema", "title": name, **schema.json()}
+        (out / f"{name}.schema.json").write_text(json.dumps(document, indent=1, sort_keys=True) + "\n")
+    print(f"wrote {len(SCHEMAS)} schemas to {out}")
+    return 0

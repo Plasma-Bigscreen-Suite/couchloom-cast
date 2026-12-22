@@ -1,0 +1,29 @@
+[Unit]
+Description=Couchloom Cast receiver
+Documentation=https://github.com/Plasma-Bigscreen-Suite/couchloom-cast
+# The session bus (Couchloom Remote, Bigscreen Bridge, Glance) belongs to the graphical session.
+After=graphical-session-pre.target plasma-core.target network-online.target
+Wants=network-online.target
+PartOf=graphical-session.target
+
+[Service]
+Type=exec
+ExecStart=%h/.local/share/couchloom-cast/current/bin/couchloom-castd
+Restart=on-failure
+RestartSec=3
+# Stop within the unit's timeout: the receiver ends its listeners and the player on SIGTERM.
+TimeoutStopSec=15
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+# What it writes: its own config, data and cache folders, and its runtime folder (ui.sock).
+ReadWritePaths=%h/.config/couchloom-cast %h/.local/share/couchloom-cast %h/.cache/couchloom-cast %t
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+UMask=0077
+
+[Install]
+WantedBy=graphical-session.target plasma-workspace.target

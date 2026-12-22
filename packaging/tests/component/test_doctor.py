@@ -1,0 +1,209 @@
+"""couchloom-cast-doctor against a private HOME, a stub systemctl and local sockets."""
+
+import datetime as dt
+import json
+import socket
+import ssl
+import threading
+
+import couchloom_cast_doctor as doctor
+import pytest
+from conftest import make_cert, stub
+
+
+@pytest.fixture
+def places(home):
+    return doctor.Places.from_env()
+
+
+def levels(findings):
+    return [(f.level, f.what) for f in findings]
+
+
+def test_a_stopped_receiver_is_a_failure_with_the_commands(home, monkeypatch):
+    monkeypatch.setenv("STUB_ACTIVE", "failed")
+    [stopped, not_enabled] = doctor.check_service()
+    assert stopped.level == "fail" and "journalctl --user -u couchloom-castd.service" in stopped.advice
+    assert not_enabled.level == "warn"
+    monkeypatch.setenv("STUB_ACTIVE", "active")
+    monkeypatch.setenv("STUB_ENABLED", "enabled")
+    assert levels(doctor.check_service()) == [("ok", "The receiver (couchloom-castd) is running")]
+
+
+def test_ports_and_the_private_socket(places):
+    native = socket.socket()
+    native.bind(("127.0.0.1", 0))
+    native.listen()
+    port = native.getsockname()[1]
+    found = doctor.check_ports(places, port, 1)
+    assert found[0].level == "ok" and found[-1].what == "The TV app's local socket is missing"
+    places.runtime.mkdir(parents=True)
+    sock = socket.socket(socket.AF_UNIX)
+    sock.bind(str(places.runtime / "ui.sock"))
+    (places.runtime / "ui.sock").chmod(0o600)
+    assert doctor.check_ports(places, port, 1)[-1].level == "ok"
+    (places.runtime / "ui.sock").chmod(0o666)
+    assert doctor.check_ports(places, port, 1)[-1].level == "fail"
+    native.close()
+    assert doctor.check_ports(places, port, 1)[0].level == "fail"
+    places.config.mkdir(parents=True)
+    (places.config / "settings.json").write_text(json.dumps({"browser.origin": "https://cast.home.example"}))
+    assert "reverse proxy" in doctor.check_ports(places, port, 1)[1].advice
+    sock.close()
+
+
+@pytest.mark.parametrize("days,level", [(400, "ok"), (10, "warn")])
+def test_the_identity_certificate(places, days, level):
+    assert doctor.check_identity(places)[0].level == "warn"  # not made yet
+    make_cert(places.data / "identity.cert.pem", days)
+    assert doctor.check_identity(places)[0].level == level
+    later = dt.datetime.now(dt.UTC) + dt.timedelta(days=days + 2)
+    assert doctor.check_identity(places, now=later)[0].level == "fail"
+
+
+def test_browser_access_and_certificate_renewal(places, monkeypatch):
+    assert doctor.check_browser(places, offline=False)[0].level == "ok"  # off
+    places.config.mkdir(parents=True)
+    (places.config / "settings.json").write_text(json.dumps({"browser.origin": "https://cast.home.example"}))
+    assert doctor.check_browser(places, offline=True)[0].level == "ok"
+    soon = dt.datetime.now(dt.UTC) + dt.timedelta(days=5)
+    monkeypatch.setattr(doctor, "remote_cert", lambda host, port=443: soon)
+    [finding] = doctor.check_browser(places, offline=False)
+    assert finding.level == "warn" and "renewal" in finding.advice
+    monkeypatch.setattr(doctor, "remote_cert", lambda host, port=443: None)
+    assert doctor.check_browser(places, offline=False)[0].level == "fail"
+
+
+def test_the_ui_module_is_a_warning_only(home):
+    [finding] = doctor.check_ui_module({"HOME": str(home), "XDG_DATA_HOME": str(home / "data")})
+    if finding.level == "warn":
+        assert "bigscreen-suite doctor" in finding.advice
+    qml = home / "data/bigscreen-suite/bigscreen-ui/lib/x86_64-linux-gnu/qml/org/kde/bigscreen/ui"
+    qml.mkdir(parents=True)
+    (qml / "qmldir").write_text("module org.kde.bigscreen.ui\n")
+    assert doctor.check_ui_module({"HOME": str(home), "XDG_DATA_HOME": str(home / "data")})[0].level == "ok"
+
+
+def test_the_command_line(home, capsys, monkeypatch):
+    monkeypatch.setenv("STUB_ACTIVE", "failed")
+    assert doctor.run(["--offline", "--native-port", "1", "--browser-port", "1"]) == 1
+    out = capsys.readouterr().out
+    assert out.startswith("fail") and "→" in out
+    assert doctor.run(["--offline", "--json", "--native-port", "1", "--browser-port", "1"]) == 1
+    assert json.loads(capsys.readouterr().out)[0]["level"] == "fail"
+
+
+def test_without_systemd(tmp_path, monkeypatch):
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    assert doctor.systemctl("is-active", doctor.UNIT) == "unavailable"
+    [finding] = doctor.check_service()
+    assert (finding.level, finding.advice) == ("warn", "Start couchloom-castd yourself")
+
+
+def test_a_systemctl_that_cannot_run_is_unavailable(tmp_path, monkeypatch):
+    broken = tmp_path / "bin" / "systemctl"
+    broken.parent.mkdir()
+    broken.write_text("#!/nonexistent/interpreter\n")
+    broken.chmod(0o755)
+    monkeypatch.setenv("PATH", str(broken.parent))
+    assert doctor.systemctl("is-active", doctor.UNIT) == "unavailable"
+
+
+def test_a_silent_systemctl_is_unknown(home, tmp_path, monkeypatch):
+    monkeypatch.setenv("PATH", str(stub(tmp_path / "quiet", "systemctl", "exit 0\n").parent))
+    assert doctor.systemctl("is-active", doctor.UNIT) == "unknown"
+
+
+def test_the_browser_upstream_listening(places):
+    upstream = socket.socket()
+    upstream.bind(("127.0.0.1", 0))
+    upstream.listen()
+    port = upstream.getsockname()[1]
+    found = doctor.check_ports(places, 1, port)
+    assert ("ok", f"The browser upstream listens on 127.0.0.1:{port}") in levels(found)
+    upstream.close()
+
+
+def test_ports_default_to_the_receiver_configuration(places):
+    places.config.mkdir(parents=True)
+    (places.config / "receiver.json").write_text(json.dumps({"native_port": 1, "browser_port": 2}))
+    assert levels(doctor.check_ports(places, None, None))[0] == ("fail", "Nothing listens on port 1 (phones)")
+
+
+def test_an_unreadable_certificate(places):
+    places.data.mkdir(parents=True)
+    (places.data / "identity.cert.pem").write_text("-----BEGIN CERTIFICATE-----\nnot base64\n")
+    [finding] = doctor.check_identity(places)
+    assert finding.level == "fail" and finding.what == "The TV's certificate cannot be read"
+
+
+class TlsSite:
+    """A loopback HTTPS endpoint for ``localhost`` that completes handshakes until closed."""
+
+    def __init__(self, folder, days):
+        self.cert, key = folder / "site.pem", folder / "site.key"
+        make_cert(self.cert, days, host="localhost", key_path=key)
+        self.context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        self.context.load_cert_chain(self.cert, key)
+        self.listener = socket.socket()
+        self.listener.bind(("127.0.0.1", 0))
+        self.listener.listen()
+        self.port = self.listener.getsockname()[1]
+        self.thread = threading.Thread(target=self._serve, daemon=True)
+        self.thread.start()
+
+    def _serve(self):
+        while True:
+            try:
+                raw, _ = self.listener.accept()
+            except OSError:
+                return
+            try:
+                with self.context.wrap_socket(raw, server_side=True):
+                    pass
+            except (OSError, ssl.SSLError):
+                raw.close()
+
+    def close(self):
+        self.listener.close()
+        self.thread.join(5)
+
+
+@pytest.fixture
+def site(tmp_path):
+    made = []
+
+    def start(days):
+        made.append(TlsSite(tmp_path, days))
+        return made[-1]
+
+    yield start
+    for one in made:
+        one.close()
+
+
+def test_the_browser_address_certificate_over_tls(places, site, monkeypatch):
+    served = site(90)
+    origin = f"https://localhost:{served.port}"
+    places.config.mkdir(parents=True)
+    (places.config / "settings.json").write_text(json.dumps({"browser.origin": origin}))
+    # Not trusted by this machine: the same answer as a proxy that is down.
+    assert doctor.remote_cert("localhost", served.port) is None
+    [untrusted] = doctor.check_browser(places, offline=False)
+    assert (
+        untrusted.level == "fail" and untrusted.what == f"{origin} does not answer with a valid certificate"
+    )
+    # Trusted (as a public certificate would be): the days left are counted.
+    monkeypatch.setenv("SSL_CERT_FILE", str(served.cert))
+    expires = doctor.remote_cert("localhost", served.port)
+    assert expires is not None and 88 <= doctor.days_left(expires) <= 90
+    [valid] = doctor.check_browser(places, offline=False)
+    assert valid.level == "ok" and valid.what.startswith("The certificate of localhost is valid for ")
+
+
+def test_mpv(tmp_path, monkeypatch):
+    monkeypatch.setenv("PATH", str(tmp_path / "nothing"))
+    [missing] = doctor.check_players()
+    assert missing.level == "warn" and missing.advice == "Install mpv"
+    monkeypatch.setenv("PATH", str(stub(tmp_path / "players", "mpv", "exit 0\n").parent))
+    assert levels(doctor.check_players()) == [("ok", "mpv is installed (direct videos and files)")]

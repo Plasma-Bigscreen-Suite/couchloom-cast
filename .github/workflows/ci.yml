@@ -1,0 +1,310 @@
+# CI on every push and pull request; every push to main that passes CI is released as vX.Y.Z with
+# the install tarball (wheels for the TV, packaging, the TV app's source), get.sh, install.sh and
+# SHA256SUMS attached. Keep the job id `report`: the required status check is `report / CI passed`.
+#
+# Three test levels everywhere, each in its own directory (<part>/tests/unit, component,
+# integration), as in the other suite repositories:
+#   unit         pure logic: no process, socket or bus;
+#   component    one part with real sockets on loopback, a private D-Bus, private XDG folders and
+#                fakes of the other side;
+#   integration  real processes together: the real couchloom-castd with the real plugins
+#                (tests/e2e, the acceptance scenarios), the TV app and the web app against it,
+#                the doctor against it, the real mpv.
+# The report gates 100% combined line coverage: every shipped Python file (protocol, receiver,
+# media, adapters, integrations, packaging's doctor and checks, the TV app's Python) and every
+# JavaScript file of web/src and shortcuts/build counts, whether a test loads it or not. QML is
+# not measurable and is not in the number. Exclusions, each with its reason: docs/COVERAGE.md.
+#
+# One call of the shared python.yml per Python package, because each package has its own pytest
+# settings (asyncio mode, conftest) and a level is one pytest run. Every call installs the same
+# hashed lock (requirements-test.txt, made from requirements-test.in) and then the five packages
+# with --no-deps. Only the first call lints and reviews dependencies: both cover the whole
+# repository. The root pyproject.toml turns on coverage in child Python processes, so the real
+# couchloom-castd that integration tests start counts too.
+#
+# The Android app lives in its own repository.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# Pushes to the default branch share one group and never cancel each other, so releases are made
+# in order; pull requests get a group per ref and cancel older runs.
+concurrency:
+  group: ${{ github.event_name == 'push' && 'release' || format('ci-{0}', github.ref) }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
+
+permissions: {}
+
+jobs:
+  # The wire contract: types, validators (unit), the fixture folders and the schema export
+  # (component). Also the repository's lint and dependency review.
+  protocol:
+    permissions:
+      contents: read
+    uses: shreyasajj/ci/.github/workflows/python.yml@latest
+    with:
+      name: protocol
+      # The TV runs Python 3.12.
+      python-version: "3.12"
+      install: pip install -r requirements-test.txt && pip install --no-deps -e protocol -e receiver -e media -e adapters -e integrations
+      source: protocol/src
+      unit: protocol/tests/unit
+      component: protocol/tests/component
+      # ruff is in the lock, so the pinned one runs. Its settings: pyproject.toml and each
+      # package's own (tv/ included; web/, design/ and docs/ excluded).
+      lint: |
+        ruff check: ruff check --output-format=github .
+        ruff format: ruff format --check .
+        shell syntax: for f in packaging/*.sh packaging/scripts/*.sh packaging/bigscreen-ui/*.sh tv/tools/*.sh web/tools/*.sh; do sh -n "$f"; done
+        privacy: python packaging/checks/privacy.py
+
+  # The receiver daemon. Component: in process, real listeners on loopback, private bus.
+  # Integration: the real couchloom-castd process.
+  receiver:
+    permissions:
+      contents: read
+    uses: shreyasajj/ci/.github/workflows/python.yml@latest
+    with:
+      name: receiver
+      python-version: "3.12"
+      install: pip install -r requirements-test.txt && pip install --no-deps -e protocol -e receiver -e media -e adapters -e integrations
+      apt-packages: dbus-daemon
+      source: receiver/src
+      unit: receiver/tests/unit
+      component: receiver/tests/component
+      integration: receiver/tests/integration
+      lint: ""
+      dependency-review: false
+
+  # Managed mpv, transfers, Immich, Music Assistant, WebRTC mirroring (aiortc loopback), AirPlay
+  # (a stub uxplay and a fake Avahi on a private bus). Integration: the real mpv (--vo=null
+  # --ao=null) and ffmpeg; under CI a missing tool fails the run instead of skipping.
+  media:
+    permissions:
+      contents: read
+    uses: shreyasajj/ci/.github/workflows/python.yml@latest
+    with:
+      name: media
+      python-version: "3.12"
+      install: pip install -r requirements-test.txt && pip install --no-deps -e protocol -e receiver -e media -e adapters -e integrations
+      apt-packages: dbus-daemon mpv ffmpeg
+      source: media/src
+      unit: media/tests/unit
+      component: media/tests/component
+      integration: media/tests/integration
+      lint: ""
+      dependency-review: false
+
+  # The player adapters and resolvers. Component: against the wire-level fakes, on a private bus.
+  # Integration: tools/try_open.py as its own process with the real plugins.
+  adapters:
+    permissions:
+      contents: read
+    uses: shreyasajj/ci/.github/workflows/python.yml@latest
+    with:
+      name: adapters
+      python-version: "3.12"
+      install: pip install -r requirements-test.txt && pip install --no-deps -e protocol -e receiver -e media -e adapters -e integrations
+      apt-packages: dbus-daemon
+      source: adapters/src
+      unit: adapters/tests/unit
+      component: adapters/tests/component
+      integration: adapters/tests/integration
+      lint: ""
+      dependency-review: false
+
+  # Couchloom Remote, Home Assistant and Glance. Component: private buses only. Integration: the
+  # real couchloom-castd with the plugin from its entry point and the fakes on a private bus.
+  integrations:
+    permissions:
+      contents: read
+    uses: shreyasajj/ci/.github/workflows/python.yml@latest
+    with:
+      name: integrations
+      python-version: "3.12"
+      install: pip install -r requirements-test.txt && pip install --no-deps -e protocol -e receiver -e media -e adapters -e integrations
+      apt-packages: dbus-daemon
+      source: integrations/src
+      unit: integrations/tests/unit
+      component: integrations/tests/component
+      integration: integrations/tests/integration
+      lint: ""
+      dependency-review: false
+
+  # The doctor and the privacy check. Component: install.sh and uninstall.sh in a private HOME
+  # with a stub systemctl, the doctor against stand-ins. Integration: the doctor and the privacy
+  # check as processes against the real couchloom-castd. Runs as the runner's user (install.sh
+  # refuses root).
+  packaging:
+    permissions:
+      contents: read
+    uses: shreyasajj/ci/.github/workflows/python.yml@latest
+    with:
+      name: packaging
+      python-version: "3.12"
+      install: pip install -r requirements-test.txt && pip install --no-deps -e protocol -e receiver -e media -e adapters -e integrations
+      apt-packages: dbus-daemon
+      source: packaging/checks packaging/doctor
+      unit: packaging/tests/unit
+      component: packaging/tests/component
+      integration: packaging/tests/integration
+      lint: ""
+      dependency-review: false
+
+  # The acceptance scenarios (docs/TEST-PLAN.md 1-6): the real receiver process with the real
+  # plugins and wire-level fakes. tests/e2e/conftest.py turns a missing package or dbus-daemon into
+  # an error under CI, never a skip.
+  e2e:
+    permissions:
+      contents: read
+    uses: shreyasajj/ci/.github/workflows/python.yml@latest
+    with:
+      name: e2e
+      python-version: "3.12"
+      install: pip install -r requirements-test.txt && pip install --no-deps -e protocol -e receiver -e media -e adapters -e integrations
+      apt-packages: dbus-daemon
+      source: protocol/src receiver/src media/src adapters/src integrations/src
+      integration: tests/e2e
+      lint: ""
+      dependency-review: false
+
+  # The browser app and the Shortcut generator (web/tools/test-level.sh): node --test under c8
+  # with --all, so every file of web/src and shortcuts/build counts. Unit: pure logic and the
+  # screens in a DOM shim (happy-dom). Component: the app against the mock receiver over loopback
+  # HTTP and WebSocket, the service worker against a fake scope, the generator as a program. The
+  # Playwright WebKit suites (web/tests/browser, web/tests/receiver) stay manual: the node levels
+  # reach every line without a browser.
+  web:
+    permissions:
+      contents: read
+    uses: shreyasajj/ci/.github/workflows/node.yml@latest
+    with:
+      name: web
+      install: npm ci --prefix web
+      unit: sh web/tools/test-level.sh unit
+      component: sh web/tools/test-level.sh component
+      lint: ""
+      dependency-review: false
+
+  # The web app against the real couchloom-castd (test mode, private folders, sample household),
+  # without a display. A job of its own because it needs the receiver's Python 3.12 install as well
+  # as Node.
+  web-integration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      test-levels: integration
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Python and the receiver
+        uses: shreyasajj/ci/actions/python-setup@latest
+        with:
+          python-version: "3.12"
+          install: pip install -r requirements-test.txt && pip install --no-deps -e protocol -e receiver -e media -e adapters -e integrations
+      - name: Set up Node
+        uses: shreyasajj/ci/actions/node-setup@latest
+        with:
+          install: npm ci --prefix web
+      - name: Integration tests
+        uses: shreyasajj/ci/actions/test-level@latest
+        with:
+          level: integration
+          id: web-integration
+          command: sh web/tools/test-level.sh integration
+
+  # The TV app (tv/): Qt 6.11+, PySide6, Kirigami and KDE Bigscreen UI built against one Qt, so it
+  # runs in a pinned Fedora container on that distribution's Python (not the TV's 3.12; ruff's
+  # py312 target guards the syntax). tv/tools/ci-setup.sh builds the suite's pinned KDE Bigscreen
+  # UI commit, as bigscreen-remote's CI does; the unit level needs none of that (`unit` argument).
+  # Unit: pure Python and the model on an in-memory backend. Component: the model against a fake
+  # receiver socket, the app offscreen. Integration: the model and app against the real
+  # couchloom-castd. tv/tools/ci-tests.sh runs one pytest process per level: Fedora's PySide6
+  # aborts when the UI tests share a process with the real-receiver tests.
+  tv:
+    permissions:
+      contents: read
+    uses: shreyasajj/ci/.github/workflows/cpp.yml@latest
+    with:
+      name: tv
+      container: fedora:45@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c
+      bootstrap: dnf -y -q install git python3 bash
+      setup: sh tv/tools/ci-setup.sh
+      setup-unit: sh tv/tools/ci-setup.sh unit
+      unit: sh tv/tools/ci-tests.sh unit
+      component: sh tv/tools/ci-tests.sh component
+      integration: sh tv/tools/ci-tests.sh integration
+      timeout-minutes: 45
+
+  report:
+    needs: [protocol, receiver, media, adapters, integrations, packaging, e2e, web, web-integration, tv]
+    if: always()
+    permissions:
+      contents: read
+      actions: read
+    uses: shreyasajj/ci/.github/workflows/report.yml@latest
+    with:
+      needs: ${{ toJSON(needs) }}
+      gates: combined=100
+
+  version:
+    needs: report
+    if: github.event_name == 'push' && github.ref_name == github.event.repository.default_branch
+    permissions:
+      contents: read
+    uses: shreyasajj/ci/.github/workflows/next-version.yml@latest
+    with:
+      # The first release, when the repository has no vX.Y.Z tag yet.
+      initial-version: "0.1.0"
+
+  # packaging/scripts/release-files.sh: couchloom-cast-X.Y.Z.tar.gz (every package and its
+  # dependencies as wheels for Python 3.12 on x86_64, packaging/, the TV app's source),
+  # get.sh, install.sh and SHA256SUMS. The version goes into the file names and the tarball's
+  # VERSION file only; it is never committed.
+  build:
+    needs: version
+    if: needs.version.outputs.release == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: shreyasajj/ci/actions/python-setup@latest
+        with:
+          python-version: "3.12"
+      - name: Build
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          PYTHON: python
+        run: sh packaging/scripts/release-files.sh "$VERSION" dist
+      - name: Upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-dist
+          path: dist/*
+          overwrite: true # a re-run of build replaces the earlier attempt's artifact
+          if-no-files-found: error
+
+  publish:
+    needs: [version, build]
+    if: needs.version.outputs.release == 'true'
+    permissions:
+      contents: write
+    uses: shreyasajj/ci/.github/workflows/publish.yml@latest
+    with:
+      version: ${{ needs.version.outputs.version }}
+      tag: ${{ needs.version.outputs.tag }}
+      notes: ${{ needs.version.outputs.notes }}

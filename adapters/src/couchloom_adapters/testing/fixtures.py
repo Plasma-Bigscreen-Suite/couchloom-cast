@@ -1,0 +1,96 @@
+"""Sample data from the design (fixtures and tests only; never loaded in production)."""
+
+from __future__ import annotations
+
+import uuid
+
+ALPINE_ID = "aLpInE1ight"  # 11 URL-safe characters, like a real video id
+ALPINE_TITLE = "Alpine Light"
+ALPINE_DURATION = 2707.0  # 45:07
+ALPINE_START = 734.0  # 12:14
+ALPINE_LINK = f"https://youtu.be/{ALPINE_ID}?t=734"
+OTHER_ID = "c0astByRa1l"  # "Coast by Rail", appears first while loading in the wrong-item test
+LIVE_ID = "L1veHarb0ur"
+
+CROSSING = [
+    {
+        "id": "tt9000001",
+        "type": "movie",
+        "name": "The Crossing",
+        "releaseInfo": "1961",
+        "genres": ["Mystery"],
+        "runtime": "94 min",
+        "poster": "https://images.example/the-crossing-1961.jpg",
+    },
+    {
+        "id": "tt9000002",
+        "type": "movie",
+        "name": "The Crossing",
+        "releaseInfo": "2023",
+        "genres": ["Drama"],
+        "runtime": "113 min",
+        "poster": "https://images.example/the-crossing-2023.jpg",
+    },
+]
+SERIES = {
+    "id": "tt9100001",
+    "type": "series",
+    "name": "Harbour Lights",
+    "releaseInfo": "2021–",
+    "genres": ["Drama"],
+    "poster": "https://images.example/harbour-lights.jpg",
+    "videos": [
+        {"id": f"tt9100001:{s}:{e}", "season": s, "episode": e, "name": f"Episode {e}"}
+        for s in (1, 2)
+        for e in (1, 2, 3)
+    ],
+}
+
+VIOLET = {
+    "item_id": "1440000001",
+    "provider": "apple_music",
+    "name": "Violet Hour",
+    "media_type": "track",
+    "uri": "apple_music://track/1440000001",
+    "duration": 227,
+    "artists": [{"name": "June Vale", "item_id": "a1", "provider": "apple_music"}],
+    "album": {"name": "Afterglow", "item_id": "1440000000", "uri": "apple_music://album/1440000000"},
+    "external_ids": [["isrc", "USCL12400001"]],
+    "metadata": {"images": [{"type": "thumb", "path": "https://images.example/violet-hour.jpg"}]},
+}
+VIOLET_APPLE_LINK = "https://music.apple.com/us/album/afterglow/1440000000?i=1440000001"
+VIOLET_YTMUSIC_ID = "v1oletH0urX"
+VIOLET_YTMUSIC_LINK = f"https://music.youtube.com/watch?v={VIOLET_YTMUSIC_ID}&si=share"
+VIOLET_YTMUSIC = {
+    **VIOLET,
+    "item_id": VIOLET_YTMUSIC_ID,
+    "provider": "ytmusic",
+    "uri": f"ytmusic://track/{VIOLET_YTMUSIC_ID}",
+}
+VIOLET_SPOTIFY = {
+    **VIOLET,
+    "item_id": "6violetHourSp",
+    "provider": "spotify",
+    "uri": "spotify://track/6violetHourSp",
+}
+ROOM_PLAYER = "living-room-sendspin"
+KITCHEN_PLAYER = "kitchen-speaker"
+
+ITALIAN_ALBUM = str(uuid.uuid5(uuid.NAMESPACE_URL, "fixture:album:italian-summer"))
+ITALIAN = [str(uuid.uuid5(uuid.NAMESPACE_URL, f"fixture:asset:italian-summer-{n:02d}")) for n in range(1, 10)]
+RED_BICYCLE = ITALIAN[3]  # item 4
+SUMMER_VIDEO = ITALIAN[5]  # item 6, 0:24
+LOCATIONS = [
+    "Vernazza",
+    "Vernazza",
+    "Manarola",
+    "Riomaggiore",
+    "Corniglia",
+    "Monterosso",
+    "Monterosso",
+    "Portovenere",
+    "Lerici",
+]
+IMMICH_KEY = "fixture-immich-key-0123456789abcdef"
+MA_TOKEN = "fixture-ma-token-0123456789abcdef"
+BRIDGE_TOKEN = "fixture-bridge-token-0123456789abcdef0123"

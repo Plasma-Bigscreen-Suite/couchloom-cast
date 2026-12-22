@@ -1,0 +1,12 @@
+{
+  "_comment": "Sample data for TV app screenshots and tests only. Nothing playing, nothing queued, no phones, no photos.",
+  "extends": "household-owner",
+  "now_playing": null,
+  "queue": {
+    "contributors": 0,
+    "paused_reason": null,
+    "items": []
+  },
+  "devices": [],
+  "history": []
+}
