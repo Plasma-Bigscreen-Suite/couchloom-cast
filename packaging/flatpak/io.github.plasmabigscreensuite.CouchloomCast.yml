@@ -81,6 +81,9 @@ modules:
   - name: libplacebo
     buildsystem: meson
     config-opts:
+      # Meson and CMake pick lib64 on x86_64; the runtime looks in /app/lib (and QML in
+      # /app/lib/qml), so every module installs there.
+      - --libdir=lib
       - -Dvulkan=enabled
       - -Dshaderc=enabled
       - -Ddemos=false
@@ -103,6 +106,7 @@ modules:
   - name: mpv
     buildsystem: meson
     config-opts:
+      - --libdir=lib
       - -Dbuild-date=false
       - -Dcplayer=true
       - -Dlibmpv=false
@@ -137,6 +141,7 @@ modules:
     buildsystem: cmake-ninja
     config-opts:
       - -DCMAKE_BUILD_TYPE=Release
+      - -DCMAKE_INSTALL_LIBDIR=lib
       - -DBUILD_TESTING=OFF
     sources:
       - type: git
@@ -152,6 +157,7 @@ modules:
     buildsystem: cmake-ninja
     config-opts:
       - -DCMAKE_BUILD_TYPE=Release
+      - -DCMAKE_INSTALL_LIBDIR=lib
       - -DBUILD_TESTING=OFF
     post-install:
       - install -Dm644 -t ${FLATPAK_DEST}/share/licenses/${FLATPAK_ID}/bigscreen-ui LICENSES/*.txt
