@@ -1,7 +1,7 @@
 # .github/dependabot.yml: weekly grouped updates of the pinned GitHub Actions (the shreyasajj/ci
 # workflows are used at @latest and need no updates), the hashed pip locks CI installs
-# (requirements-test.txt at the root, tv/requirements-ci.txt for the TV app's container job) and
-# the web app's npm dev tools. Every update is auto-merged once CI passes (automerge.yml).
+# (requirements-test.txt at the root, tv/requirements-ci.txt for the TV app's container job,
+# packaging/flatpak/requirements.txt for the Flatpak) and the web app's npm dev tools. Every update is auto-merged once CI passes (automerge.yml).
 # shortcuts/ has no package.json: its tests use Node's standard library only.
 version: 2
 updates:
@@ -22,6 +22,7 @@ updates:
     directories:
       - /
       - /tv
+      - /packaging/flatpak
     schedule:
       interval: weekly
     # Wait a week before proposing a new release; security updates are not delayed.
