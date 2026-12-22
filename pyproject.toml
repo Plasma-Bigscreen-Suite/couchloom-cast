@@ -46,6 +46,12 @@ asyncio_default_fixture_loop_scope = "function"
 # dbus-next 0.2.3 on Python 3.13+; the TV runs 3.12.
 filterwarnings = ["ignore:.typing.no_type_check_decorator. is deprecated:DeprecationWarning"]
 
+[tool.coverage.run]
+# The integration levels start the real couchloom-castd (receiver/tests/integration, tests/e2e,
+# the integrations, packaging and web integration tests), the doctor and tools/try_open.py as
+# processes of their own: their lines count too.
+patch = ["subprocess"]
+
 [tool.ruff]
 line-length = 110
 extend-exclude = ["web", "android", "shortcuts", "design", "docs"]
