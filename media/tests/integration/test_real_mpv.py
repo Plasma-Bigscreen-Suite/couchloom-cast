@@ -7,6 +7,7 @@ Also the mirroring window: the Y4M stream the sink writes is decoded by the real
 from __future__ import annotations
 
 import asyncio
+import re
 import shutil
 import subprocess
 
@@ -144,5 +145,8 @@ async def test_mirroring_window_decodes_every_frame(tmp_path):
     await sink.close()
     assert proc.returncode == 0
     text = log.read_text()
-    assert "Video --vid=1 (rawvideo 48x64" in text and "video EOF reached" in text
+    # mpv 0.35 writes "Video --vid=1 (rawvideo 48x64 ..." and "video EOF reached"; 0.41 pads the
+    # track line with spaces and ends the stream with "[vf] filter output EOF".
+    assert re.search(r"Video\s+--vid=1\s+\(rawvideo 48x64", text)
+    assert re.search(r"video EOF reached|\[vf\] filter output EOF", text)
     assert "error reading packet" not in text and "Invalid data" not in text
