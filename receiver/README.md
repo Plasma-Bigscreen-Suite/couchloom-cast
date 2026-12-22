@@ -156,8 +156,10 @@ cd receiver
 .venv/bin/ruff format --check src tests ../protocol/src ../protocol/tests
 ```
 
-Unit and component tests run a receiver in-process against the fakes in
-`src/couchloom_receiver/testing/`; `tests/test_integration.py` starts the real `couchloom-castd`
-process (set `COUCHLOOM_SKIP_INTEGRATION=1` to skip). `tests/test_plugins.py` loads the real
-media and adapters plugins when they are installed and is skipped otherwise. Tests use private
-temporary directories and never the real home, session bus, display or services.
+Tests come in three levels: `tests/unit` (pure logic: rules, redaction, configuration, the
+fakes themselves), `tests/component` (a receiver in-process against the fakes in
+`src/couchloom_receiver/testing/`, with real listeners on loopback and a private local socket)
+and `tests/integration` (the real `couchloom-castd` process over real sockets).
+`tests/component/test_plugins.py` loads the real media and adapters plugins when they are
+installed and is skipped otherwise. Tests use private temporary directories and never the real
+home, session bus, display or services.

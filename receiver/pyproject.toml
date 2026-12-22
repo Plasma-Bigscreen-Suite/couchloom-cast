@@ -28,7 +28,6 @@ where = ["src"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests", "../protocol/tests"]
-markers = ["integration: starts a real receiver process"]
 
 [tool.coverage.run]
 source = ["couchloom_receiver", "couchloom_protocol"]
@@ -41,7 +40,6 @@ patch = ["subprocess"]
 [tool.coverage.report]
 show_missing = true
 skip_covered = true
-exclude_also = ["if __name__ == .__main__.:", "pragma: no cover", "raise NotImplementedError"]
 
 [tool.ruff]
 line-length = 110

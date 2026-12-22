@@ -1,6 +1,7 @@
 """Glance notices and the surface coordinator against fakes on a private bus."""
 
 import pytest
+from dbus_next.service import ServiceInterface, method
 
 from couchloom_integrations.bus import SessionBus
 from couchloom_integrations.focus import SurfaceCoordinator, with_surface
@@ -8,6 +9,7 @@ from couchloom_integrations.glance import KEY, GlanceToasts
 from couchloom_integrations.home_assistant import CastCore, CastService
 from couchloom_integrations.settings import HomeAssistantSettings
 from couchloom_integrations.testing import FakeBridge, FakeGlance
+from couchloom_integrations.testing.fakes import connect
 
 
 def queue(*titles, requests=()):
@@ -101,3 +103,89 @@ async def test_unknown_surface_is_refused(private_bus):
     surfaces = await coordinator(private_bus)
     with pytest.raises(ValueError):
         await surfaces.opening("anything")
+
+
+async def test_several_new_items_fold_into_one_notice(private_bus):
+    glance = await FakeGlance().start(private_bus.address)
+    toasts = GlanceToasts(SessionBus(private_bus.address))
+    await toasts.publish(queue("Violet Hour"))
+    await toasts.publish(queue("Violet Hour", "Coast by Rail", "Alpine Light", "Harbour Lights"))
+    assert [shown["content"] for shown in glance.shown] == [
+        {"type": "notification", "title": "3 items added to the queue", "icon": "media-playlist-append"}
+    ]
+    assert toasts.shown == [glance.shown[0]["content"]]
+    glance.stop()
+
+
+class OddGlance(ServiceInterface):
+    def __init__(self, answer):
+        super().__init__("org.bigscreen.Glance")
+        self.answer = answer
+        self.requests = []
+
+    @method()
+    def Execute(self, request: "s") -> "s":
+        self.requests.append(request)
+        return self.answer
+
+
+class OddStatus(ServiceInterface):
+    def __init__(self, answer):
+        super().__init__("org.bigscreen.Bridge.Status")
+        self.answer = answer
+
+    @method()
+    def Status(self) -> "s":
+        return self.answer
+
+
+async def own(private_bus, path, name, interface):
+    peer = await connect(private_bus.address)
+    peer.export(path, interface)
+    await peer.request_name(name)
+    return peer
+
+
+@pytest.mark.parametrize("answer", ["not json", "[1, 2]", '{"ok": false}', '{"ok": true, "result": []}'])
+async def test_an_unreadable_or_refusing_glance_shows_nothing(private_bus, answer):
+    glance = OddGlance(answer)
+    peer = await own(private_bus, "/org/bigscreen/Glance", "org.bigscreen.Glance", glance)
+    toasts = GlanceToasts(SessionBus(private_bus.address))
+    await toasts.publish(queue())
+    await toasts.publish(queue("Alpine Light"))
+    assert toasts.shown == []
+    assert len(glance.requests) == 1 and '"get_state"' in glance.requests[0]  # never asked to show
+    peer.disconnect()
+
+
+@pytest.mark.parametrize("answer", ["not json", "[]", '{"snapshot": {"active_app": 7}}'])
+async def test_an_unreadable_bridge_status_names_no_previous_app(private_bus, answer):
+    peer = await own(private_bus, "/org/bigscreen/Bridge", "org.bigscreen.Bridge", OddStatus(answer))
+    surfaces = SurfaceCoordinator(SessionBus(private_bus.address))
+    ticket = await surfaces.opening("match")
+    assert (ticket.guard_id, ticket.previous_app) == (None, None)
+    peer.disconnect()
+
+
+async def test_bridge_gone_before_the_surface_closes(private_bus, caplog):
+    bridge = await FakeBridge(active_app="flimmer").start(private_bus.address)
+    surfaces = await coordinator(private_bus)
+    ticket = await surfaces.opening("mirror")
+    bridge.stop()
+    caplog.set_level("INFO", "couchloom_integrations.focus")
+    await surfaces.closed(ticket)
+    assert "Could not give the focus back to flimmer" in caplog.text
+    assert bridge.log == [("Guard", "cast", "surface mirror")]
+
+
+async def test_close_all_ends_every_guard_without_moving_the_focus(private_bus):
+    bridge = await FakeBridge(active_app="couchside").start(private_bus.address)
+    surfaces = await coordinator(private_bus)
+    first = await surfaces.opening("incoming_cast")
+    second = await surfaces.opening("pairing_request")
+    await surfaces.close_all()
+    assert bridge.log[2:] == [("End", first.guard_id), ("End", second.guard_id)]
+    assert bridge.interruptions == {} and first.closed and second.closed
+    await surfaces.close_all()  # nothing open any more
+    assert len(bridge.log) == 4
+    bridge.stop()

@@ -76,20 +76,30 @@ MP4, HLS, DRM, sign-in, 403/410, redirect to `127.0.0.1`, a rebinding host), `Te
 Alpine Light at 12:14 of 45:07, The Crossing 1961 Mystery / 2023 Drama, Violet Hour by June
 Vale on Afterglow, Italian summer with 9 items: item 4 red bicycle, item 6 a 0:24 video).
 `pytest_fixtures` provides an autouse private HOME/XDG/runtime environment and removes the
-session bus address unless `COUCHLOOM_TEST_PRIVATE_BUS=1`.
+session bus address unless `COUCHLOOM_TEST_PRIVATE_BUS=1` (the adapters' own bus tests start a
+private `dbus-daemon` instead).
 
 ## Tests
 
+Three levels, each one pytest run (CI runs them as the `adapters` job's levels):
+
+- `adapters/tests/unit`: resolvers, link parsing, the ledger and every adapter rule against
+  in-memory stand-ins (`tests/unit/adapters_stubs.py`): no socket, process or bus.
+- `adapters/tests/component`: adapters and resolvers against the wire-level fakes on loopback,
+  the bridge link against a scripted WebSocket server, `Control.Execute` on a private
+  `dbus-daemon` (needs `dbus-daemon`; required under `CI`), the browser launcher's child process.
+- `adapters/tests/integration`: `python -m couchloom_adapters.tools.try_open` as its own process
+  with the real media and adapters plugins against the fake Bigscreen Bridge.
+
 ```
-uv pip install -e ../protocol -e ../media -e . pytest pytest-asyncio pytest-cov aiortc
-python -m pytest adapters/tests media/tests --cov=couchloom_adapters --cov=couchloom_media
+pip install -r requirements-test.txt && pip install --no-deps -e protocol -e receiver -e media -e adapters -e integrations
+python -m pytest adapters/tests/unit --cov=adapters/src --cov-branch
+python -m pytest adapters/tests/component --cov=adapters/src --cov-branch
+python -m pytest adapters/tests/integration --cov=adapters/src --cov-branch
 ```
 
-Results on 2026-12-21:
-
-- macOS (no mpv, no D-Bus): 158 passed, 5 skipped (real mpv ×4, private bus ×1); 89 % line coverage of both packages.
-- Build host (Ubuntu 24.04, Python 3.12.3, mpv 0.37.0, FFmpeg 6.1.1), private HOME and XDG dirs,
-  `dbus-run-session`, `COUCHLOOM_TEST_PRIVATE_BUS=1`: **163 passed, 0 skipped**, 90 %.
+Together with `tests/e2e` they cover every line of `adapters/src` (the CI gate is 100 % of lines,
+combined).
 
 ## Suite revisions read
 

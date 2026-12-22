@@ -152,3 +152,51 @@ async def test_unpatched_bridge_is_reported(private_bus, tmp_path):
     status = await HomeAssistantConnection(service, tmp_path).test()
     assert status.state == "unsupported"
     bridge.stop()
+
+
+async def test_a_second_receiver_does_not_take_the_name(private_bus, tmp_path, caplog):
+    _, first, publisher, bridge, _ = await setup(private_bus, tmp_path, enabled=True)
+    await publisher.publish(household())
+    assert first.owned
+    second = CastService(
+        SessionBus(private_bus.address), CastCore(HomeAssistantSettings(enabled=True), Receiver())
+    )
+    assert await second.ensure() is False
+    assert "org.bigscreen.Cast is taken" in caplog.text
+    second.changed()  # not the owner: signals nothing
+    assert (await bridge.refresh_cast())["state"] == "playing"  # still the first one answers
+    bridge.stop()
+
+
+async def test_a_bridge_started_later_reads_the_component_at_once(private_bus, tmp_path):
+    service = CastService(
+        SessionBus(private_bus.address), CastCore(HomeAssistantSettings(enabled=True), Receiver())
+    )
+    await HomeAssistantPublisher(service).publish(household())
+    bridge = await FakeBridge().start(private_bus.address)
+    assert bridge.reads == 1 and bridge.components["cast"]["state"] == "playing"
+    bridge.stop()
+
+
+async def test_an_unreadable_bridge_status_is_an_error(private_bus, tmp_path):
+    from dbus_next.service import ServiceInterface, method
+
+    from couchloom_integrations.testing.fakes import connect
+
+    class Garbled(ServiceInterface):
+        def __init__(self):
+            super().__init__("org.bigscreen.Bridge.Status")
+
+        @method()
+        def Status(self) -> "s":
+            return "{not json"
+
+    peer = await connect(private_bus.address)
+    peer.export("/org/bigscreen/Bridge", Garbled())
+    await peer.request_name("org.bigscreen.Bridge")
+    service = CastService(
+        SessionBus(private_bus.address), CastCore(HomeAssistantSettings(enabled=True), Receiver())
+    )
+    status = await HomeAssistantConnection(service, tmp_path).status()
+    assert (status.state, status.detail) == ("error", "Bigscreen Bridge sent an unreadable status")
+    peer.disconnect()

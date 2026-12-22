@@ -180,3 +180,89 @@ async def test_register_provides_the_ports(tmp_path):
     await registry.publishers[1].publish({"queue": {"items": []}})
     assert (await registry.room.state()).volume.mode == "none"
     assert (await registry.connections[0].status()).state == "off"
+
+
+async def stand_in(path: Path, respond):
+    """A receiver that reads one request and then does whatever ``respond(writer)`` does."""
+    done = asyncio.Event()
+
+    async def handle(reader, writer):
+        await reader.readline()
+        await respond(writer)
+        done.set()
+
+    server = await asyncio.start_unix_server(handle, path=str(path))
+    return server, done
+
+
+async def test_a_receiver_that_never_answers_times_out(sock_path):
+    release = asyncio.Event()
+
+    async def silent(writer):
+        await release.wait()
+        writer.close()
+
+    server, _ = await stand_in(sock_path, silent)
+    with pytest.raises(ReceiverError) as late:
+        await UiSocketReceiver(timeout_s=0.2).request("state")
+    assert (late.value.code, late.value.message) == ("timeout", "Couchloom Cast did not answer in time")
+    release.set()
+    server.close()
+
+
+@pytest.mark.parametrize("answer", [b"{not json\n", b""])
+async def test_a_broken_or_closed_connection_is_lost(sock_path, answer):
+    async def broken(writer):
+        writer.write(answer)
+        await writer.drain()
+        writer.close()
+
+    server, done = await stand_in(sock_path, broken)
+    with pytest.raises(ReceiverError) as lost:
+        await UiSocketReceiver(timeout_s=5).request("state")
+    assert (lost.value.code, lost.value.message) == (
+        "unavailable",
+        "The connection to Couchloom Cast was lost",
+    )
+    await done.wait()
+    server.close()
+
+
+async def test_a_reply_without_a_result_object_is_empty(sock_path):
+    server, _ = await serve(sock_path, lambda r: {"id": r["id"], "ok": True, "result": [1]})
+    assert await UiSocketReceiver().request("state") == {}
+    server.close()
+    server, _ = await serve(sock_path.with_name("other.sock"), lambda r: {"id": r["id"], "ok": False})
+    with pytest.raises(ReceiverError) as refused:
+        await UiSocketReceiver(sock_path.with_name("other.sock")).request("state")
+    assert (refused.value.code, refused.value.message) == ("internal", "")
+    server.close()
+
+
+class SlottedRegistry:
+    """An older receiver's registry: no surface coordinator, no room for extra attributes."""
+
+    __slots__ = ("config_dir", "connections", "publishers", "room")
+
+    def __init__(self, config_dir):
+        self.config_dir = config_dir
+        self.room = None
+        self.publishers = []
+        self.connections = []
+
+    def set_room_control(self, room):
+        self.room = room
+
+    def add_publisher(self, publisher):
+        self.publishers.append(publisher)
+
+    def add_connection(self, connection):
+        self.connections.append(connection)
+
+
+def test_register_with_an_older_registry(tmp_path):
+    registry = SlottedRegistry(tmp_path)
+    plugin.register(registry)
+    assert isinstance(registry.room, RoomControl) and len(registry.publishers) == 2
+    assert [c.id for c in registry.connections] == ["home_assistant"]
+    assert not hasattr(registry, "couchloom_integrations")

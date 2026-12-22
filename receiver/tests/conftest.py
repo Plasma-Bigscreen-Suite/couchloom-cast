@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import asyncio
-import os
+import json
+import tempfile
 import uuid
 from pathlib import Path
 from typing import Any
@@ -17,10 +18,29 @@ from couchloom_receiver.fetcher import SafeFetcher
 from couchloom_receiver.principal import Principal
 from couchloom_receiver.registry import Registry
 from couchloom_receiver.testing import Fakes, install_fakes
+from couchloom_receiver.util import Clock
 
 ORIGIN = "https://cast.home.example"
 YT = "https://www.youtube.com/watch?v=ALPINELIGHT&t=734"
 COAST = "https://www.youtube.com/watch?v=COASTBYRAIL"
+
+
+class FakeClock(Clock):
+    """Wall and monotonic time that move only when a test says so."""
+
+    def __init__(self, now: float = 1_800_000_000.0):
+        self.now = now
+        self.mono = 1000.0
+
+    def time(self) -> float:
+        return self.now
+
+    def monotonic(self) -> float:
+        return self.mono
+
+    def advance(self, seconds: float) -> None:
+        self.now += seconds
+        self.mono += seconds
 
 
 @pytest.fixture(autouse=True)
@@ -36,6 +56,38 @@ def _private_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.fixture
 def paths(tmp_path: Path) -> Paths:
     return Paths(tmp_path / "config", tmp_path / "state", tmp_path / "cache", tmp_path / "run")
+
+
+@pytest.fixture
+def site(tmp_path: Path) -> Path:
+    """A small installed web app, with files that must never be served."""
+    root = tmp_path / "web"
+    (root / "js").mkdir(parents=True)
+    (root / "icons").mkdir()
+    (root / "index.html").write_text("<!doctype html><title>app</title>")
+    (root / "sw.js").write_text("// sw")
+    (root / "manifest.webmanifest").write_text("{}")
+    (root / "icons" / "mark.svg").write_text("<svg/>")
+    (root / "js" / "routes.js").write_text("export const APP_PATHS = ['/', '/cast', '/sent/*', '/g'];\n")
+    (root / ".env").write_text("hidden")
+    (root / "notes.txt").write_text("not an allowed type")
+    (tmp_path / "secret.html").write_text("outside")
+    (root / "escape.html").symlink_to(tmp_path / "secret.html")
+    return root
+
+
+def table(mapping):
+    """A resolver answering from ``mapping`` (host -> addresses); it records each lookup."""
+    calls = []
+
+    async def resolve(host, port):
+        calls.append(host)
+        if host not in mapping:
+            raise OSError("NXDOMAIN")
+        return mapping[host]
+
+    resolve.calls = calls
+    return resolve
 
 
 async def fake_resolve(host: str, port: int) -> list[str]:
@@ -140,9 +192,40 @@ async def cast(
     return await receiver.submit(principal, body)
 
 
-def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
-    if os.environ.get("COUCHLOOM_SKIP_INTEGRATION") == "1":
-        skip = pytest.mark.skip(reason="COUCHLOOM_SKIP_INTEGRATION=1")
-        for item in items:
-            if "integration" in item.keywords:
-                item.add_marker(skip)
+class UiClient:
+    def __init__(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
+        self.reader, self.writer = reader, writer
+        self.events: list[dict[str, Any]] = []
+        self.counter = 0
+
+    @classmethod
+    async def connect(cls, path) -> UiClient:
+        reader, writer = await asyncio.open_unix_connection(str(path), limit=2**22)
+        return cls(reader, writer)
+
+    async def read(self) -> dict[str, Any]:
+        return json.loads(await asyncio.wait_for(self.reader.readline(), 5))
+
+    async def call(self, command: str, **args: Any) -> dict[str, Any]:
+        self.counter += 1
+        ident = self.counter
+        self.writer.write(json.dumps({"id": ident, "command": command, **args}).encode() + b"\n")
+        await self.writer.drain()
+        while True:
+            message = await self.read()
+            if message.get("id") == ident and "ok" in message:
+                return message
+            self.events.append(message)
+
+    async def ok(self, command: str, **args: Any) -> Any:
+        reply = await self.call(command, **args)
+        assert reply["ok"], reply
+        return reply["result"]
+
+    async def close(self) -> None:
+        self.writer.close()
+
+
+def short_socket_dir() -> Path:
+    """AF_UNIX paths are limited to about 100 bytes; pytest's tmp_path can be longer."""
+    return Path(tempfile.mkdtemp(prefix="cl-"))
