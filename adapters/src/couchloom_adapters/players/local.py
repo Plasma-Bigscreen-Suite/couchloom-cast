@@ -20,6 +20,7 @@ from couchloom_protocol.ports import (
     PlayerInfo,
     SafeFetcher,
 )
+from couchloom_protocol.sandbox import flatpak_id
 
 from ..base import AdapterBase, fail, refuse
 
@@ -322,7 +323,10 @@ class BrowserAdapter(AdapterBase):
         self.opened: str | None = None
 
     def _opener(self) -> list[str] | None:
-        for argv in (["xdg-open"], ["gio", "open"], ["kde-open"]):
+        # Inside the Flatpak only xdg-open: the runtime's one hands the link to the OpenURI portal,
+        # so the host's browser opens it; gio and kde-open would look inside the sandbox.
+        openers = [["xdg-open"]] if flatpak_id() else [["xdg-open"], ["gio", "open"], ["kde-open"]]
+        for argv in openers:
             if self.which(argv[0]):
                 return [self.which(argv[0]), *argv[1:]]
         return None

@@ -18,6 +18,25 @@ def test_paths_and_config(tmp_path, monkeypatch):
     assert paths.runtime_dir == tmp_path / "run" / "couchloom-cast"
     fallback = Paths.from_env({"HOME": str(tmp_path)})
     assert fallback.runtime_dir.name == "couchloom-cast"
+    # Inside the Flatpak the runtime folder is the app's shared one, so the TV app (another
+    # instance of the same Flatpak) finds ui.sock; config and data are the sandbox's own.
+    info = tmp_path / "flatpak-info"
+    info.write_text("[Application]\nname=io.github.plasmabigscreensuite.CouchloomCast\n")
+    var = tmp_path / ".var/app/io.github.plasmabigscreensuite.CouchloomCast"
+    sandboxed = Paths.from_env(
+        {
+            "HOME": str(tmp_path),
+            "XDG_RUNTIME_DIR": str(tmp_path / "run"),
+            "XDG_CONFIG_HOME": str(var / "config"),
+            "FLATPAK_ID": "io.github.plasmabigscreensuite.CouchloomCast",
+        },
+        info=info,
+    )
+    assert (
+        sandboxed.runtime_dir
+        == tmp_path / "run/app/io.github.plasmabigscreensuite.CouchloomCast/couchloom-cast"
+    )
+    assert sandboxed.config_dir == var / "config/couchloom-cast"
     config_file = tmp_path / "receiver.json"
     assert ReceiverConfig.load(config_file).native_port == 8771
     config_file.write_text(json.dumps({"native_port": 9000, "ask_timeout": 30}))

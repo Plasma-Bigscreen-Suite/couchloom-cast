@@ -261,3 +261,29 @@ async def test_browser_finds_an_opener_and_reports_failures():
     assert wrong.problem.code == "unsupported"
     assert (await none.open(OpenRequest("c4", Media("webpage", {})))).problem.code == "unsupported"
     assert (await none.focus()).ok and len(launched) == 1
+
+
+async def test_inside_the_flatpak_the_browser_opens_through_the_portal(monkeypatch, tmp_path):
+    """Only xdg-open (the runtime's one asks the OpenURI portal); gio or kde-open in the sandbox
+    would never reach the TV's browser, so they are not candidates there."""
+    from couchloom_protocol import sandbox
+
+    info = tmp_path / ".flatpak-info"
+    info.write_text("[Application]\nname=io.github.plasmabigscreensuite.CouchloomCast\n")
+    monkeypatch.setattr(sandbox, "FLATPAK_INFO", info)
+    monkeypatch.setenv("FLATPAK_ID", "io.github.plasmabigscreensuite.CouchloomCast")
+    launched = []
+
+    async def launcher(argv):
+        launched.append(list(argv))
+        return 0
+
+    everything = BrowserAdapter(StubFetcher(), launcher=launcher, which=lambda name: f"/usr/bin/{name}")
+    assert everything._opener() == ["/usr/bin/xdg-open"]
+    url = "https://cast.home.example/recipes"
+    opened = await everything.open(OpenRequest("c1", Media("webpage", {"url": url})))
+    assert opened.ok and launched == [["/usr/bin/xdg-open", url]]
+    no_xdg = BrowserAdapter(
+        StubFetcher(), launcher=launcher, which=lambda name: None if name == "xdg-open" else "/x"
+    )
+    assert no_xdg._opener() is None

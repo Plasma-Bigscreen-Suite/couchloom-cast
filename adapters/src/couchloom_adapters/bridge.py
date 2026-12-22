@@ -33,6 +33,7 @@ from pathlib import Path
 from typing import Any
 
 import aiohttp
+from couchloom_protocol.sandbox import host_config_home
 
 CONTROL_NAME = "org.bigscreen.Bridge"
 CONTROL_PATH = "/org/bigscreen/Bridge"
@@ -70,8 +71,9 @@ class BridgeError(Exception):
 
 
 def default_config_path() -> Path:
-    base = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
-    return Path(base) / "bigscreen-bridge" / "config.json"
+    """The bridge's own config. Inside the Flatpak it is the host's ``~/.config/bigscreen-bridge``
+    (exposed read-only by the manifest), not the sandbox's private config folder."""
+    return host_config_home() / "bigscreen-bridge" / "config.json"
 
 
 def load_bridge_config(path: Path) -> dict[str, Any]:

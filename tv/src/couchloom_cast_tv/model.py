@@ -15,7 +15,9 @@ from typing import Any
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
 from . import timefmt
+from .hostapps import BridgeApps
 from .images import ArtStore
+from .sandbox import flatpak_id
 from .snapshot import NeedsSnapshot, apply_event
 from .uisocket import Backend
 
@@ -101,10 +103,13 @@ class CastModel(QObject):
         fixture_mode: bool = False,
         clock: datetime | None = None,
         art_store: ArtStore | None = None,
+        host_apps: BridgeApps | None = None,
         parent: QObject | None = None,
     ) -> None:
         super().__init__(parent)
         self._backend = backend
+        # Inside the Flatpak the other TV apps are reached through Bigscreen Bridge (hostapps.py).
+        self._host_apps = host_apps if host_apps is not None else (BridgeApps() if flatpak_id() else None)
         self._art = art_store or ArtStore()
         self._art_requests: dict[str, str] = {}
         self._art_revision = 0
@@ -420,6 +425,8 @@ class CastModel(QObject):
         """Whether a Bigscreen app the TV hands over to (APPS) is installed here."""
         if self._fixture:
             return name in APPS
+        if self._host_apps is not None:
+            return name in APPS and self._host_apps.installed(name)
         from PySide6.QtCore import QStandardPaths
 
         desktop = APPS.get(name)
@@ -436,14 +443,22 @@ class CastModel(QObject):
         if self._fixture:
             self.launched.append(desktop)
             return True
+        if self._host_apps is not None:
+            if self._host_apps.launch(name, self._app_failed):
+                return True
+            self._app_failed()
+            return False
         from PySide6.QtCore import QProcess
 
         for program, args in (("kstart", ["--application", desktop]), ("gtk-launch", [desktop])):
             ok, _pid = QProcess.startDetached(program, args)
             if ok:
                 return True
-        self.notice.emit("That app couldn’t be started.", "dialog-warning-symbolic")
+        self._app_failed()
         return False
+
+    def _app_failed(self) -> None:
+        self.notice.emit("That app couldn’t be started.", "dialog-warning-symbolic")
 
     @Slot(str, result=str)
     def qr(self, text: str) -> str:

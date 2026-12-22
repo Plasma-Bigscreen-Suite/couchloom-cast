@@ -29,6 +29,8 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from couchloom_protocol.sandbox import shared_runtime
+
 LINE_LIMIT = 4 * 1024 * 1024  # the owner snapshot can be large; the reader must hold one line
 
 
@@ -41,7 +43,7 @@ class ReceiverError(Exception):
 
 def socket_path() -> Path:
     runtime = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
-    return Path(runtime) / "couchloom-cast" / "ui.sock"
+    return shared_runtime(Path(runtime)) / "couchloom-cast" / "ui.sock"
 
 
 class UiSocketReceiver:

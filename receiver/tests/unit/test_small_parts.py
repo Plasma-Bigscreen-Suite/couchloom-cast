@@ -154,6 +154,13 @@ def test_no_installed_web_app(monkeypatch):
     assert default_web_root() is None
 
 
+def test_the_flatpaks_web_app_is_found(monkeypatch):
+    # In the Flatpak sys.prefix is the runtime's /usr; the app's files are under /app.
+    wanted = Path("/app/share/couchloom-cast/web/index.html")
+    monkeypatch.setattr(config_module.Path, "is_file", lambda self: self == wanted)
+    assert default_web_root() == wanted.parent
+
+
 def test_settings_file_that_is_not_an_object_is_ignored(tmp_path):
     path = tmp_path / "settings.json"
     path.write_text(json.dumps(["tv.name", "Den"]))
