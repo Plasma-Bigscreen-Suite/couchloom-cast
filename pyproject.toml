@@ -24,7 +24,7 @@ test = [
     "pytest-asyncio>=0.24",
     "pytest-aiohttp>=1.0",
     "pytest-cov>=6",
-    "ruff==0.17.6",
+    "ruff==0.17.7",
 ]
 
 [tool.uv]
