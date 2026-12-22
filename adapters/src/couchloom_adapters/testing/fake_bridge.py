@@ -108,9 +108,6 @@ class FakeApp:
             ]
         return entry
 
-    async def open(self, request: dict) -> dict:  # pragma: no cover - per app
-        raise AppError("unsupported", "No content hook")
-
     async def player(self, command: str, request: dict) -> dict:
         if command not in self.caps:
             raise AppError("unsupported", f"{self.name} does not support this player command")

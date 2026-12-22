@@ -10,7 +10,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-import xml.etree.ElementTree as ElementTree
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -98,11 +97,8 @@ async def call(
     )
     try:
         return await asyncio.wait_for(bus.call(message), timeout_s)
-    except (TimeoutError, OSError, EOFError) as error:
+    except Exception as error:  # a timeout, or the connection lost (dbus-next fails the call with its error)
         log.info("%s.%s on %s: %s", interface, member, destination, type(error).__name__)
-        return None
-    except Exception as error:  # a disconnected bus raises plain Exception in dbus-next
-        log.info("%s.%s on %s failed: %s", interface, member, destination, type(error).__name__)
         return None
 
 
@@ -120,28 +116,3 @@ async def get_all(bus: MessageBus, destination: str, path: str, interface: str) 
         return None
     assert reply is not None
     return {name: unwrap(value) for name, value in reply.body[0].items()}
-
-
-async def has_owner(bus: MessageBus, name: str) -> bool:
-    reply = await call(
-        bus,
-        "org.freedesktop.DBus",
-        "/org/freedesktop/DBus",
-        "org.freedesktop.DBus",
-        "NameHasOwner",
-        "s",
-        [name],
-    )
-    return ok(reply) and bool(reply.body[0])  # type: ignore[union-attr]
-
-
-async def introspect_interfaces(bus: MessageBus, destination: str, path: str) -> set[str]:
-    """The interface names an object offers; empty when it cannot be read."""
-    reply = await call(bus, destination, path, "org.freedesktop.DBus.Introspectable", "Introspect")
-    if not ok(reply):
-        return set()
-    try:
-        root = ElementTree.fromstring(reply.body[0])  # type: ignore[union-attr]
-    except ElementTree.ParseError:
-        return set()
-    return {node.get("name", "") for node in root.findall("interface")}

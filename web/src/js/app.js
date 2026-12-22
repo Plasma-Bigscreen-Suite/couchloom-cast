@@ -102,7 +102,8 @@ function startEvents() {
       const was = state.conn;
       state.conn = s;
       if (s === 'offline' && was === 'live') { reconcileOnLive = true; announce(`Lost connection to ${ctx.tvName()}. Reconnecting.`); }
-      if (s === 'live' && was === 'offline') announce(`Connected to ${ctx.tvName()}.`);
+      // A reconnect passes through 'connecting', so remember the loss rather than the last state.
+      if (s === 'live' && reconcileOnLive) announce(`Connected to ${ctx.tvName()}.`);
       if (s === 'unauthorized') { stream = null; state.session = null; api.forget(); }
       notify();
     },

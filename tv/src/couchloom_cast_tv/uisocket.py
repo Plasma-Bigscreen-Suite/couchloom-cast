@@ -82,7 +82,9 @@ class SocketBackend(Backend):
     def _on_error(self, error) -> None:
         if error != QLocalSocket.LocalSocketError.PeerClosedError:
             log.info("Receiver socket: %s", self._socket.errorString())
-        if self._socket.state() == QLocalSocket.LocalSocketState.UnconnectedState:
+        # A failed connect (no receiver yet) is reported while the socket is still connecting, and
+        # no `disconnected` follows it: retry from here, or the app would wait forever.
+        if self._socket.state() != QLocalSocket.LocalSocketState.ConnectedState:
             self._schedule()
 
     def _schedule(self) -> None:

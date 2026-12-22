@@ -136,7 +136,7 @@ class _Bridged(AdapterBase):
         await self.bridge.fresh_app(self.app)
         return self._state_now()
 
-    def _state_now(self) -> PlaybackState | None:  # pragma: no cover - abstract
+    def _state_now(self) -> PlaybackState | None:
         raise NotImplementedError
 
     async def _wait_change(self, timeout: float) -> None:
@@ -155,9 +155,14 @@ class _Bridged(AdapterBase):
         if action in ("play", "pause", "stop", "seek"):
             if action not in caps or (action == "seek" and live):
                 return refuse("unsupported", f"{self.name} cannot {action} right now")
-            arguments = {"position": float(value)} if action == "seek" else {}
-            if action == "seek" and (value is None or float(value) < 0):
-                return refuse("unsupported", "Seek needs a position")
+            arguments: dict[str, float] = {}
+            if action == "seek":
+                try:
+                    arguments["position"] = float(value)  # type: ignore[arg-type]
+                except (TypeError, ValueError):
+                    arguments["position"] = -1.0
+                if arguments["position"] < 0:
+                    return refuse("unsupported", "Seek needs a position")
             try:
                 await self.bridge.control(action, app=self.app, **arguments)
             except BridgeError as exc:

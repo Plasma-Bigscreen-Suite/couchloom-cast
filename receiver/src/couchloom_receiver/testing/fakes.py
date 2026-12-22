@@ -9,7 +9,6 @@ source has no method that writes. Everything is recorded for assertions.
 from __future__ import annotations
 
 import asyncio
-import contextlib
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
@@ -668,10 +667,3 @@ def install_fakes(registry: Any, *, artwork_dir: Path | None = None) -> Fakes:
     publisher = FakePublisher()
     registry.add_publisher(publisher)
     return Fakes(players, resolver, photos, transfers, room, mirror, connections, publisher)
-
-
-async def drain() -> None:
-    """Let call_soon notifications run."""
-    for _ in range(3):
-        with contextlib.suppress(Exception):
-            await asyncio.sleep(0)

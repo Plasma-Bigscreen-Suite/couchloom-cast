@@ -64,9 +64,6 @@ class Ledger:
                 )
         return await asyncio.shield(future)
 
-    def known(self, command_id: str) -> bool:
-        return command_id in self._results
-
 
 class AdapterBase:
     id = ""
@@ -97,7 +94,7 @@ class AdapterBase:
     async def open(self, request: OpenRequest) -> OpenResult:
         return await self.ledger.once(request.command_id, lambda: self._open(request))
 
-    async def _open(self, request: OpenRequest) -> OpenResult:  # pragma: no cover - abstract
+    async def _open(self, request: OpenRequest) -> OpenResult:
         raise NotImplementedError
 
     async def close(self) -> None:

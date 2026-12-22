@@ -333,10 +333,8 @@ class CastModel(QObject):
         """A seek from PlayerOverlay/SeekBar: milliseconds back to wire seconds."""
         if not self.seekable:
             return ""
-        seconds = timefmt.ms_to_seconds(position_ms)
-        duration = self._duration_seconds()
-        if duration:
-            seconds = min(seconds, duration)
+        # Seekable means a known duration: a seek past the end goes to the end.
+        seconds = min(timefmt.ms_to_seconds(position_ms), self._duration_seconds() or 0.0)
         return self.control("seek", seconds)
 
     @Slot(str, "QVariant", result=str)

@@ -156,7 +156,8 @@ export function nowScreen(ctx) {
   ctx.onCleanup(() => clearInterval(timer));
   ctx.watch(() => {
     const cur = np(ctx);
-    const key = cur ? JSON.stringify([cur.item_id, cur.status, cur.position, cur.position_at, cur.rate, cur.volume, cur.capabilities]) : 'none';
+    // Any change redraws: a title, player or duration can arrive later for the same item.
+    const key = cur ? JSON.stringify(cur) : 'none';
     if (key === lastKey) return;
     lastKey = key;
     const active = document.activeElement && wrap.contains(document.activeElement) ? document.activeElement.getAttribute('aria-label') : null;

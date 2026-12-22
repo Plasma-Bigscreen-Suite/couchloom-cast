@@ -318,6 +318,7 @@ export function fileScreen(ctx) {
       label.textContent = 'Checking the file on the TV';
       pct.textContent = '';
       const ready = await waitReady(ctx, my.transfer_id, my.ctrl.signal);
+      if (ready === 'aborted') return; // canceled while the TV checked it; cancel() removed it
       if (ready === 'failed') { my.done = true; fail('The TV could not play this file. Nothing was kept.', false); return; }
       my.done = true;
       ctx.state.preview = null;

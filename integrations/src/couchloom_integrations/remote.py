@@ -188,9 +188,8 @@ class RemoteRoomControl:
         return ControlResult(ok=True)
 
     async def text(self, text: str) -> ControlResult:
-        if not await self.text_entry_active():
-            return _problem("unsupported", "No text field on the TV is waiting for text")
-        return _problem("unsupported", "Text entry is not available")  # pragma: no cover - never active
+        # Typing needs a focused, authorized text field, which ``text_entry_active`` never reports.
+        return _problem("unsupported", "No text field on the TV is waiting for text")
 
     async def text_entry_active(self) -> bool:
         # Neither Remote nor KWin reports a focused text field that a phone may type into. Until a

@@ -75,7 +75,7 @@ from .util import (
     token,
     write_private,
 )
-from .views import PHOTO_TYPES, hidden, view_item, view_mirror, view_photos, view_request, view_you
+from .views import PHOTO_TYPES, view_item, view_mirror, view_photos, view_request, view_you
 from .webapp import WebApp
 
 LOG = logging.getLogger(__name__)
@@ -101,6 +101,7 @@ ART_PREFIX = "/api/v1/art/"
 MAX_SOCKET_ART = 2_500_000  # bytes; base64 keeps one answer well under a client's 4 MiB line
 SURFACE_GUARD_TIMEOUT = 3.0  # the coordinator answers within about 1.5 s
 FOCUS_TIMEOUT = 15.0  # giving the focus back waits for the window manager
+RECONCILE_DELAYS = (0.0, 0.25, 0.5, 1.0, 2.0, 4.0)  # seconds between asking a player what it shows
 SUBSTITUTE_NOTE = "Found on a different service than the link; check it is the right one."
 PHOTO_DEFAULTS = {"duration": 8, "transition": "crossfade", "loop": True, "fit": "fit", "live": False}
 
@@ -330,9 +331,7 @@ class Receiver:
             else:
                 self._set_status(cmd, "expired", {"code": "expired", "message": "The receiver restarted"})
         for cmd in self.store.commands_with_status(*ACTIVE_STATUSES):
-            item = cmd.get("item")
-            if item is None:
-                continue
+            item = cmd["item"]
             if (previous and previous.get("item_id") == item["item_id"]) or cmd.get("opened"):
                 # never resend: ask the player what it shows
                 self.uncertain[item["item_id"]] = item
@@ -627,8 +626,6 @@ class Receiver:
         if first is not None:
             last = others[-1] if others else None
             self._spawn(self._close_tickets(coordinator, last or first, first if last else None, True))
-        elif others:
-            self._spawn(self._close_tickets(coordinator, others[-1], None, True))
 
     async def _launch(self, kind: str) -> None:
         """Start the TV app as ``<tv_app_command> --surface <kind>`` (CONTRACT section 8)."""
@@ -1450,10 +1447,8 @@ class Receiver:
             "candidates": candidates if effective == "match" else None,
             "expires": None,
         }
-        if not self.store.insert_command(
-            command_id, fingerprint, p.key, cmd, now
-        ):  # pragma: no cover - same tick
-            return self._result(self._cmd(command_id))
+        # The id was checked above with no await since, so this insert always succeeds.
+        self.store.insert_command(command_id, fingerprint, p.key, cmd, now)
         LOG.info("Command %s from %s: %s", command_id, p.role, effective)
         if body.get("remember_player") and body.get("player"):
             if p.is_owner or p.perm("interrupt") == "play_now":
@@ -1475,13 +1470,10 @@ class Receiver:
             self._spawn(self._play(item, approved=p.is_owner))
         return self._result(cmd)
 
-    def _enqueue(self, item: dict[str, Any], cmd: dict[str, Any], *, front: bool = False) -> None:
+    def _enqueue(self, item: dict[str, Any], cmd: dict[str, Any]) -> None:
         item["status"] = "queued"
         item["detail"] = None
-        if front:
-            self.queue.insert(0, item)
-        else:
-            self.queue.append(item)
+        self.queue.append(item)
         cmd["item"] = item
         store = self.registry.transfer_store
         if item["media"]["type"] == "file":
@@ -1575,8 +1567,6 @@ class Receiver:
         outcome = {"play_now": "play_now", "queue": "queue", "decline": "declined"}.get(decision)
         if outcome is None:
             raise ApiError("invalid_request", "decision must be play_now, queue or decline")
-        if request_id not in self.requests:
-            raise ApiError("conflict", "This request was already answered")
         return self._resolve_request(request_id, outcome)
 
     def cancel_command(self, p: Principal, command_id: str) -> dict[str, Any]:
@@ -1762,8 +1752,6 @@ class Receiver:
             cmd = self._cmd(item["command_id"])
             if cmd["status"] in TERMINAL_STATUSES or cmd.get("opened"):
                 return False
-            if cmd["status"] != "opening":
-                self._set_status(cmd, "opening")
             await self._maybe_wake(item, approved)
             info = await self._player_info(item["player"]["id"])
             if info is None or not info.installed:
@@ -1891,9 +1879,6 @@ class Receiver:
         if player is not None and previous["player"]["id"] != new["player"]["id"]:
             self._spawn(self._quiet(player.control("pause", None, previous.get("item_key"))))
         cmd = self._cmd(previous["command_id"])
-        if previous["media"]["type"] == "mirror":
-            self._set_status(cmd, "ended", {"code": "interrupted", "message": "Replaced by another cast"})
-            return
         resume = None if previous["media"].get("live") else self._estimate_position(previous)
         requeued = {
             k: previous[k]
@@ -1946,7 +1931,7 @@ class Receiver:
         """Ask the player what it shows; never send the open again."""
         player = self.registry.players.get(item["player"]["id"])
         expected = item.get("item_key") or media_key(item["media"]["type"], item["media"]["ref"])
-        for delay in (0.0, 0.25, 0.5, 1.0, 2.0, 4.0):
+        for delay in RECONCILE_DELAYS:
             if item["item_id"] not in self.uncertain:
                 return
             await asyncio.sleep(delay)
@@ -1971,10 +1956,6 @@ class Receiver:
         self._set_status(
             cmd, "failed", {"code": "timeout", "message": message, "player": item["player"]["id"]}
         )
-        if self.now is not None and self.now["item_id"] == item["item_id"]:
-            self.now = None
-            self._persist()
-            self.emit_now_playing()
         self._kick()
 
     def _apply_state(self, item: dict[str, Any], state: PlaybackState) -> bool:
@@ -2033,8 +2014,7 @@ class Receiver:
         self, status: str, detail: dict[str, Any] | None, *, paused_reason: str | None = None
     ) -> None:
         current, self.now = self.now, None
-        if current is None:
-            return
+        assert current is not None  # every caller has checked what is playing
         self._set_status(self._cmd(current["command_id"]), status, detail)
         self._release(current)
         if self.photos is not None and current["media"]["type"] in PHOTO_TYPES:
@@ -3026,7 +3006,7 @@ class Receiver:
             await asyncio.sleep(self.sweep_interval)
             try:
                 self.sweep()
-            except Exception as error:  # pragma: no cover - defensive
+            except Exception as error:
                 LOG.error("Sweep failed: %s", type(error).__name__)
 
     def sweep(self) -> None:
@@ -3126,7 +3106,3 @@ class Receiver:
         from .fixture import apply_fixture
 
         apply_fixture(self, data)
-
-
-def visible_to(item: dict[str, Any], viewer: Principal) -> bool:
-    return not hidden(item, viewer)

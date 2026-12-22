@@ -207,11 +207,6 @@ def main(argv: list[str] | None = None) -> int:
     engine.load(str(QML_DIR / "Main.qml"))
     if not engine.rootObjects():
         return 1
-    if apply_colors(app):  # again: the library's scheme manager may have changed it outside Plasma
-        pass
+    apply_colors(app)  # again: the library's scheme manager may have changed it outside Plasma
     model.start()
     return app.exec()
-
-
-if __name__ == "__main__":
-    sys.exit(main())

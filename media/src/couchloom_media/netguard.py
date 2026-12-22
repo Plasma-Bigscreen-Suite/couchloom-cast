@@ -272,23 +272,12 @@ class GuardedFetcher:
             return FetchResult(
                 False, 0, None, current, b"", Problem("timeout", "The site did not answer in time")
             )
-        except (aiohttp.ClientError, OSError, ValueError) as exc:
-            blocked = _blocked_cause(exc)
-            if blocked is not None:
-                return FetchResult(False, 0, None, current, b"", Problem(blocked.code, str(blocked)))
+        except (aiohttp.ClientError, OSError, ValueError):
+            # The pinned resolver's ``Blocked`` is not an OSError, so aiohttp lets it through to the
+            # ``except Blocked`` above unwrapped.
             return FetchResult(
                 False, 0, None, current, b"", Problem("provider_unavailable", "The site cannot be reached")
             )
-
-
-def _blocked_cause(exc: BaseException) -> Blocked | None:
-    seen: set[int] = set()
-    while exc is not None and id(exc) not in seen:
-        if isinstance(exc, Blocked):
-            return exc
-        seen.add(id(exc))
-        exc = exc.__cause__ or exc.__context__  # type: ignore[assignment]
-    return None
 
 
 async def _read_bounded(response: aiohttp.ClientResponse, limit: int, truncate: bool) -> bytes | None:

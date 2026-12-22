@@ -185,9 +185,7 @@ def check_history_schema() -> list[Finding]:
     except ImportError:
         return [Finding("history schema", "couchloom_protocol not importable; not checked")]
     row = schemas.HISTORY_ROW
-    keys = set(getattr(row, "required", {}) or {}) | set(getattr(row, "optional", {}) or {})
-    if not keys:
-        keys = {k for k in vars(row).get("fields", {})} if hasattr(row, "fields") else set()
+    keys = set(row.required) | set(row.optional)
     banned = {k for k in keys if re.search(r"(?i)token|secret|cookie|password|path|file|signed|sig", k)}
     return [Finding("history schema", f"history rows may carry {k}") for k in sorted(banned)]
 

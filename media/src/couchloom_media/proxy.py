@@ -81,6 +81,7 @@ class FilteringProxy:
     async def _client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         if self._active >= self.max_connections:
             await _reply(writer, 503, "Busy")
+            await _close(writer)
             return
         self._active += 1
         try:
@@ -97,9 +98,7 @@ class FilteringProxy:
             pass
         finally:
             self._active -= 1
-            writer.close()
-            with contextlib.suppress(Exception):
-                await writer.wait_closed()
+            await _close(writer)
 
     async def _handle(self, head: bytes, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         lines = head.decode("latin-1").split("\r\n")
@@ -181,9 +180,7 @@ class FilteringProxy:
                 return
             await _pipe_both(reader, writer, up_reader, up_writer, self.idle)
         finally:
-            up_writer.close()
-            with contextlib.suppress(Exception):
-                await up_writer.wait_closed()
+            await _close(up_writer)
 
 
 def _host_of(url: str) -> str:
@@ -191,6 +188,12 @@ def _host_of(url: str) -> str:
         return (urlsplit(url).hostname or "")[:253]
     except ValueError:
         return ""
+
+
+async def _close(writer: asyncio.StreamWriter) -> None:
+    writer.close()
+    with contextlib.suppress(Exception):
+        await writer.wait_closed()
 
 
 async def _reply(writer: asyncio.StreamWriter, status: int, reason: str, extra: bytes = b"") -> None:

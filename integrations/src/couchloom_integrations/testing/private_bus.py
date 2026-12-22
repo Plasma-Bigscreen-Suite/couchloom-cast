@@ -48,6 +48,8 @@ def require_private(address: str | None) -> str:
 class PrivateBus:
     """``with PrivateBus() as bus: bus.address`` (also an ``env`` for child processes)."""
 
+    stop_timeout_s = 5.0  # how long ``stop`` waits after SIGTERM before it kills the daemon
+
     def __init__(self) -> None:
         self.daemon = shutil.which("dbus-daemon")
         self.folder: Path | None = None
@@ -93,7 +95,7 @@ class PrivateBus:
         if self.process is not None:
             self.process.terminate()
             try:
-                self.process.wait(5)
+                self.process.wait(self.stop_timeout_s)
             except subprocess.TimeoutExpired:
                 self.process.kill()
                 self.process.wait()

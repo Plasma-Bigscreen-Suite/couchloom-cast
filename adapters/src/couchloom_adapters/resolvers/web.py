@@ -174,7 +174,7 @@ class WebResolver:
                 if resolution.candidates or (resolution.problem and resolution.problem.code == "drm"):
                     return resolution
         if meta.oembed:
-            oembed = await self._oembed(meta)
+            oembed = await self._oembed(meta.oembed)
             if oembed:
                 meta.title = meta.title or oembed.get("title")
         if meta.password_field or (meta.sign_in_words and not meta.videos):
@@ -197,10 +197,8 @@ class WebResolver:
             )
         )
 
-    async def _oembed(self, meta: PageMeta) -> dict | None:
-        if not meta.oembed:
-            return None
-        result = await self.fetcher.fetch(meta.oembed, max_bytes=65536)
+    async def _oembed(self, oembed: str) -> dict | None:
+        result = await self.fetcher.fetch(oembed, max_bytes=65536)
         if not result.ok or result.status != 200:
             return None
         try:

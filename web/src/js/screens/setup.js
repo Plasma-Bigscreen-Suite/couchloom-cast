@@ -17,7 +17,7 @@ function brandBar(ctx, { help = true } = {}) {
     help ? link('/help', { class: 'icon-btn', 'aria-label': 'Help' }, icon('help', { size: 26 })) : null);
 }
 
-function handoffNotice(ctx) {
+export function handoffNotice(ctx) {
   const err = ctx.startOpts && ctx.startOpts.handoffError;
   if (!err) return null;
   const text = {

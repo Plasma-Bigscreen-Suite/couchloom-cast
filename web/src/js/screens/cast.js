@@ -7,6 +7,7 @@ import { normalizeUrl, extractUrls, displayUrl } from '../core/urls.js';
 import { errorMessage } from '../core/api.js';
 import { clock, safeArt, relativeDay, mediaKind } from '../core/format.js';
 import { TERMINAL } from '../core/commands.js';
+import { handoffNotice } from './setup.js';
 
 // ---------------------------------------------------------------- P05
 export function homeScreen(ctx) {
@@ -136,6 +137,7 @@ export function castScreen(ctx) {
   return h('div', { class: 'screen' },
     h('div', { class: 'brand compact', style: { paddingInlineStart: 0, minHeight: '40px' } }, mark({ size: 28 }), h('span', { text: 'Couchloom Cast' })),
     roomSelector(ctx),
+    handoffNotice(ctx), // a shared link that was too long or had no link in it
     h('div', { class: 'stack loose' },
       h('div', { class: 'row' }, h('h1', { class: 'h-l grow', id: 'screen-title', tabindex: '-1', text: 'Send a link' }),
         iconBtn('close', 'Close', () => ctx.back('/'))),

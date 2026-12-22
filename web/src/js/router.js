@@ -41,7 +41,8 @@ export function createRouter({ routes, ctx, main, onTabs }) {
     screenCtx.startOpts = startOpts; startOpts = {};
     screenCtx.onCleanup = (fn) => cleanup.push(fn);
     // watch(fn): run now and on every state change while this screen is shown.
-    screenCtx.watch = (fn) => { fn(ctx.state); cleanup.push(ctx.subscribe(fn)); };
+    // A screen that was left before its data arrived does not subscribe any more.
+    screenCtx.watch = (fn) => { if (current.cleanup !== cleanup) return; fn(ctx.state); cleanup.push(ctx.subscribe(fn)); };
     current = { route, params, cleanup };
     let node;
     try { node = route.screen(screenCtx); } catch (e) {

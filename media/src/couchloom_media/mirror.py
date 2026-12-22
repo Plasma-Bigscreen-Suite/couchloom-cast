@@ -109,6 +109,8 @@ class MpvY4MSink(FrameSink):
     """Shows frames in a fullscreen mpv reading Y4M from stdin; restarted when the size changes
     (rotation), so portrait content is never stretched (mpv keeps the aspect ratio)."""
 
+    close_timeout = 3.0  # after stdin closes, before the child is killed
+
     def __init__(self, binary: str, extra_args: tuple[str, ...] = ()):
         self.binary = binary
         self.extra_args = extra_args
@@ -148,7 +150,7 @@ class MpvY4MSink(FrameSink):
         if self.size != (image.width, image.height) or self.proc is None or self.proc.returncode is not None:
             await self._start(image.width, image.height)
         assert self.proc is not None and self.proc.stdin is not None
-        self.proc.stdin.write(b"FRAME\n" + b"".join(bytes(plane) for plane in image.planes))
+        self.proc.stdin.write(b"FRAME\n" + b"".join(_unpadded(plane) for plane in image.planes))
         with contextlib.suppress(ConnectionError):
             await self.proc.stdin.drain()
 
@@ -157,11 +159,20 @@ class MpvY4MSink(FrameSink):
             with contextlib.suppress(Exception):
                 self.proc.stdin.close()
             try:
-                await asyncio.wait_for(self.proc.wait(), 3)
+                await asyncio.wait_for(self.proc.wait(), self.close_timeout)
             except TimeoutError:
                 self.proc.kill()
                 await self.proc.wait()
         self.proc = None
+
+
+def _unpadded(plane: Any) -> bytes:
+    """A plane's picture rows without the alignment padding FFmpeg adds to each line (Y4M has none)."""
+    data = bytes(plane)
+    width, stride = plane.width, plane.line_size
+    if stride == width:
+        return data
+    return b"".join(data[row * stride : row * stride + width] for row in range(plane.height))
 
 
 class WebRTCMirrorReceiver:

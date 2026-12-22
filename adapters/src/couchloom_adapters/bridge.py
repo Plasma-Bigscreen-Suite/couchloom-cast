@@ -230,11 +230,9 @@ class BridgeLink:
     async def _control_call(self, payload: str) -> str | None:
         if self._control is not None:
             return await self._control(payload)
-        try:
-            from dbus_next import Message, MessageType
-            from dbus_next.aio import MessageBus
-        except ImportError:  # pragma: no cover - dbus-next is a dependency
-            return None
+        from dbus_next import Message, MessageType
+        from dbus_next.aio import MessageBus
+
         if not os.environ.get("DBUS_SESSION_BUS_ADDRESS"):
             return None
         try:
@@ -253,7 +251,7 @@ class BridgeLink:
                 ),
                 self.timeout,
             )
-        except (OSError, TimeoutError, Exception):
+        except Exception:  # no bus, no such name, a timeout: use the WebSocket
             return None
         if reply.message_type != MessageType.METHOD_RETURN:
             return None

@@ -7,7 +7,7 @@ from typing import Any
 
 from couchloom_protocol.constants import DEFAULT_PERMISSIONS
 
-from .util import ApiError, first_name
+from .util import ApiError
 
 NO_PERMISSIONS = {
     "interrupt": "block",
@@ -60,14 +60,6 @@ class Principal:
         if self.device_name:
             out["device"] = self.device_name
         return out
-
-    def sender_for(self, viewer: Principal) -> dict[str, Any]:
-        """How this sender appears to ``viewer`` (guests see first names only)."""
-        if viewer.is_owner:
-            return self.sender()
-        if self.role == "integration":
-            return {"id": None, "name": self.name, "role": self.role}
-        return {"id": None, "name": first_name(self.name), "role": self.role}
 
 
 def owner(name: str | None = None) -> Principal:

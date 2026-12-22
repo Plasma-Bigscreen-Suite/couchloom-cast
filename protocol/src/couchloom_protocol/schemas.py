@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import re
 import sys
+from abc import ABC, abstractmethod
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -29,12 +30,14 @@ class SchemaError(ValueError):
         self.message = message
 
 
-class Schema:
-    def validate(self, value: Any, path: str = "$") -> Any:  # pragma: no cover - interface
-        raise NotImplementedError
+class Schema(ABC):
+    @abstractmethod
+    def validate(self, value: Any, path: str = "$") -> Any:
+        """Return ``value`` when it matches, else raise ``SchemaError`` naming its JSON path."""
 
-    def json(self) -> dict[str, Any]:  # pragma: no cover - interface
-        raise NotImplementedError
+    @abstractmethod
+    def json(self) -> dict[str, Any]:
+        """This schema as a JSON Schema fragment."""
 
 
 class Any_(Schema):

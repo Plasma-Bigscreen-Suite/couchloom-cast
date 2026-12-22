@@ -198,8 +198,9 @@ function requestView(ctx, c) {
       h('button', { class: 'text-btn center plain', type: 'button', onclick: (e) => cancelRequest(ctx, c, e.currentTarget) }, icon('close'), 'Cancel request'));
   } else if (status === 'queued') {
     if (c.item_id) acts.append(h('button', { class: 'btn secondary', type: 'button', onclick: async (e) => {
-      e.currentTarget.disabled = true;
-      try { await ctx.api.del(`/api/v1/queue/${encodeURIComponent(c.item_id)}`); ctx.commands.update(c.command_id, { status: 'canceled' }); } catch (err) { ctx.toast(errorMessage(err), { tone: 'warn' }); e.currentTarget.disabled = false; }
+      const b = e.currentTarget; // gone from the event once it has been dispatched
+      b.disabled = true;
+      try { await ctx.api.del(`/api/v1/queue/${encodeURIComponent(c.item_id)}`); ctx.commands.update(c.command_id, { status: 'canceled' }); } catch (err) { ctx.toast(errorMessage(err), { tone: 'warn' }); b.disabled = false; }
     } }, icon('trash'), h('span', { text: 'Remove from queue' })));
     acts.append(linkBtn('Share another link', '/g', { kind: 'primary', ico: 'link' }));
   } else if (TERMINAL.has(status) || approved) {

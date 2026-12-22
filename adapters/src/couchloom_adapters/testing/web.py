@@ -15,7 +15,6 @@ a directory (real media made by ffmpeg for the mpv tests).
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -230,7 +229,3 @@ class Sites:
 
     def url(self, path: str) -> str:
         return f"http://media.example:{self.media_port}{path}"
-
-
-def dumps(data) -> str:
-    return json.dumps(data)

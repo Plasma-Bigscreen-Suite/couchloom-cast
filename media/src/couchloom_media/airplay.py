@@ -32,6 +32,8 @@ from pathlib import Path
 from typing import Any
 
 from couchloom_protocol.ports import ServiceStatus
+from dbus_next import BusType, Message, MessageType
+from dbus_next.aio import MessageBus
 
 from .private import private_dir, read_private_json, write_private_json
 
@@ -57,11 +59,6 @@ class Advertisement:
     """Whether ``name`` is announced as ``_airplay._tcp`` on the local network (Avahi, system bus)."""
 
     async def announced(self, name: str) -> bool:
-        try:
-            from dbus_next import BusType, Message, MessageType
-            from dbus_next.aio import MessageBus
-        except ImportError:
-            return False
         try:
             bus = await MessageBus(bus_type=BusType.SYSTEM).connect()
         except Exception:
@@ -116,6 +113,7 @@ class UxPlayConnection:
         decoders: Callable[[], Awaitable[set[str]]] = _decoders,
         which: Callable[[str], str | None] = shutil.which,
         settle: float = 3.0,
+        stop_timeout: float = 5.0,
     ):
         self.path = Path(config_dir) / "media" / "airplay.json"
         self.state_dir = Path(state_dir) / "airplay"
@@ -124,6 +122,7 @@ class UxPlayConnection:
         self.decoders = decoders
         self.which = which
         self.settle = settle
+        self.stop_timeout = stop_timeout
         self.proc: asyncio.subprocess.Process | None = None
         self.name: str | None = None
         self.last_error: str | None = None
@@ -249,7 +248,7 @@ class UxPlayConnection:
         if proc is not None and proc.returncode is None:
             proc.terminate()
             try:
-                await asyncio.wait_for(proc.wait(), 5)
+                await asyncio.wait_for(proc.wait(), self.stop_timeout)
             except TimeoutError:
                 proc.kill()
                 await proc.wait()

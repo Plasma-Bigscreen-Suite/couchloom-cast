@@ -61,6 +61,21 @@ certificate. To use Safari or the guest page, the owner sets up a hostname such 
 Handler = Callable[[web.Request], Awaitable[web.StreamResponse]]
 
 
+async def _read_bounded(request: web.Request, limit: int) -> bytes:
+    """The whole body, or its first ``limit + 1`` bytes when it is longer.
+
+    ``StreamReader.read(n)`` returns what has arrived so far, which for a large or chunked body
+    is only a part of it: keep reading until the end or until the body is known to be too large.
+    """
+    raw = bytearray()
+    while len(raw) <= limit:
+        part = await request.content.read(limit + 1 - len(raw))
+        if not part:
+            break
+        raw += part
+    return bytes(raw)
+
+
 def _json(data: Any, status: int = 200) -> web.Response:
     body = dict(data) if isinstance(data, dict) else {"result": data}
     body.setdefault("ok", True)
@@ -156,8 +171,6 @@ class Gateway:
             response = web.json_response(ApiError("not_found", "No such route").body(), status=404)
         except web.HTTPMethodNotAllowed:
             response = web.json_response(ApiError("invalid_request", "Method not allowed").body(), status=405)
-        except web.HTTPRequestEntityTooLarge:
-            response = web.json_response(ApiError("too_large", "The request is too large").body(), status=413)
         except TimeoutError:
             response = web.json_response(
                 ApiError("unavailable", "Something on the TV did not answer").body(), status=503
@@ -210,7 +223,7 @@ class Gateway:
                 return forwarded.split(",")[-1].strip()[:64]
         return request.remote or "unknown"
 
-    def principal(self, request: web.Request, *, optional: bool = False) -> Principal | None:
+    def auth(self, request: web.Request) -> Principal:
         if self.listener == "native":
             header = request.headers.get("Authorization", "")
             secret = header[7:].strip() if header.lower().startswith("bearer ") else None
@@ -218,8 +231,6 @@ class Gateway:
             secret = request.cookies.get(SESSION_COOKIE)
         principal = self.receiver.authenticate(secret, self.transport)
         if principal is None:
-            if optional:
-                return None
             raise ApiError("unauthorized", "Pair this phone or join as a guest first")
         if (
             self.listener == "browser"
@@ -229,16 +240,11 @@ class Gateway:
             raise ApiError("forbidden", "Missing or wrong CSRF token; reload the page")
         return principal
 
-    def auth(self, request: web.Request) -> Principal:
-        principal = self.principal(request)
-        assert principal is not None
-        return principal
-
     async def body(self, request: web.Request) -> Any:
         limit = self.receiver.config.max_body
         if request.content_length is not None and request.content_length > limit:
             raise ApiError("too_large", "The request is too large")
-        raw = await request.content.read(limit + 1)
+        raw = await _read_bounded(request, limit)
         if len(raw) > limit:
             raise ApiError("too_large", "The request is too large")
         if not raw:
@@ -454,7 +460,7 @@ class Gateway:
             raise ApiError("invalid_request", "offset is required")
         if request.content_length is not None and request.content_length > chunk:
             raise ApiError("too_large", "Send the file in smaller pieces")
-        data = await request.content.read(chunk + 1)
+        data = await _read_bounded(request, chunk)
         result = await self.receiver.transfer_write(
             principal, request.match_info["transfer_id"], offset, data
         )

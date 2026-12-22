@@ -110,6 +110,9 @@ class MpvError(Exception):
 class MpvProcess:
     """One mpv child and its JSON IPC connection."""
 
+    start_attempts = 100  # x 0.05 s: how long mpv gets to open its control socket
+    quit_timeout = 3.0  # after ``quit``, before the child is killed
+
     def __init__(
         self,
         runtime_dir: Path,
@@ -154,7 +157,7 @@ class MpvProcess:
             env=env,
             start_new_session=True,
         )
-        for _ in range(100):
+        for _ in range(self.start_attempts):
             if self.socket_path.exists():
                 try:
                     self._reader, self._writer = await asyncio.open_unix_connection(
@@ -226,7 +229,7 @@ class MpvProcess:
             with contextlib.suppress(Exception):
                 await self.command("quit", timeout=1.0)
             try:
-                await asyncio.wait_for(proc.wait(), 3)
+                await asyncio.wait_for(proc.wait(), self.quit_timeout)
             except TimeoutError:
                 proc.kill()
                 await proc.wait()

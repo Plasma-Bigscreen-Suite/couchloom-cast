@@ -14,7 +14,7 @@ from typing import Any
 from dbus_next import DBusError, Message, MessageType
 from dbus_next.aio import MessageBus
 from dbus_next.constants import NameFlag, PropertyAccess, RequestNameReply
-from dbus_next.service import ServiceInterface, dbus_property, method, signal
+from dbus_next.service import ServiceInterface, dbus_property, method
 
 from .private_bus import require_private
 
@@ -47,7 +47,23 @@ class Tv:
     wakes: bool = True
     switches: bool = True
     volume_target: str = "auto"
+    keys: list[str] = field(default_factory=lambda: list(NAV_KEYS))  # what Navigation offers
+    refuses: tuple[str, ...] = ()  # methods answered with an error, as a Remote whose CEC write fails
+    readable: bool = True  # False: reading the properties fails, as when Remote goes away
+    on_call: Callable[[str], None] | None = None  # sees each method name as the call arrives
     calls: list[str] = field(default_factory=list)
+
+    def called(self, member: str) -> None:
+        self.calls.append(member)
+        if self.on_call is not None:
+            self.on_call(member)
+        if member.split(" ")[0] in self.refuses:
+            raise DBusError("org.bigscreen.Remote.Error.Failed", f"{member} failed")
+
+    def read(self, value: Any) -> Any:
+        if not self.readable:
+            raise DBusError("org.bigscreen.Remote.Error.Failed", "Remote is going away")
+        return value
 
 
 class _RemoteInterface(ServiceInterface):
@@ -62,44 +78,44 @@ class _RemoteInterface(ServiceInterface):
 
     @method()
     def PowerOn(self):
-        self.tv.calls.append("PowerOn")
+        self.tv.called("PowerOn")
         if self.tv.connected and self.tv.wakes:
             self.tv.power = "on"
             self._changed()
 
     @method()
     def Standby(self):
-        self.tv.calls.append("Standby")
+        self.tv.called("Standby")
         if self.tv.connected:
             self.tv.power = "standby"
             self._changed()
 
     @method()
     def MakeActiveSource(self):
-        self.tv.calls.append("MakeActiveSource")
+        self.tv.called("MakeActiveSource")
         if self.tv.connected and self.tv.switches:
             self.tv.source = "self"
             self._changed()
 
     @method()
     def VolumeUp(self):
-        self.tv.calls.append("VolumeUp")
+        self.tv.called("VolumeUp")
 
     @method()
     def VolumeDown(self):
-        self.tv.calls.append("VolumeDown")
+        self.tv.called("VolumeDown")
 
     @method()
     def Mute(self):
-        self.tv.calls.append("Mute")
+        self.tv.called("Mute")
 
     @method()
     def SendCec(self, frame: "s"):
-        self.tv.calls.append(f"SendCec {frame}")
+        self.tv.called(f"SendCec {frame}")
 
     @dbus_property(access=PropertyAccess.READ)
     def TvPower(self) -> "s":
-        return self.tv.power
+        return self.tv.read(self.tv.power)
 
     @dbus_property(access=PropertyAccess.READ)
     def ActiveSource(self) -> "s":
@@ -133,11 +149,11 @@ class _NavigationInterface(ServiceInterface):
     def Press(self, key: "s"):
         if key not in NAV_KEYS:
             raise DBusError("org.bigscreen.Remote.Error.InvalidKey", "Not a navigation key")
-        self.tv.calls.append(f"Press {key}")
+        self.tv.called(f"Press {key}")
 
     @dbus_property(access=PropertyAccess.READ)
     def Keys(self) -> "as":
-        return list(NAV_KEYS)
+        return list(self.tv.keys)
 
 
 class FakeRemote:
@@ -253,10 +269,6 @@ class _Status(ServiceInterface):
                 "pairing": None,
             }
         )
-
-    @signal()
-    def StatusChanged(self):
-        return None
 
 
 class FakeBridge:
@@ -427,10 +439,6 @@ class _Glance(ServiceInterface):
                 {"id": request_id, "ok": True, "result": {"overlay_id": f"o{len(self.glance.shown)}"}}
             )
         return json.dumps({"id": request_id, "ok": False, "error": {"code": "unsupported", "message": "x"}})
-
-    @signal()
-    def StateChanged(self):
-        return None
 
     @dbus_property(access=PropertyAccess.READ)
     def State(self) -> "s":
