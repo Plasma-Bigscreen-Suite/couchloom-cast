@@ -55,5 +55,5 @@ missing tool (`dbus-daemon`, mpv, `couchloom-castd`) fails the run instead of sk
 `protocol/` contract and types · `receiver/` the daemon · `tv/` the Bigscreen app ·
 `web/` Safari/guest app · `shortcuts/` Apple Shortcut · `adapters/` app adapters and resolvers ·
 `media/` direct player, transfers, Immich, mirroring, AirPlay · `integrations/` Remote, Home
-Assistant, Glance · `packaging/` · `tests/e2e/` the acceptance scenarios (integration) ·
+Assistant, Glance · `packaging/` (`packaging/flatpak/` the Flatpak) · `tests/e2e/` the acceptance scenarios (integration) ·
 `design/` the supplied references · `docs/`.

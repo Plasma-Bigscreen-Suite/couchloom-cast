@@ -14,7 +14,7 @@ is put down. Everything stays on the home network.
 | Apple Shortcut | [shortcuts/](shortcuts/README.md) | `Cast to Couchloom` for the iPhone Share Sheet. |
 | Players and sources | [adapters/](adapters/README.md), [media/](media/README.md) | VacuumTube, Stremio TV, Couchside and Music Assistant, read-only Immich, direct playback with mpv, file transfers, mirroring, optional AirPlay. |
 | Suite glue | [integrations/](integrations/README.md) | Couchloom Remote (CEC, volume, navigation keys), Home Assistant, Glance. Changes in the other suite repositories: [UPSTREAM.md](integrations/UPSTREAM.md). |
-| Packaging | [packaging/](packaging/) | Installer, service unit, launch entry, release files, doctor, [diagnostics](packaging/docs/DIAGNOSTICS.md). |
+| Packaging | [packaging/](packaging/) | Installer, service unit, launch entry, release files, doctor, [diagnostics](packaging/docs/DIAGNOSTICS.md), the [Flatpak](packaging/flatpak/README.md). |
 
 ## Install on a television
 
@@ -29,6 +29,22 @@ sh packaging/uninstall.sh               # settings and pairings are kept
 The TV app needs KDE Bigscreen UI (`org.kde.bigscreen.ui`) at the suite's pinned revision. Where
 the distribution has no package, `packaging/bigscreen-ui/build-private-prefix.sh` builds it
 without root. A missing module never stops the service; the installer says what to do.
+
+### As a Flatpak
+
+Every release also carries `couchloom-cast-X.Y.Z-x86_64.flatpak`: the receiver, the TV app, mpv
+and KDE Bigscreen UI in one sandboxed app (`io.github.plasmabigscreensuite.CouchloomCast`) on the KDE runtime from Flathub. Per user, no
+root:
+
+```sh
+curl -fsSL https://github.com/Plasma-Bigscreen-Suite/couchloom-cast/releases/latest/download/get.sh | sh -s -- --flatpak
+flatpak run --command=couchloom-cast-doctor io.github.plasmabigscreensuite.CouchloomCast
+sh packaging/uninstall.sh --flatpak     # or: --flatpak --purge to delete settings and pairings
+```
+
+The installer also sets up the background service on the host (a systemd user unit that runs
+`flatpak run --command=couchloom-castd io.github.plasmabigscreensuite.CouchloomCast`). Permissions, manual steps and what differs from
+the per-user install: [packaging/flatpak/README.md](packaging/flatpak/README.md).
 
 A new installation starts private: no phones, no guest invite, no history, AirPlay off, no
 browser access until you give the TV an HTTPS name ([web/docs/DEPLOY.md](web/docs/DEPLOY.md)).
