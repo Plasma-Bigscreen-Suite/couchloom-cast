@@ -6,7 +6,10 @@
   "type": "module",
   "license": "MIT",
   "scripts": {
-    "test": "node --test \"tests/unit/*.test.mjs\"",
+    "test": "node --test \"tests/unit/*.test.mjs\" \"tests/component/*.test.mjs\"",
+    "test:unit": "sh tools/test-level.sh unit",
+    "test:component": "sh tools/test-level.sh component",
+    "test:integration": "sh tools/test-level.sh integration",
     "test:browser": "node --test --test-concurrency=1 \"tests/browser/*.test.mjs\"",
     "test:receiver": "node --test --test-concurrency=1 \"tests/receiver/*.test.mjs\"",
     "screens": "node tests/browser/screens.mjs",
@@ -15,8 +18,12 @@
   },
   "devDependencies": {
     "axe-core": "4.10.3",
+    "c8": "12.0.0",
+    "happy-dom": "21.0.4",
     "playwright-core": "1.57.0",
     "ws": "8.18.3"
   },
-  "engines": { "node": ">=20" }
+  "engines": {
+    "node": ">=20"
+  }
 }

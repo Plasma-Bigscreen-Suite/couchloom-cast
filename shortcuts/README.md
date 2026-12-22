@@ -59,7 +59,7 @@ Use **Open URLs**, not **Show Web Page**. Show Web Page opens an in-Shortcut bro
 own storage, so the TV's sign-in is not there and you would have to pair again every time.
 
 This list is the same one the web app shows (`web/src/js/core/shortcut-steps.js`).
-`shortcuts/tests/generate.test.mjs` checks that the generator and that list stay in step.
+`shortcuts/tests/unit/generate.test.mjs` checks that the generator and that list stay in step.
 
 ### Add to Couchloom queue (optional)
 
@@ -93,7 +93,8 @@ WFTextActionText`). The sample address is the default. It is only a placeholder.
 
 ```sh
 node shortcuts/build/generate.mjs           # writes shortcuts/dist/*.unsigned.shortcut
-node --test shortcuts/tests/*.test.mjs      # structure tests (+ plutil -lint on macOS)
+node --test shortcuts/tests/unit/*.test.mjs        # structure tests
+node --test shortcuts/tests/component/*.test.mjs   # the command line (+ plutil -lint on macOS)
 ```
 
 The generator is deterministic. The same source always gives the same bytes, and action UUIDs

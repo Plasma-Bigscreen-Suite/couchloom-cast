@@ -1,12 +1,9 @@
-// Structure tests for the unsigned Shortcut generator. Run: node --test shortcuts/tests/*.test.mjs
+// Structure tests for the unsigned Shortcut generator: pure functions, no process or file.
+// Run: node --test shortcuts/tests/unit/*.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync, rmSync, existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
-import { buildWorkflow, toPlist, SHORTCUTS, FLOW, SAMPLE_ORIGIN, UNSIGNED_NOTE } from '../build/generate.mjs';
-import { shortcutActions, SHORTCUT_NAME } from '../../web/src/js/core/shortcut-steps.js';
+import { buildWorkflow, toPlist, SHORTCUTS, FLOW, SAMPLE_ORIGIN, UNSIGNED_NOTE } from '../../build/generate.mjs';
+import { shortcutActions, SHORTCUT_NAME } from '../../../web/src/js/core/shortcut-steps.js';
 
 const ids = (wf) => wf.WFWorkflowActions.map((a) => a.WFWorkflowActionIdentifier.replace('is.workflow.actions.', ''));
 
@@ -133,16 +130,16 @@ test('output is deterministic, labelled unsigned and holds no real address', () 
   }
 });
 
-test('plutil accepts the property list (macOS only)', { skip: !existsSync('/usr/bin/plutil') && 'plutil not available' }, () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'couchloom-shortcut-'));
-  try {
-    for (const kind of Object.keys(SHORTCUTS)) {
-      const f = path.join(dir, `${kind}.shortcut`);
-      writeFileSync(f, toPlist(buildWorkflow(kind)));
-      const out = execFileSync('/usr/bin/plutil', ['-lint', f], { encoding: 'utf8' });
-      assert.match(out, /OK/);
-      const json = JSON.parse(execFileSync('/usr/bin/plutil', ['-convert', 'json', '-o', '-', f], { encoding: 'utf8' }));
-      assert.deepEqual(json, JSON.parse(JSON.stringify(buildWorkflow(kind))));
-    }
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+test('the property list writer covers every value type and refuses others', () => {
+  const xml = toPlist({ b: false, e: [], d: {}, n: 1.5, i: 2, s: 'a<b&c>', t: true, l: ['x'] });
+  assert.match(xml, /<key>b<\/key>\n\t<false\/>/);
+  assert.match(xml, /<key>e<\/key>\n\t<array\/>/);
+  assert.match(xml, /<key>d<\/key>\n\t<dict\/>/);
+  assert.match(xml, /<real>1\.5<\/real>/);
+  assert.match(xml, /<integer>2<\/integer>/);
+  assert.match(xml, /<string>a&lt;b&amp;c&gt;<\/string>/);
+  assert.match(xml, /<array>\n\t\t<string>x<\/string>\n\t<\/array>/);
+  assert.throws(() => toPlist({ x: null }), /Unsupported value: null/);
+  assert.throws(() => toPlist({ x: undefined }), /Unsupported value/);
+  assert.throws(() => buildWorkflow('airplay'), /Unknown Shortcut: airplay/);
 });

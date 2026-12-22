@@ -63,7 +63,7 @@ npm install                  # dev tools only: playwright-core (WebKit), axe-cor
 npx playwright-core install webkit   # once; about 70 MB
 
 npm run mock                 # mock receiver + app on http://127.0.0.1:8790 (fixture: household)
-npm test                     # unit tests (node --test)
+npm test                     # unit and component tests (node --test, no coverage)
 npm run test:browser         # WebKit: flows, accessibility, layout
 npm run screens              # renders docs/screens/Pxx-*.png and the compare sheets
 npm run check-deploy -- https://cast.example.net
@@ -74,7 +74,26 @@ is `__Host-couchloom`, which is Secure, HttpOnly and SameSite=Strict, behind HTT
 on the mock, use `POST /__mock/login {"role":"device"|"guest"}`, or pair through `/connect`
 and then `POST /__mock/scenario {"pairDecision":"approve"}`.
 
-### Against the real receiver
+### Test levels and coverage
+
+Each level is one command from the repository root. It writes JUnit XML to `$CI_RESULTS_DIR`
+and Cobertura XML to `$CI_COVERAGE_DIR`. Coverage counts every `.js` file under `web/src/` and
+every file under `shortcuts/build/`, loaded or not; the three levels together cover all lines.
+
+```sh
+npm ci --prefix web
+export CI_RESULTS_DIR=$PWD/out/results CI_COVERAGE_DIR=$PWD/out/coverage
+sh web/tools/test-level.sh unit          # pure logic and screens in a DOM shim (happy-dom)
+sh web/tools/test-level.sh component     # the app against the mock receiver over loopback HTTP
+                                         # and WebSocket; sw.js with a fake `self`; the Shortcut CLI
+sh web/tools/test-level.sh integration   # the app against the real couchloom-castd in test mode
+```
+
+The integration level needs `couchloom-castd` on `PATH` (or `COUCHLOOM_CASTD` set to it). It
+starts the receiver with `--fixture household`, private XDG directories and a private `HOME`,
+and needs no display or WebKit. The WebKit suites below are optional.
+
+### Against the real receiver (WebKit, optional)
 
 `tests/receiver/real-receiver.test.mjs` runs the core path against a test-mode receiver: QR
 pairing approved over the UI socket, the live snapshot, hand-off → resolve → preview → queue,

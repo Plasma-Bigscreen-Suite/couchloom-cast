@@ -75,6 +75,8 @@ export function createMock({ port = 0, log = false } = {}) {
     sessions.set(token, s);
     return s;
   }
+  // Two hours from the scenario's clock (the screenshot clock gives 22:42 UTC), or a fixed value.
+  const guestExpiry = () => scenario.guestExpires || new Date((scenario.clockNow ?? Date.now()) + 2 * 3600000).toISOString().replace(/\.\d+Z$/, 'Z');
   function cookieHeader(s) { return `${COOKIE}=${s.token}; Path=/; HttpOnly; SameSite=Strict`; }
   function sessionOf(req) {
     const m = /(?:^|;\s*)couchloom-mock=([^;]+)/.exec(req.headers.cookie || '');
@@ -83,7 +85,7 @@ export function createMock({ port = 0, log = false } = {}) {
   function youFor(s) {
     if (!s) return null;
     if (s.role === 'guest') return { role: 'guest', id: s.guest_id, name: s.name, permissions: {}, private_session: false, expires_at: s.expires_at };
-    return { ...DEVICE_YOU, name: s.name || DEVICE_YOU.name, permissions: { ...DEVICE_YOU.permissions, interrupt: scenario.interrupt, history: scenario.historyEnabled }, private_session: s.private_session };
+    return { ...DEVICE_YOU, name: s.name || DEVICE_YOU.name, permissions: { ...DEVICE_YOU.permissions, interrupt: scenario.interrupt, history: scenario.historyEnabled, ...(scenario.permissions || {}) }, private_session: s.private_session };
   }
   function viewFor(s) {
     const v = JSON.parse(JSON.stringify(snap));
@@ -162,7 +164,16 @@ export function createMock({ port = 0, log = false } = {}) {
     const p = url.pathname;
     const s = sessionOf(req);
     const method = req.method;
-    requestLog.push({ method, path: p + url.search, t: Date.now() });
+    const logEntry = { method, path: p + url.search, t: Date.now() };
+    requestLog.push(logEntry);
+    // Tests can make one route answer with an error (scenario.fail['POST /api/v1/remote']).
+    const forced = scenario.fail && scenario.fail[`${method} ${p}`];
+    if (forced) {
+      if (forced.once) delete scenario.fail[`${method} ${p}`];
+      if (forced.drop) { req.socket.destroy(); return; }
+      if (forced.delay) await new Promise((r) => setTimeout(r, forced.delay));
+      if (forced.status) return err(res, forced.status, forced.code, forced.message || forced.code, forced.extra || {});
+    }
     // Exact origin match for every state-changing request, CSRF once signed in.
     if (method !== 'GET' && method !== 'HEAD') {
       if (req.headers.origin && req.headers.origin !== origin()) return err(res, 403, 'forbidden', 'origin mismatch');
@@ -171,6 +182,7 @@ export function createMock({ port = 0, log = false } = {}) {
     let body = {};
     if (method === 'POST' || (method === 'PUT' && !p.startsWith('/api/v1/transfers/'))) {
       try { const b = await readBody(req); body = b.length ? JSON.parse(b.toString('utf8')) : {}; } catch (e) { return err(res, e.status || 400, e.status ? 'too_large' : 'invalid_request', 'bad body'); }
+      logEntry.body = body;
     }
     const need = (role) => {
       if (!s) { err(res, 401, 'unauthorized', 'sign in'); return false; }
@@ -188,6 +200,7 @@ export function createMock({ port = 0, log = false } = {}) {
         shortcut_url: i.shortcut ? 'https://www.icloud.com/shortcuts/00000000000000000000000000000000' : null,
         android_apk: i.apk ? { version: '0.1.0 (1)', size: 18874368, sha256: 'b1946ac92492d2347c6235b4d2611184a8f2f1a3c0c9d8a7f6e5d4c3b2a19087', signer_sha256: '3f2a9c0d1e8b7a6f5e4d3c2b1a09f8e7d6c5b4a3928170f6e5d4c3b2a1908f7e', url: '/downloads/couchloom-cast-0.1.0.apk', min_android: '10', package: 'org.couchloom.cast' } : null,
         airplay: i.airplay ? { enabled: true, reachable: true, name: snap.tv.name } : { enabled: false, reachable: false, name: null },
+        ...(scenario.infoPatch || {}),
       });
     }
     if (p === '/api/v1/session') {
@@ -228,7 +241,7 @@ export function createMock({ port = 0, log = false } = {}) {
     }
     if (p === '/api/v1/guest/join' && method === 'POST') {
       if (!scenario.guestJoin || !body.invite) return err(res, 410, 'expired', 'invite ended');
-      const ns = newSession('guest', { guest_id: 'g-jules', name: String(body.name || '').slice(0, 64), expires_at: '2026-12-21T22:42:00Z' });
+      const ns = newSession('guest', { guest_id: 'g-jules', name: String(body.name || '').slice(0, 64), expires_at: guestExpiry() });
       return send(res, 200, { guest_id: ns.guest_id, expires_at: ns.expires_at }, { 'Set-Cookie': cookieHeader(ns) });
     }
     if (p === '/api/v1/state' && method === 'GET') { if (!need()) return; return send(res, 200, viewFor(s)); }
@@ -237,7 +250,8 @@ export function createMock({ port = 0, log = false } = {}) {
       if (!need()) return;
       const inp = body.input || {};
       let r;
-      if (inp.kind === 'url') r = resolveUrl(inp.url, s);
+      if (scenario.resolve) r = scenario.resolve; // a test's own answer
+      else if (inp.kind === 'url') r = resolveUrl(inp.url, s);
       else if (inp.kind === 'history') {
         const h = history.find((x) => x.history_id === inp.history_id);
         r = h ? resolveUrl(`https://youtu.be/${/violet/i.test(h.title) ? 'music' : 'x'}`, s) : { preview_id: null, candidates: [], ambiguous: false, problem: { code: 'expired', message: 'That item is gone' } };
@@ -407,7 +421,7 @@ export function createMock({ port = 0, log = false } = {}) {
     if (url.pathname === '/__mock/reset') { reset(body); return send(res, 200, { ok: true, scenario }); }
     if (url.pathname === '/__mock/scenario') { Object.assign(scenario, body); return send(res, 200, { ok: true, scenario }); }
     if (url.pathname === '/__mock/login') {
-      const ns = newSession(body.role === 'guest' ? 'guest' : 'device', body.role === 'guest' ? { guest_id: 'g-jules', name: body.name || 'Jules', expires_at: '2026-12-21T22:42:00Z' } : { name: body.name || 'Alex' });
+      const ns = newSession(body.role === 'guest' ? 'guest' : 'device', body.role === 'guest' ? { guest_id: 'g-jules', name: body.name || 'Jules', expires_at: guestExpiry() } : { name: body.name || 'Alex' });
       return send(res, 200, { ok: true }, { 'Set-Cookie': cookieHeader(ns) });
     }
     if (url.pathname === '/__mock/decide') {
@@ -457,7 +471,7 @@ export function createMock({ port = 0, log = false } = {}) {
   });
 
   return new Promise((resolve) => server.listen(port, '127.0.0.1', () => resolve({
-    server, url: origin(), reset, scenario: () => scenario, requestLog, close: () => new Promise((r) => { for (const ws of sockets) ws.terminate(); server.close(r); }),
+    server, url: origin(), reset, scenario: () => scenario, requestLog, snap: () => snap, bump, history: () => history, close: () => new Promise((r) => { for (const ws of sockets) ws.terminate(); server.close(r); }),
   })));
 }
 
