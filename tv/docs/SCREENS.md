@@ -26,7 +26,7 @@ Fixtures named without a folder are looked up in `tests/fixtures/` first, then i
 | T03 | Pair a phone | `PairPage.qml` | `pairing-offer` | D-pad walk |
 | T04 | Guest access | `GuestPage.qml` | `guest-access` (also `guest-expired`, `guest-no-origin`) | D-pad walk |
 | T05 | Incoming cast | `IncomingCastView.qml` | `guest-request` (also `long-strings-request`) | default action, play now, Back declines, long names; real receiver `--surface` test |
-| T06 | Direct player | `PlayerPage.qml` | `direct-player` (also `direct-live`) | D-pad walk; seconds/milliseconds tests in `test_model.py` |
+| T06 | Direct player | `PlayerPage.qml` | `direct-player` (also `direct-live`) | D-pad walk; seconds/milliseconds tests in `tests/unit/test_model.py` |
 | T07 | Shared queue | `QueuePage.qml` | `household-owner` | D-pad walk, long strings |
 | T08 | Movie matches | `MatchView.qml` | `match` | choose, Back cancels |
 | T09 | Immich gallery | `PhotosPage.qml` | `photos` | D-pad walk |

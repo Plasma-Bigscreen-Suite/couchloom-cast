@@ -94,23 +94,29 @@ and `XDG_*` folders, its own D-Bus session (`dbus-run-session`) and Qt's offscre
 runs at low priority and waits while the load average is above 4.
 
 ```sh
-tools/tv-run.sh python3 -m pytest tests                    # unit, model and UI tests
-COUCHLOOM_CASTD=/path/to/couchloom-castd tools/tv-run.sh python3 -m pytest tests  # + real receiver
+tools/tv-run.sh python3 -m pytest tests/unit tests/component     # no receiver needed
+COUCHLOOM_CASTD=/path/to/couchloom-castd tools/tv-run.sh python3 -m pytest tests/integration
 ```
 
-- `test_units.py`: time and unit conversion, scaling for 720p, 1080p and 4K, applying events,
-  and the fixture gate.
-- `test_model.py`: the model against a fake receiver on a real local socket. Covers the
-  snapshot, events, command round trips, refusals, seeking in seconds, reconnecting and
-  `hello`.
-- `test_receiver_integration.py`: the model and the app against the real `couchloom-castd
-  --fixture` over `ui.sock`. Covers snapshot, `request.decide` and `pairing.decide` round
-  trips, settings events, a receiver restart, the receiver's list shapes, and T05 answered with
-  OK in `--surface` mode.
-- `test_ui.py`: the real app offscreen. Covers D-pad walks of twelve screens with the focus ring
-  checked against every clipping parent, Back and focus return, drawers and confirm dialogs,
-  every decision surface, long strings, right-to-left, reduced motion, and pictures at 720p,
-  1080p and 4K.
+CI runs one level per job, each in its own pytest process with coverage of `src`
+(`tools/ci-setup.sh [unit]`, then `tools/ci-tests.sh unit|component|integration`). Together the
+three levels cover every line of `src/couchloom_cast_tv`.
+
+- `tests/unit`: pure logic on in-memory fakes. Time and unit conversion, scaling for 720p,
+  1080p and 4K, high-contrast themes, applying events, the model on an in-memory backend
+  (snapshots, events, commands, seeking in seconds, artwork), QR codes and pictures, i18n, and
+  the fixture gate.
+- `tests/component`: the model against a fake receiver on a real local socket (snapshot,
+  events, command round trips, refusals, the position ticker, reconnecting and `hello`), the
+  socket's framing and retries, `main` and `python -m couchloom_cast_tv`, starting other apps
+  through fake `kstart`/`gtk-launch`, and the real app offscreen on KDE Bigscreen UI: D-pad walks
+  of twelve screens with the focus ring checked against every clipping parent, Back and focus
+  return, drawers and confirm dialogs, every decision surface, long strings, right-to-left,
+  reduced motion, and pictures at 720p, 1080p and 4K.
+- `tests/integration`: the model and the app against the real `couchloom-castd --fixture` over
+  `ui.sock`. Covers snapshot, `request.decide` and `pairing.decide` round trips, settings
+  events, a receiver restart, the receiver's list shapes, artwork and history replay, and T05
+  answered with OK in `--surface` mode.
 
 Screens are rendered with GPU drawing in a nested compositor (`tools/tv-run-wayland.sh`, which
 runs `kwin_wayland --virtual` with its own socket and the same private folders).
