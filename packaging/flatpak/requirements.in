@@ -1,0 +1,16 @@
+# What the Flatpak runs on its runtime's Python (org.kde.Platform 6.11: Python 3.13): the runtime
+# dependencies of the five Python packages, the WebRTC mirroring extra and the TV app's QR codes.
+# PySide6 is not here: it comes from io.qt.PySide.BaseApp, built against the runtime's Qt.
+# Versions follow requirements-test.txt (the CI lock), so the Flatpak runs what CI tested.
+# Locked with hashes for every platform in requirements.txt:
+#
+#   sh lock.sh
+#
+# The build never resolves anything: pydeps.py turns this lock into flatpak-builder sources
+# (one file per package and architecture, checked against these hashes).
+aiohttp>=3.11,<4
+zeroconf>=0.132,<1
+cryptography>=42
+dbus-next==0.2.3
+aiortc>=1.9,<2
+segno>=1.6

@@ -62,3 +62,96 @@ def test_service_states(monkeypatch, active, enabled, expected):
     answers = {"is-active": active, "is-enabled": enabled}
     monkeypatch.setattr(doctor, "systemctl", lambda command, unit: answers[command])
     assert [(f.level, f.what) for f in doctor.check_service()] == expected
+
+
+# -- the Flatpak ---------------------------------------------------------------------------------
+
+APP_ID = "io.github.plasmabigscreensuite.CouchloomCast"
+
+
+def test_places_of_the_flatpak_seen_from_the_host():
+    places = doctor.Places.from_env(
+        {"HOME": "/srv/tv", "XDG_CONFIG_HOME": "/srv/tv/conf", "XDG_RUNTIME_DIR": "/srv/run"},
+        kind=doctor.FLATPAK,
+    )
+    var = Path(f"/srv/tv/.var/app/{APP_ID}")
+    assert places == doctor.Places(
+        var / "config/couchloom-cast",
+        var / "data/couchloom-cast",
+        Path(f"/srv/run/app/{APP_ID}/couchloom-cast"),
+    )
+
+
+def test_places_inside_the_flatpak():
+    var = f"/srv/tv/.var/app/{APP_ID}"
+    env = {
+        "HOME": "/srv/tv",
+        "XDG_CONFIG_HOME": f"{var}/config",
+        "XDG_DATA_HOME": f"{var}/data",
+        "XDG_RUNTIME_DIR": "/run/user/1000",
+        "FLATPAK_ID": APP_ID,
+    }
+    places = doctor.Places.from_env(env, kind=doctor.SANDBOX)
+    assert places.config == Path(f"{var}/config/couchloom-cast")
+    assert places.runtime == Path(f"/run/user/1000/app/{APP_ID}/couchloom-cast")
+    del env["FLATPAK_ID"]
+    assert doctor.Places.from_env(env, kind=doctor.SANDBOX).runtime == places.runtime
+
+
+def test_which_install_is_checked(tmp_path):
+    env = {"HOME": str(tmp_path)}
+    nowhere, there = (lambda: None), (lambda: tmp_path / "files-of-the-flatpak")
+    info = tmp_path / ".flatpak-info"
+    assert doctor.install_kind(env, info, nowhere) == doctor.NATIVE  # nothing installed: the default
+    assert doctor.install_kind(env, info, there) == doctor.FLATPAK
+    (tmp_path / ".local/share/couchloom-cast/current").mkdir(parents=True)
+    assert doctor.install_kind(env, info, there) == doctor.NATIVE  # the per-user install wins
+    info.write_text(f"[Application]\nname={APP_ID}\n")
+    assert doctor.install_kind(env, info, there) == doctor.SANDBOX
+
+
+def test_the_flatpaks_receiver_advice_says_how_to_set_up_the_service(monkeypatch):
+    monkeypatch.setattr(doctor, "systemctl", lambda command, unit: "inactive")
+    [stopped, _not_enabled] = doctor.check_service(doctor.FLATPAK)
+    assert stopped.level == "fail" and "No service yet?" in stopped.advice
+    assert (
+        f"flatpak run --command=cat {APP_ID} /app/share/couchloom-cast/couchloom-castd.service"
+        in stopped.advice
+    )
+    [native, _] = doctor.check_service(doctor.NATIVE)
+    assert "No service yet?" not in native.advice
+
+
+def test_inside_the_flatpak_the_receiver_is_judged_by_its_socket(monkeypatch, tmp_path):
+    places = doctor.Places(tmp_path / "c", tmp_path / "d", tmp_path / "r")
+    monkeypatch.setattr(doctor, "ui_answers", lambda sock: sock == tmp_path / "r/ui.sock")
+    assert [(f.level, f.what) for f in doctor.check_service(doctor.SANDBOX, places)] == [
+        ("ok", "The receiver (couchloom-castd) is running")
+    ]
+    monkeypatch.setattr(doctor, "ui_answers", lambda sock: False)
+    [stopped] = doctor.check_service(doctor.SANDBOX, places)
+    assert stopped.level == "fail" and "outside the app" in stopped.advice
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
+    monkeypatch.setenv("FLATPAK_ID", APP_ID)
+    asked = []
+    monkeypatch.setattr(doctor, "ui_answers", lambda sock: asked.append(sock))
+    doctor.check_service(doctor.SANDBOX)
+    assert asked == [tmp_path / f"run/app/{APP_ID}/couchloom-cast/ui.sock"]
+
+
+def test_the_flatpaks_own_ui_module_and_mpv(tmp_path):
+    files = tmp_path / "files-of-the-flatpak"
+    there = lambda: files  # noqa: E731
+    assert doctor.check_ui_module(kind=doctor.FLATPAK, location=lambda: None)[0].level == "fail"
+    assert doctor.check_ui_module(kind=doctor.FLATPAK, location=there)[0].level == "fail"
+    assert doctor.check_players(doctor.FLATPAK, location=there)[0].level == "warn"
+    (files / "files/lib/qml/org/kde/bigscreen/ui").mkdir(parents=True)
+    (files / "files/lib/qml/org/kde/bigscreen/ui/qmldir").write_text("module org.kde.bigscreen.ui\n")
+    (files / "files/bin").mkdir(parents=True)
+    (files / "files/bin/mpv").write_text("")
+    assert doctor.check_ui_module(kind=doctor.FLATPAK, location=there) == [
+        doctor.Finding("ok", "KDE Bigscreen UI is in the Flatpak")
+    ]
+    assert doctor.check_players(doctor.FLATPAK, location=there) == [
+        doctor.Finding("ok", "mpv is in the Flatpak (direct videos and files)")
+    ]

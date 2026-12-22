@@ -49,3 +49,6 @@ captures/
 .vscode/
 *.iml
 .DS_Store
+
+# Made by packaging/flatpak/build.sh from requirements.txt at build time.
+/packaging/flatpak/python-deps.json

@@ -4,6 +4,15 @@
 Standard library only; reads, never changes anything. Exit status 1 when something is broken
 (a ``fail`` line), else 0. ``--offline`` skips the one network check (the browser address's
 certificate, which the reverse proxy renews).
+
+It knows three installs (``--install``, found by itself when not given):
+
+- ``native``: install.sh's per-user install (``~/.local/share/couchloom-cast/current``);
+- ``flatpak``: the Flatpak, checked from the host: its folders under ``~/.var/app/<app id>``, its
+  runtime folder ``$XDG_RUNTIME_DIR/app/<app id>/couchloom-cast``, the host's systemd unit that
+  runs it, and KDE Bigscreen UI and mpv inside the Flatpak's files;
+- ``sandbox``: inside the Flatpak (``flatpak run --command=couchloom-cast-doctor <app id>``),
+  where systemd cannot be asked, so the receiver counts as running when its socket answers.
 """
 
 from __future__ import annotations
@@ -24,6 +33,16 @@ from urllib.parse import urlsplit
 APP = "couchloom-cast"
 UNIT = "couchloom-castd.service"
 RENEW_WARN_DAYS = 14
+APP_ID = "io.github.plasmabigscreensuite.CouchloomCast"
+FLATPAK_INFO = Path("/.flatpak-info")
+NATIVE, FLATPAK, SANDBOX = "native", "flatpak", "sandbox"
+# The host's user unit that keeps the Flatpak's receiver running (packaging/flatpak/README.md).
+SERVICE_SETUP = (
+    "mkdir -p ~/.config/systemd/user && "
+    f"flatpak run --command=cat {APP_ID} /app/share/couchloom-cast/{UNIT} "
+    f"> ~/.config/systemd/user/{UNIT} && "
+    f"systemctl --user daemon-reload && systemctl --user enable --now {UNIT}"
+)
 
 
 @dataclass
@@ -44,15 +63,50 @@ class Places:
     runtime: Path
 
     @classmethod
-    def from_env(cls, env: dict[str, str] | None = None) -> Places:
+    def from_env(cls, env: dict[str, str] | None = None, kind: str = NATIVE) -> Places:
         env = dict(os.environ if env is None else env)
         home = Path(env.get("HOME") or Path.home())
-        runtime = env.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+        runtime = Path(env.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
+        if kind == FLATPAK:
+            # From the host: the sandbox's own folders and the runtime folder its instances share.
+            var = home / ".var/app" / APP_ID
+            return cls(var / "config" / APP, var / "data" / APP, runtime / "app" / APP_ID / APP)
+        if kind == SANDBOX:
+            runtime = runtime / "app" / (env.get("FLATPAK_ID") or APP_ID)
         return cls(
             Path(env.get("XDG_CONFIG_HOME") or home / ".config") / APP,
             Path(env.get("XDG_DATA_HOME") or home / ".local/share") / APP,
-            Path(runtime) / APP,
+            runtime / APP,
         )
+
+
+def flatpak_location() -> Path | None:
+    """Where the installed Flatpak's files are (``flatpak info --show-location``), or None."""
+    if shutil.which("flatpak") is None:
+        return None
+    try:
+        done = subprocess.run(
+            ["flatpak", "info", "--show-location", APP_ID],
+            capture_output=True,
+            text=True,
+            timeout=20,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    location = done.stdout.strip()
+    return Path(location) if done.returncode == 0 and location else None
+
+
+def install_kind(env: dict[str, str] | None = None, info: Path | None = None, location=None) -> str:
+    """Which install to check: inside the Flatpak, the per-user install, or the Flatpak."""
+    env = dict(os.environ if env is None else env)
+    if (FLATPAK_INFO if info is None else info).is_file():
+        return SANDBOX
+    data = Path(env.get("XDG_DATA_HOME") or Path(env.get("HOME") or Path.home()) / ".local/share")
+    if (data / APP / "current").exists():
+        return NATIVE
+    return FLATPAK if (location or flatpak_location)() is not None else NATIVE
 
 
 def read_json(path: Path) -> dict:
@@ -75,7 +129,30 @@ def systemctl(*args: str) -> str:
     return done.stdout.strip() or done.stderr.strip() or "unknown"
 
 
-def check_service() -> list[Finding]:
+def ui_answers(sock: Path, timeout: float = 2.0) -> bool:
+    try:
+        with socket.socket(socket.AF_UNIX) as client:
+            client.settimeout(timeout)
+            client.connect(str(sock))
+            return True
+    except OSError:
+        return False
+
+
+def check_service(kind: str = NATIVE, places: Places | None = None) -> list[Finding]:
+    if kind == SANDBOX:
+        # systemd is the host's; from inside, a receiver that answers on ui.sock is running.
+        sock = (places or Places.from_env(kind=SANDBOX)).runtime / "ui.sock"
+        if ui_answers(sock):
+            return [Finding("ok", "The receiver (couchloom-castd) is running")]
+        return [
+            Finding(
+                "fail",
+                "The receiver is not running",
+                f"On the TV, outside the app: systemctl --user restart {UNIT}. "
+                f"If there is no such service, set it up: {SERVICE_SETUP}",
+            )
+        ]
     active = systemctl("is-active", UNIT)
     enabled = systemctl("is-enabled", UNIT)
     if active == "active":
@@ -83,13 +160,10 @@ def check_service() -> list[Finding]:
     elif active == "unavailable":
         return [Finding("warn", "systemd --user is not available here", "Start couchloom-castd yourself")]
     else:
-        found = [
-            Finding(
-                "fail",
-                f"The receiver is not running ({active})",
-                f"journalctl --user -u {UNIT} -n 50; then systemctl --user restart {UNIT}",
-            )
-        ]
+        advice = f"journalctl --user -u {UNIT} -n 50; then systemctl --user restart {UNIT}"
+        if kind == FLATPAK:
+            advice += f". No service yet? {SERVICE_SETUP}"
+        found = [Finding("fail", f"The receiver is not running ({active})", advice)]
     if enabled not in ("enabled", "static", "unavailable"):
         found.append(
             Finding("warn", "The receiver does not start with the session", f"systemctl --user enable {UNIT}")
@@ -228,13 +302,25 @@ def check_browser(places: Places, offline: bool, now: dt.datetime | None = None)
     return [Finding("ok", f"The certificate of {host} is valid for {left} more days")]
 
 
-def check_ui_module(env: dict[str, str] | None = None) -> list[Finding]:
+def check_ui_module(env: dict[str, str] | None = None, kind: str = NATIVE, location=None) -> list[Finding]:
+    if kind == FLATPAK:
+        files = (location or flatpak_location)()
+        if files is not None and (files / "files/lib/qml/org/kde/bigscreen/ui/qmldir").is_file():
+            return [Finding("ok", "KDE Bigscreen UI is in the Flatpak")]
+        return [
+            Finding(
+                "fail",
+                "The Flatpak has no KDE Bigscreen UI: the TV app shows only a message",
+                "Install the release's Flatpak again: flatpak install --user --reinstall <file>.flatpak",
+            )
+        ]
     env = dict(os.environ if env is None else env)
     data = Path(env.get("XDG_DATA_HOME") or Path(env.get("HOME", "~")).expanduser() / ".local/share")
     candidates = [
         *data.glob("bigscreen-suite/bigscreen-ui/lib/*/qml"),
         *map(Path, ("/usr/lib/qt6/qml", "/usr/lib64/qt6/qml")),
         *Path("/usr/lib").glob("*/qt6/qml"),
+        Path("/app/lib/qml"),  # inside the Flatpak
     ]
     if any((c / "org/kde/bigscreen/ui/qmldir").is_file() for c in candidates):
         return [Finding("ok", "KDE Bigscreen UI is installed")]
@@ -247,7 +333,14 @@ def check_ui_module(env: dict[str, str] | None = None) -> list[Finding]:
     ]
 
 
-def check_players() -> list[Finding]:
+def check_players(kind: str = NATIVE, location=None) -> list[Finding]:
+    if kind == FLATPAK:
+        files = (location or flatpak_location)()
+        if files is not None and (files / "files/bin/mpv").is_file():
+            return [Finding("ok", "mpv is in the Flatpak (direct videos and files)")]
+        return [
+            Finding("warn", "The Flatpak has no mpv: direct videos and files cannot play", "Install it again")
+        ]
     if shutil.which("mpv"):
         return [Finding("ok", "mpv is installed (direct videos and files)")]
     return [Finding("warn", "mpv is not installed: direct videos and files cannot play", "Install mpv")]
@@ -259,15 +352,27 @@ def run(argv: list[str] | None = None) -> int:
     parser.add_argument("--native-port", type=int)
     parser.add_argument("--browser-port", type=int)
     parser.add_argument("--json", action="store_true")
+    parser.add_argument(
+        "--install",
+        choices=(NATIVE, FLATPAK, SANDBOX),
+        help="which install to check (default: found by itself)",
+    )
     args = parser.parse_args(argv)
-    places = Places.from_env()
+    kind = args.install or install_kind()
+    places = Places.from_env(kind=kind)
+    names = {
+        NATIVE: "the per-user install",
+        FLATPAK: f"the Flatpak {APP_ID}",
+        SANDBOX: "inside the Flatpak",
+    }
     findings = [
-        *check_service(),
+        Finding("ok", f"Checking {names[kind]}"),
+        *check_service(kind, places),
         *check_ports(places, args.native_port, args.browser_port),
         *check_identity(places),
         *check_browser(places, args.offline),
-        *check_ui_module(),
-        *check_players(),
+        *check_ui_module(kind=kind),
+        *check_players(kind),
     ]
     if args.json:
         print(json.dumps([f.__dict__ for f in findings], indent=2))
