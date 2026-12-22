@@ -46,9 +46,14 @@ Python 3.12, one workspace:
 
 ```sh
 uv sync --all-packages --extra test
-uv run pytest receiver/tests protocol/tests adapters/tests media/tests integrations/tests
+uv run pytest protocol/tests receiver/tests media/tests adapters/tests integrations/tests packaging/tests
 uv run pytest tests/e2e                 # the acceptance scenarios against the real receiver
 ```
+
+Each part's tests are split into `tests/unit`, `tests/component` and `tests/integration`; CI runs
+every level on its own and requires 100% combined line coverage (rules in `AGENTS.md`, what
+counts in [docs/COVERAGE.md](docs/COVERAGE.md)). The bus, mpv and real-process tests need Linux
+with `dbus-daemon`, mpv and ffmpeg.
 
 The TV app's tests need Qt, PySide6 and KDE Bigscreen UI (`tv/README.md`); the web tests need
 Node 24 (`web/README.md`). The Android app and its tests live in their own repository.

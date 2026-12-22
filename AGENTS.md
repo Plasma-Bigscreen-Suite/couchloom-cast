@@ -24,11 +24,36 @@ brief), `protocol/CONTRACT.md` (the shared contract), `protocol/CHANGES.md` and 
   files), never a bare `pip install <name>` or a `>=` range at install time. New releases arrive
   only through Dependabot, after its 7-day cooldown.
 - Reporting stays read-only: report jobs read and comment, they never change the repository.
-- The required check is `report / CI passed`; keep the job id `report` in `ci.yml`.
+- The required check is `report / CI passed`; keep the job id `report` in `ci.yml`. It gates
+  100% combined line coverage (`gates: combined=100`).
+
+## Tests
+
+Three levels, each in its own directory: `<part>/tests/unit`, `<part>/tests/component`,
+`<part>/tests/integration` (for the web app `web/tests/{unit,component,integration}`, run by
+`web/tools/test-level.sh`; for the TV app `tv/tools/ci-tests.sh LEVEL`). Put a new test in the level
+it belongs to rather than adding a job.
+
+- **unit**: pure logic. No process, socket, bus or server.
+- **component**: one part with real sockets on loopback, a private D-Bus (`dbus-daemon`), private
+  XDG folders and fakes of the other side (the web app against the mock receiver, the TV model
+  against a fake receiver socket, install.sh with a stub `systemctl`).
+- **integration**: real processes together: the real `couchloom-castd` with the real plugins
+  (`tests/e2e`, the acceptance scenarios), the TV app and the web app against it, the doctor against
+  it, the real mpv.
+
+Every shipped source line is covered by the union of the levels: Python in every package (their
+`testing/` helpers included), packaging's doctor and checks, the TV app's Python, every JavaScript
+file of `web/src` and `shortcuts/build`. Files no test loads count as 0%. No coverage exclusions
+without a one-line reason next to them, and every exclusion is listed in `docs/COVERAGE.md`; make
+the line testable first (inject the dependency, put a stub binary on `PATH`), and delete dead code
+rather than cover it. Write real assertions; never a test that only touches lines. Under `CI` a
+missing tool (`dbus-daemon`, mpv, `couchloom-castd`) fails the run instead of skipping.
 
 ## Layout
 
 `protocol/` contract and types · `receiver/` the daemon · `tv/` the Bigscreen app ·
 `web/` Safari/guest app · `shortcuts/` Apple Shortcut · `adapters/` app adapters and resolvers ·
 `media/` direct player, transfers, Immich, mirroring, AirPlay · `integrations/` Remote, Home
-Assistant, Glance · `packaging/` · `tests/e2e/` · `design/` the supplied references · `docs/`.
+Assistant, Glance · `packaging/` · `tests/e2e/` the acceptance scenarios (integration) ·
+`design/` the supplied references · `docs/`.

@@ -4,7 +4,7 @@ Levels, and what each may claim. Every result in the final report is labelled wi
 
 | Label | Meaning |
 |---|---|
-| `automated` | Runs in CI with fakes and fixtures: unit, component (private bus, private XDG dirs, fake apps), integration (real receiver process + fake adapters over real sockets). |
+| `automated` | Runs in CI with fakes and fixtures, in one of the three levels below. |
 | `rendered` | A real screen rendered offscreen from a fixture and captured (TV: Qt offscreen at 1920×1080; web: headless browser at 390×844@3x; Android: JVM screenshot tests). |
 | `emulator` | Ran on an Android emulator or iOS simulator. |
 | `hardware` | Ran on the real television or a real phone. Says which. |
@@ -14,6 +14,29 @@ Rules: never touch the live TV session, its bus, its services or its config; tes
 use a private `HOME`, private `XDG_*`, `dbus-run-session` and the offscreen platform. Fixtures hold
 no real credentials or private media. Fakes of VacuumTube, Stremio TV, Couchside, Music Assistant,
 Immich, Couchloom Remote and Home Assistant speak the real wire formats from the suite docs.
+
+## Automated levels
+
+Every part has its tests in `tests/unit`, `tests/component` and `tests/integration` (rules in
+`AGENTS.md`). CI runs each level as its own job and gates 100% combined line coverage over every
+shipped source file (`docs/COVERAGE.md`).
+
+| Part | unit | component | integration |
+|---|---|---|---|
+| protocol | types, validators | fixture folders, schema export | (through every other part) |
+| receiver | config, views, pairing and guest rules, principals, fetcher rules, fakes | the receiver in process: real listeners on loopback, private bus, faked ports | the real `couchloom-castd` process: start, signals, pairing, revocation |
+| media | sniffing, slideshow, netguard rules, Immich/Music Assistant/mirror/mpv mapping | transfers, private files, the filtering proxy, mpv over its IPC socket with a stub binary, Immich and Music Assistant over loopback, WebRTC mirroring (aiortc loopback), AirPlay with a stub `uxplay` and a fake Avahi on a private bus | the real mpv (`--vo=null --ao=null`) and ffmpeg through the proxy |
+| adapters | resolvers, link parsing, the ledger, every adapter rule on in-memory stand-ins | adapters against the wire-level fakes on a private bus; the bridge link; the shipped fakes | `tools/try_open.py` as its own process with the real plugins |
+| integrations | redaction, settings, notices, refusals | Remote, Home Assistant, Glance and focus on private buses | the real `couchloom-castd` with the plugin from its entry point |
+| packaging | privacy rules, doctor rules | install/uninstall with a stub `systemctl`; the doctor against stand-ins and a loopback TLS site | the doctor and the privacy check against the real `couchloom-castd` |
+| tv | formats, snapshot, images, fixture, the model on an in-memory backend | the model against a fake receiver socket; the app offscreen on KDE Bigscreen UI; `python -m couchloom_cast_tv` | the model and app against the real `couchloom-castd` |
+| web, Shortcut | core logic, router, screens in a DOM shim (happy-dom), the generator | the app against the mock receiver over loopback HTTP and WebSocket, the service worker, the generator as a program | the app against the real `couchloom-castd` |
+| all | | | `tests/e2e`: acceptance scenarios 1–6, below |
+
+The Playwright WebKit suites (`web/tests/browser`, `web/tests/receiver`) are run by hand for the
+`rendered` label and accessibility checks; they are not a CI level.
+
+## Acceptance scenarios
 
 Acceptance scenarios (brief, "Acceptance tests") map to `tests/e2e/`:
 

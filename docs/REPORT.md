@@ -7,22 +7,38 @@ against the real VacuumTube, Stremio TV, Couchside, Music Assistant, Immich or H
 
 ## Automated results
 
+CI levels, run exactly as `.github/workflows/ci.yml` runs them: the Python packages on Python 3.12
+on Linux (Debian container, `dbus-daemon`, mpv and ffmpeg), the web app on Node 24, the TV app in
+the pinned Fedora 45 container with KDE Bigscreen UI built from the suite's pinned commit. Combined
+line coverage: **100%** (16,153 of 16,153 lines in 113 files: Python 11,378, TV app 872,
+JavaScript 3,903). No exclusions (`docs/COVERAGE.md`).
+
+| Part | unit | component | integration |
+|---|---|---|---|
+| protocol | 120 passed | 4 passed | |
+| receiver | 101 passed | 248 passed | 5 passed (the real `couchloom-castd`) |
+| media | 180 passed | 55 passed | 6 passed (the real mpv and ffmpeg) |
+| adapters | 182 passed | 101 passed | 4 passed |
+| integrations | 66 passed | 78 passed | 3 passed |
+| packaging | 27 passed | 24 passed | 2 passed |
+| TV app | 143 passed | 70 passed | 5 passed |
+| web and Shortcut | 85 passed | 109 passed, 1 skipped (`plutil` is macOS only) | 8 passed |
+| `tests/e2e` (acceptance scenarios) | | | 29 passed |
+
+Before this, the gate was 91%: 92.1% of 12,318 lines, because Node counted only the files its
+tests loaded (the screens, UI helpers, router and service worker were outside the number; honestly
+counted, the web app stood at 22%), the TV app's Python (84%) ran outside the gate, and the Python
+packages stood at 90%.
+
+Run by hand, outside CI:
+
 | Suite | Where it ran | Result |
 |---|---|---|
-| Receiver and protocol | Mac, Python 3.12 | 352 passed, 94% branch coverage |
-| Adapters | Mac | 76 passed, 1 skipped (private bus is Linux only) |
-| Media | Mac | 80 passed, 6 skipped (real mpv is on the TV box) |
-| Adapters and media together | TV box, private session, real mpv with no picture or sound | 163 passed, 90% line coverage (run before the last receiver changes; neither package changed since) |
-| Integrations | Mac and TV box | 71 passed |
-| Packaging | Mac and TV box | 16 passed |
-| End to end (`tests/e2e`): real receiver, real plugins, wire-level fakes | Mac | 28 passed, 1 skipped (`SO_PEERCRED` is Linux only; it passed on the TV box in the earlier run of 27 + 2 expected failures, since fixed) |
-| TV app | TV box, private session, offscreen | 82 passed, 5 of them against the real receiver process; 55 of 55 QML files compile |
-| Web unit | Mac, Node 24 | 48 passed |
+| TV app QML | TV box, private session, offscreen | 55 of 55 QML files compile |
 | Web in WebKit against a mock | Mac | 22 passed; zero WCAG 2.1 A/AA findings on 19 screens |
 | Web in WebKit against the real receiver, pages served by the receiver | Mac | 6 passed |
-| Shortcut generator | Mac | 9 passed |
 | Android JVM tests (in `couchloom-cast-android`) | Mac | 115 passed, 18 of them screenshot tests |
-| Privacy check (`packaging/checks/privacy.py`) | Mac | clean |
+| Privacy check (`packaging/checks/privacy.py`) | Linux | clean |
 
 The end-to-end suite covers the brief's acceptance scenarios 1 to 6 with fakes that speak the
 real wire formats, including: one open and one seek to 12:14 after the right video id is ready;
