@@ -453,6 +453,39 @@ def test_an_h264_encoders_pictures_come_out_one_by_one(need, profile):
         assert [(f.width, f.height, f.pts) for f in out] == [(576, 1280, n * 3000)]
 
 
+async def test_a_phone_that_vanishes_is_noticed(need, caplog):
+    need(aiortc_available(), "aiortc is not installed")
+    caplog.set_level(logging.INFO)
+    receiver = WebRTCMirrorReceiver(Windows(), connect_timeout=20)
+    states = []
+    receiver.subscribe(states.append)
+    # The picture stands still all along; a phone that is there is heard all the same.
+    phone, *_ = await connect_phone(receiver, "m1", pictures(lambda n: (320, 240), still_after=10), need)
+    await until_state(receiver, lambda: receiver.state("m1").state == "live")
+    await asyncio.sleep(4)
+    assert not any(state.stalled for state in states)
+    ice = receiver.sessions["m1"].video.transport.transport._connection
+    deliver = [(protocol, protocol.datagram_received) for protocol in ice._protocols]
+
+    def gone(yes: bool) -> None:
+        for protocol, receive in deliver:
+            protocol.datagram_received = (lambda data, addr: None) if yes else receive
+
+    receiver.silent, receiver.gone = 1.5, 4
+    gone(True)
+    await until_state(receiver, lambda: receiver.state("m1").stalled, 5)
+    assert receiver.state("m1").state == "live" and (await receiver.stats("m1"))["silent"] >= 1.5
+    gone(False)
+    await until_state(receiver, lambda: not receiver.state("m1").stalled, 5)
+    gone(True)
+    started = time.monotonic()
+    await until_state(receiver, lambda: receiver.state("m1") is None, 10)
+    assert time.monotonic() - started < 6 and states[-1].state == "ended"
+    assert "the phone is silent" in caplog.text and "the phone is back" in caplog.text
+    assert "nothing from the phone for 4 s" in caplog.text
+    await phone.close()
+
+
 async def test_a_window_that_dies_is_replaced_once(need, caplog):
     need(aiortc_available(), "aiortc is not installed")
     from aiortc import VideoStreamTrack

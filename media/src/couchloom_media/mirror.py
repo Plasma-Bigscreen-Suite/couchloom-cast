@@ -55,6 +55,10 @@ CONNECT_TIMEOUT = 20.0
 WINDOW_TIMEOUT = 8.0  # a window that takes no picture for this long is replaced
 WINDOW_TRUST = 60.0  # a window replaced this long ago may be replaced again
 LONG_STALL = 1.0
+# A phone that is there is heard at least every second and a half, also with a still screen: reports,
+# connection checks. (aioice only notices after half a minute that one is gone.)
+SILENT = 3.0  # nothing at all for this long: the state says ``stalled``
+GONE = 10.0  # and for this long: the session ends
 REPORTS = (10.0, 10.0, 10.0)  # seconds between the first reports in the log
 REPORT_EVERY = 60.0
 
@@ -185,6 +189,7 @@ class Session:
     video: Any = None  # the RTCRtpReceivers
     audio: Any = None
     player: AudioPlayer | None = None
+    heard: float | None = None  # when anything at all last came from the phone
     replaced: float | None = None  # when the window was last replaced
     stall_logged: float | None = None
 
@@ -196,6 +201,7 @@ class WebRTCMirrorReceiver:
     window_timeout = WINDOW_TIMEOUT
     reports = REPORTS
     report_every = REPORT_EVERY
+    silent, gone = SILENT, GONE
 
     def __init__(
         self,
@@ -263,6 +269,7 @@ class WebRTCMirrorReceiver:
         return {
             "connection": session.pc.connectionState,
             "since": round(time.monotonic() - session.started, 1),
+            "silent": None if session.heard is None else round(time.monotonic() - session.heard, 1),
             "video": session.stats.wire(
                 codec=_codec(session.video),
                 width=state.width,
@@ -348,6 +355,7 @@ class WebRTCMirrorReceiver:
 
         self._work(session, self._deadline(mirror_id))
         self._work(session, self._report(mirror_id, session))
+        self._work(session, self._watch(mirror_id, session))
         LOG.info(
             "Mirror %s: waiting for the phone's offer (sound %s, profile %s)",
             mirror_id,
@@ -366,6 +374,22 @@ class WebRTCMirrorReceiver:
         if session and session.state.state == "connecting":
             shown = NO_WINDOW if session.stats.decoded else ending_problem(session.progress)
             await self._fail(mirror_id, shown)
+
+    async def _watch(self, mirror_id: str, session: Session) -> None:
+        """Notice a phone that vanished: the TV must not stand under a dead picture for long."""
+        while True:
+            await asyncio.sleep(self.silent / 6)
+            if session.heard is None or session.state.state != "live":
+                continue
+            quiet = time.monotonic() - session.heard
+            if quiet >= self.gone:
+                LOG.info("Mirror %s: nothing from the phone for %.0f s", mirror_id, quiet)
+                await self.stop(mirror_id)
+                return
+            stalled = quiet >= self.silent
+            if stalled != session.state.stalled:
+                LOG.info("Mirror %s: the phone is %s", mirror_id, "silent" if stalled else "back")
+                self._set(mirror_id, stalled=stalled)
 
     async def _report(self, mirror_id: str, session: Session) -> None:
         waits = iter(self.reports)
@@ -583,6 +607,9 @@ class WebRTCMirrorReceiver:
         def refused() -> None:
             session.candidates["refused"] += 1
 
+        def heard() -> None:
+            session.heard = time.monotonic()
+
         connections = {}
         for transceiver in session.pc.getTransceivers():
             if transceiver.stopped:  # a section the phone switched off
@@ -603,7 +630,7 @@ class WebRTCMirrorReceiver:
                 _listen(receiver, session.sync.audio)
             transceiver.direction = "recvonly" if wanted else "inactive"
         for ice in connections.values():
-            keep_to_lan(ice, refused=refused, **self.network)
+            keep_to_lan(ice, refused=refused, heard=heard, **self.network)
 
     def _dtls(self, mirror_id: str, state: str) -> None:
         LOG.info("Mirror %s: DTLS %s", mirror_id, state)

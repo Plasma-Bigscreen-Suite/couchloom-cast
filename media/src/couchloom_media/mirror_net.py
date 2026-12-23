@@ -138,11 +138,14 @@ def keep_to_lan(
     ports: tuple[int, int] | None = None,
     interfaces: Callable[[], list[tuple[str, str]]] = interface_addresses,
     refused: Callable[[], None] = lambda: None,
+    heard: Callable[[], None] = lambda: None,
 ) -> None:
-    """Hold one aioice ``Connection`` to the home network (see the module's docstring)."""
+    """Hold one aioice ``Connection`` to the home network (see the module's docstring). ``refused`` is
+    called for everything turned away, ``heard`` for every packet from the phone, whatever it is."""
     gather = connection.get_component_candidates
     request_received = connection.request_received
     add_remote = connection._add_remote_candidate
+    data_received = connection.data_received
 
     async def lan_candidates(component: int, addresses: list[str], timeout: int = 5) -> list[Any]:
         chosen = lan_addresses(interfaces())
@@ -152,6 +155,7 @@ def keep_to_lan(
 
     def lan_request(message: Any, addr: tuple[str, int], protocol: Any) -> None:
         if lan_address(addr[0]):
+            heard()
             request_received(message, addr, protocol)
         else:
             refused()
@@ -162,6 +166,11 @@ def keep_to_lan(
         else:
             refused()
 
+    def any_data(data: bytes, component: int) -> None:
+        heard()
+        data_received(data, component)
+
+    connection.data_received = any_data
     connection.get_component_candidates = lan_candidates
     connection.request_received = lan_request
     connection._add_remote_candidate = lan_remote
