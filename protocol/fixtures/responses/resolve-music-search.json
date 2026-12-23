@@ -34,7 +34,8 @@
      "queue"
     ],
     "notes": [
-     "Music Assistant has no Spotify account set up, so Couchside searches for it; nothing plays by itself"
+     "Music Assistant has no Spotify account set up, so it cannot play this link",
+     "Couchside shows a search for it; nothing plays by itself"
     ]
    },
    {

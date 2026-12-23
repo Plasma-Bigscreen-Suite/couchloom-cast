@@ -94,7 +94,7 @@ def test_a_music_search_is_its_words():
     }
     assert media_key("music_search", {"query": "June Vale"}) == "June Vale"
     for query in ("", "   ", None):
-        with pytest.raises(MediaError, match="ref.query must"):
+        with pytest.raises(MediaError, match=r"ref\.query must"):
             validate_ref("music_search", {"query": query})
 
 
