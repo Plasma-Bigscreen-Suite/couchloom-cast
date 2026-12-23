@@ -13,6 +13,7 @@ import uuid
 import pytest
 
 from harness import screen
+from test_airplay import PHONE, Uxplay
 
 
 async def paired(world):
@@ -209,5 +210,44 @@ async def test_a_later_phone_may_name_a_profile_this_tv_does_not_know(mirroring_
     try:
         await phone.start(profile="a later profile")
         await mirroring_world.until(lambda: phone.blocks and phone.blocks[-1]["state"] == "live")
+    finally:
+        await phone.close()
+
+
+async def test_a_mirrored_phone_and_the_watch_over_airplay_leave_each_other_alone(mirroring_world, tv_screen):
+    """A phone that holds the screen, and its end, are not AirPlay being down; an iPhone that comes
+    meanwhile is turned away without a word in AirPlay's health."""
+    world = mirroring_world
+    uxplay = Uxplay(world)
+    await world.ui.call("settings.set", key="airplay.enabled", value=True)
+    await uxplay.until_running(1)
+    before = (await uxplay.airplay())["health"]
+    phone = MirroringPhone(await paired(world))
+    try:
+        await phone.start()
+        await world.until(lambda: phone.blocks and (phone.blocks[-1] or {}).get("state") == "live")
+        # AirPlay's watch looks every second here; it goes on for a few of them
+        shown = screen.pictures(tv_screen)[-1]["frames"]
+        await asyncio.sleep(3)
+        assert screen.pictures(tv_screen)[-1]["frames"] > shown
+        assert len(uxplay.runs()) == 1 and (await uxplay.airplay())["health"] == before
+
+        uxplay.say(PHONE, "raop_rtp_mirror starting mirroring")
+        await uxplay.until_running(2)  # the only way to turn one iPhone away
+        mirror = (await world.ui.state())["mirror"]
+        assert (mirror["mirror_id"], mirror["kind"], mirror["state"]) == (phone.mirror_id, "webrtc", "live")
+
+        await phone.client.delete(f"/mirror/{phone.mirror_id}")
+        await world.until(lambda: phone.blocks[-1] is None)
+        await asyncio.sleep(1.5)
+        airplay = await uxplay.airplay()
+        assert len(uxplay.runs()) == 2 and airplay["running"] and not airplay["active"]
+        assert (airplay["health"]["restarts"], airplay["health"]["last_exit"]) == (0, None)
+        uxplay.say(PHONE, "raop_rtp_mirror starting mirroring")  # and now it may
+
+        async def iphone():
+            return ((await world.ui.state())["mirror"] or {}).get("kind") == "airplay"
+
+        await world.until(iphone)
     finally:
         await phone.close()
