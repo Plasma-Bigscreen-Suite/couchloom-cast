@@ -264,6 +264,11 @@ def test_the_doctor_inside_the_flatpak(receiver):
     assert findings["KDE Bigscreen UI is installed"] == "ok"
     assert findings["mpv is installed (direct videos and files)"] == "ok"
     assert any(w.startswith("yt-dlp ") and level == "ok" for w, level in findings.items()), findings
+    # Screen mirroring: the sandbox's own Python loads aiortc, and the host's network is visible.
+    webrtc = [w for w in findings if w.startswith("aiortc ")]
+    assert webrtc and webrtc[0].endswith(" loads: phones can mirror their screen"), findings
+    assert findings["UDP ports for mirroring can be opened on every address"] == "ok"
+    assert findings["The TV's firewall cannot be checked from inside the Flatpak"] == "warn"
 
 
 def test_the_doctor_on_the_host_reads_the_flatpak(receiver, installed):
@@ -281,6 +286,10 @@ def test_the_doctor_on_the_host_reads_the_flatpak(receiver, installed):
     assert findings["mpv is in the Flatpak (direct videos and files)"] == "ok"
     assert any(w.startswith("yt-dlp ") and level == "ok" for w, level in findings.items()), findings
     assert findings["The TV app's local socket is private"] == "ok"
+    assert any(
+        w.startswith("aiortc ") and w.endswith(" is in the Flatpak: phones can mirror their screen")
+        for w in findings
+    )
 
 
 def test_the_bundled_mpv_plays_a_file(installed):

@@ -91,7 +91,9 @@ def home(tmp_path, monkeypatch):
     script.write_text(
         "#!/bin/sh\n"
         f'echo "$*" >> "{log}"\n'
-        'case "$*" in *is-active*) echo "${STUB_ACTIVE:-inactive}"; exit 3 ;; '
+        'case "$*" in "is-active firewalld.service" | "is-active nftables.service") '
+        'echo "${STUB_FIREWALL:-inactive}"; exit 3 ;; '
+        '*is-active*) echo "${STUB_ACTIVE:-inactive}"; exit 3 ;; '
         '*is-enabled*) echo "${STUB_ENABLED:-disabled}"; [ "${STUB_ENABLED:-}" = enabled ]; exit ;; esac\n'
     )
     script.chmod(script.stat().st_mode | stat.S_IEXEC)
