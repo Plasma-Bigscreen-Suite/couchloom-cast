@@ -1,6 +1,9 @@
 """Component tests of the real app (KDE Bigscreen UI, offscreen): D-pad walks, Back, modals and
 focus return, the focus ring never clipped, decision surfaces, long strings, right-to-left,
-reduced motion and the 720p / 1080p / 4K pictures."""
+reduced motion and the 720p / 1080p / 4K pictures.
+
+One app per test: PySide6 can abort when a process opens a second one, so CI runs every test of
+this file in a process of its own (tools/ci-tests.sh)."""
 
 from __future__ import annotations
 
@@ -12,6 +15,7 @@ import sys
 import pytest
 from conftest import TV, pump
 
+SCREENS = json.loads((TV / "tests" / "screens.json").read_text(encoding="utf-8"))
 KEYS = {
     "down": "Key_Down",
     "up": "Key_Up",
@@ -243,7 +247,7 @@ def test_incoming_cast_play_now(run):
     assert not app.surface.isVisible()  # hidden at once, until the receiver moves on
 
 
-def test_pairing_request_allow_and_decline(run):
+def test_pairing_request_back_declines(run):
     app = decision(run, "pairing-pending")
     pairing_id = app.model.snapshot["pairing"]["requests"][0]["pairing_id"]
     app.press("back")
@@ -252,35 +256,45 @@ def test_pairing_request_allow_and_decline(run):
         "pairing_id": pairing_id,
         "allow": False,
     }
-    app2 = decision(run, "pairing-pending")
-    app2.find("allowButton", app2.surface).forceActiveFocus()
+
+
+def test_pairing_request_allow(run):
+    app = decision(run, "pairing-pending")
+    app.find("allowButton", app.surface).forceActiveFocus()
     pump(0.1)
-    app2.press("ok")
-    assert app2.sent("pairing.decide")[-1]["allow"] is True
+    app.press("ok")
+    assert app.sent("pairing.decide")[-1]["allow"] is True
 
 
-def test_match_choose_and_cancel(run):
+def test_match_ok_chooses(run):
     app = decision(run, "match")
     match = app.model.snapshot["match"]
     app.press("ok")
     chosen = app.sent("match.choose")[-1]
     assert chosen["command_id"] == match["command_id"]
     assert chosen["candidate"] in [c["index"] for c in match["candidates"]]
-    app2 = decision(run, "match")
-    app2.press("back")
-    assert app2.sent("match.cancel")[-1]["command_id"] == match["command_id"]
 
 
-def test_recovery_first_way_forward_and_back_closes(run):
+def test_match_back_cancels(run):
+    app = decision(run, "match")
+    match = app.model.snapshot["match"]
+    app.press("back")
+    assert app.sent("match.cancel")[-1]["command_id"] == match["command_id"]
+
+
+def test_recovery_ok_takes_the_first_way_forward(run):
     app = decision(run, "recovery")
     recovery = app.model.snapshot["recovery"]
     app.press("ok")
     sent = app.sent("recovery.choose")[-1]
     assert sent["recovery_id"] == recovery["recovery_id"]
     assert sent["choice"] == recovery["problem"]["alternatives"][0]
-    app2 = decision(run, "recovery")
-    app2.press("back")
-    assert app2.sent("recovery.choose")[-1]["choice"] == "close"
+
+
+def test_recovery_back_closes(run):
+    app = decision(run, "recovery")
+    app.press("back")
+    assert app.sent("recovery.choose")[-1]["choice"] == "close"
 
 
 def test_mirror_back_asks_before_stopping(run):
@@ -429,13 +443,11 @@ def test_progress_lines_show_a_knob_at_the_position(run):
     assert abs(centre - bar.property("visualPosition") * bar.width()) <= 1.5
 
 
-def test_every_screen_opens(run):
+@pytest.mark.parametrize("screen, fixture", SCREENS.items(), ids=list(SCREENS))
+def test_every_screen_opens(run, screen, fixture):
     """T01-T20 (and T21, T22) each open with something focused."""
-    specs = json.loads((TV / "tests" / "screens.json").read_text(encoding="utf-8"))
-    for screen, fixture in specs.items():
-        app = run(fixture, None if screen in ("T05", "T08", "T12", "T17", "T20") else screen)
-        assert app.focus() is not None, f"{screen}: nothing focused"
-        app.close()
+    app = run(fixture, None if screen in ("T05", "T08", "T12", "T17", "T20") else screen)
+    assert app.focus() is not None, f"{screen}: nothing focused"
 
 
 # -- 720p, 1080p, 4K ------------------------------------------------------------------------------------
@@ -505,8 +517,11 @@ def test_the_update_rows_show_the_version_and_the_last_check(run):
     description = row.property("description")
     assert description.startswith("Version 0.1.0 · Failed: GitHub could not be reached")
     assert row.property("value") == ""
-    up_to_date = run("household-owner", "T16")
-    assert "Up to date" in update_rows(up_to_date)[1].property("description")
+
+
+def test_the_update_rows_say_up_to_date(run):
+    app = run("household-owner", "T16")
+    assert "Up to date" in update_rows(app)[1].property("description")
 
 
 def test_update_now_with_nothing_playing_asks_the_receiver_at_once(run):

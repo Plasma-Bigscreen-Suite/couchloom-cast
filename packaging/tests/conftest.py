@@ -81,6 +81,9 @@ def home(tmp_path, monkeypatch):
     runtime.chmod(0o700)
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(runtime))
     monkeypatch.delenv("DBUS_SESSION_BUS_ADDRESS", raising=False)
+    # stop-receiver.sh looks for the receiver here, never among this machine's processes.
+    (tmp_path / "proc").mkdir()
+    monkeypatch.setenv("COUCHLOOM_CAST_PROC", str(tmp_path / "proc"))
     stubs = tmp_path / "stubs"
     stubs.mkdir()
     log = tmp_path / "systemctl.log"

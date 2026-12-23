@@ -14,11 +14,20 @@ PartOf=graphical-session.target
 
 [Service]
 Type=exec
+# `flatpak run` leaves this service's control group for a scope of its own, so systemd cannot stop
+# the receiver by itself: stop-receiver.sh, in the installed Flatpak, does (its header says how).
+# Before a start it ends a receiver that was left behind and still holds the ports, such as one
+# started by the unit of 0.3.0 and older, which had neither line.
+ExecStartPre=-/bin/sh -c 'exec sh "$$(flatpak info --show-location io.github.plasmabigscreensuite.CouchloomCast)/files/share/couchloom-cast/stop-receiver.sh"'
 ExecStart=/usr/bin/flatpak run --command=couchloom-castd io.github.plasmabigscreensuite.CouchloomCast
+ExecStop=-/bin/sh -c 'exec sh "$$(flatpak info --show-location io.github.plasmabigscreensuite.CouchloomCast)/files/share/couchloom-cast/stop-receiver.sh"'
 Restart=on-failure
 RestartSec=3
-# Stop within the unit's timeout: the receiver ends its listeners and the player on SIGTERM.
+# The receiver ends its listeners and the player on SIGTERM; stop-receiver.sh waits 10 seconds for
+# that before it kills the receiver.
 TimeoutStopSec=15
+# Stopped while it was still starting, before it handles SIGTERM: bwrap reports that signal as 143.
+SuccessExitStatus=143
 
 [Install]
 WantedBy=graphical-session.target plasma-workspace.target

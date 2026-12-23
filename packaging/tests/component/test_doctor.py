@@ -237,6 +237,36 @@ def test_the_flatpaks_location_comes_from_flatpak_info(tmp_path, monkeypatch):
     assert doctor.flatpak_location() is None
 
 
+def test_a_receiver_left_from_before_an_update_is_found(tmp_path):
+    proc, installed = tmp_path / "proc", tmp_path / "stable/bbb222"
+
+    def process(pid, commit, comm="couchloom-castd", app=APP_ID):
+        folder = proc / str(pid)
+        (folder / "root").mkdir(parents=True)
+        (folder / "comm").write_text(comm + "\n")
+        if app:
+            info = f"[Application]\nname={app}\n\n[Instance]\napp-commit={commit}\n"
+            (folder / "root/.flatpak-info").write_text(info)
+
+    def check(kind=doctor.FLATPAK, location=lambda: installed):
+        return doctor.check_running_version(kind, location, proc)
+
+    process(5, "bbb222", comm="bwrap")
+    process(6, "bbb222", app="org.example.Other")
+    process(7, "", app=None)  # outside a sandbox: the per-user install's
+    assert check() == []  # no receiver: check_service says so
+    process(20, "bbb222")
+    assert levels(check()) == [("ok", "The running receiver is the installed version")]
+    assert check(doctor.NATIVE) == [] and check(location=lambda: None) == []
+    process(21, "bbb222")
+    assert levels(check()) == [("fail", "More than one receiver is running (process 20 21)")]
+    process(9, "aaa111")
+    [stale] = check()
+    assert stale.level == "fail"
+    assert stale.what == "A receiver from before the last update is still running (process 9)"
+    assert stale.advice == "kill 9; systemctl --user restart couchloom-castd.service"
+
+
 def test_the_socket_answers_only_while_something_listens(tmp_path):
     sock = tmp_path / "ui.sock"
     assert not doctor.ui_answers(sock)

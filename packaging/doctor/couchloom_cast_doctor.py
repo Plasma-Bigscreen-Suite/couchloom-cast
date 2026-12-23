@@ -217,6 +217,42 @@ def check_service(kind: str = NATIVE, places: Places | None = None) -> list[Find
     return found
 
 
+def flatpak_receivers(proc: Path = Path("/proc")) -> list[tuple[int, str]]:
+    """The Flatpak's running receivers as (process, commit of the Flatpak it was started from), from
+    the ``.flatpak-info`` that flatpak puts in every sandbox."""
+    found = []
+    for comm in proc.glob("[0-9]*/comm"):
+        try:
+            if comm.read_text().strip() != "couchloom-castd":
+                continue
+            info = (comm.parent / "root/.flatpak-info").read_text().splitlines()
+        except OSError:  # it ended meanwhile, is another user's, or runs outside a sandbox
+            continue
+        if f"name={APP_ID}" in info:
+            commits = [line.partition("=")[2] for line in info if line.startswith("app-commit=")]
+            found.append((int(comm.parent.name), "".join(commits)))
+    return sorted(found)
+
+
+def check_running_version(kind: str, location=None, proc: Path = Path("/proc")) -> list[Finding]:
+    """The Flatpak only: a receiver left over from before an update keeps the ports, so the
+    installed one cannot start."""
+    receivers = flatpak_receivers(proc) if kind == FLATPAK else []
+    files = (location or flatpak_location)() if receivers else None
+    if files is None:
+        return []
+    # The installed Flatpak's folder is named after its commit.
+    old = [pid for pid, commit in receivers if not files.name.startswith(commit)]
+    if old:
+        what = "A receiver from before the last update is still running"
+    elif len(receivers) > 1:
+        old, what = [pid for pid, _ in receivers], "More than one receiver is running"
+    else:
+        return [Finding("ok", "The running receiver is the installed version")]
+    pids = " ".join(map(str, old))
+    return [Finding("fail", f"{what} (process {pids})", f"kill {pids}; systemctl --user restart {UNIT}")]
+
+
 def check_updates(kind: str = NATIVE, places: Places | None = None) -> list[Finding]:
     """The updater (README "Updates"): its units on the host, the TV's setting and its last run."""
     places = places or Places.from_env(kind=kind)
@@ -496,6 +532,7 @@ def run(argv: list[str] | None = None) -> int:
     findings = [
         Finding("ok", f"Checking {names[kind]}"),
         *check_service(kind, places),
+        *check_running_version(kind),
         *check_ports(places, args.native_port, args.browser_port),
         *check_airplay(places),
         *check_identity(places),

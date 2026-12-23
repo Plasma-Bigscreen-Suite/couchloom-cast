@@ -197,6 +197,10 @@ install -m 0755 "$here/doctor/couchloom_cast_doctor.py" "$bin/couchloom-cast-doc
 install -m 0755 "$here/update/couchloom_cast_update.py" "$bin/couchloom-cast-update"
 chmod 0755 "$bin/couchloom-cast"
 
+# The Flatpak's receiver outlives its service (packaging/flatpak/stop-receiver.sh): it is stopped
+# below, before this install's receiver needs the ports.
+was_flatpak=0
+if grep -qs "flatpak run" "$units/couchloom-castd.service"; then was_flatpak=1; fi
 install -m 0644 "$here/systemd/couchloom-castd.service" "$units/couchloom-castd.service"
 for unit in couchloom-cast-update.service couchloom-cast-update.timer couchloom-cast-update.path; do
     install -m 0644 "$here/systemd/$unit" "$units/$unit"
@@ -223,6 +227,10 @@ fi
 command -v mpv >/dev/null 2>&1 || warn "mpv is not installed: direct videos and music files cannot play on this TV."
 
 if [ "$start" = 1 ] && command -v systemctl >/dev/null 2>&1; then
+    if [ "$was_flatpak" = 1 ]; then
+        systemctl --user stop couchloom-castd.service 2>/dev/null || true
+        sh "$here/flatpak/stop-receiver.sh" || true
+    fi
     systemctl --user daemon-reload || warn "systemctl --user is not available; start couchloom-castd yourself."
     systemctl --user enable --now couchloom-castd.service ||
         warn "couchloom-castd did not start; run: couchloom-cast-doctor"

@@ -5,10 +5,11 @@
 #
 #   tools/tv-run.sh python3 -m pytest tests
 #
-# Waits while the load average is above 4, so a live TV is never starved.
+# Waits while the load average is above 4, so a live TV is never starved. COUCHLOOM_CAST_MAX_LOAD
+# sets another limit (CI, where no TV runs, does not wait).
 set -eu
 HERE=$(cd "$(dirname "$0")/.." && pwd)
-while [ "$(cut -d' ' -f1 /proc/loadavg | cut -d. -f1)" -ge 4 ]; do
+while [ "$(cut -d' ' -f1 /proc/loadavg | cut -d. -f1)" -ge "${COUCHLOOM_CAST_MAX_LOAD:-4}" ]; do
     echo "load is high; waiting" >&2
     sleep 20
 done
