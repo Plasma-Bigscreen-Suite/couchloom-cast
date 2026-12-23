@@ -1,0 +1,1 @@
+ERROR: [vimeo] 76979871: Cannot download embed-only video without embedding URL. Please call yt-dlp with the URL of the page that embeds this video.

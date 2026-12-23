@@ -99,7 +99,8 @@ jobs:
       lint: ""
       dependency-review: false
 
-  # The player adapters and resolvers. Component: against the wire-level fakes, on a private bus.
+  # The player adapters and resolvers. Component: against the wire-level fakes, on a private bus,
+  # and the pinned yt-dlp (its own lock) run against a refusing proxy, never a real site.
   # Integration: tools/try_open.py as its own process with the real plugins.
   adapters:
     permissions:
@@ -108,7 +109,7 @@ jobs:
     with:
       name: adapters
       python-version: "3.12"
-      install: pip install -r requirements-test.txt && pip install --no-deps -e protocol -e receiver -e media -e adapters -e integrations
+      install: pip install -r requirements-test.txt -r packaging/yt-dlp/requirements.txt && pip install --no-deps -e protocol -e receiver -e media -e adapters -e integrations
       apt-packages: dbus-daemon
       source: adapters/src
       unit: adapters/tests/unit

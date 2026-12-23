@@ -1,0 +1,50 @@
+{
+ "_type": "video",
+ "id": "v1234567890",
+ "extractor": "twitch:vod",
+ "extractor_key": "TwitchVod",
+ "title": "Alpine Light, the full ascent",
+ "uploader": "AlpineLight",
+ "uploader_id": "alpinelight",
+ "duration": 2707,
+ "is_live": false,
+ "live_status": "was_live",
+ "was_live": true,
+ "thumbnail": "https://media.example/art/alpine-light.jpg",
+ "webpage_url": "https://www.twitch.tv/videos/1234567890",
+ "formats": [
+  {
+   "format_id": "Audio_Only",
+   "url": "{base}/show/audio.m3u8",
+   "manifest_url": "{base}/show/master.m3u8",
+   "protocol": "m3u8_native",
+   "ext": "mp4",
+   "height": null,
+   "vcodec": "none",
+   "acodec": "mp4a.40.2",
+   "tbr": 160.0
+  },
+  {
+   "format_id": "720p60",
+   "url": "{base}/show/v1.m3u8",
+   "manifest_url": "{base}/show/master.m3u8",
+   "protocol": "m3u8_native",
+   "ext": "mp4",
+   "height": 720,
+   "vcodec": "avc1.64002A",
+   "acodec": "mp4a.40.2",
+   "tbr": 2880.0
+  },
+  {
+   "format_id": "1080p60",
+   "url": "{base}/show/v1.m3u8",
+   "manifest_url": "{base}/show/master.m3u8",
+   "protocol": "m3u8_native",
+   "ext": "mp4",
+   "height": 1080,
+   "vcodec": "avc1.64002A",
+   "acodec": "mp4a.40.2",
+   "tbr": 4320.0
+  }
+ ]
+}

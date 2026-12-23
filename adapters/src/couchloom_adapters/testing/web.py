@@ -15,7 +15,8 @@ tests).
 
 Shared links: a Netflix title page whose JSON-LD names The Crossing (2023), the iTunes Lookup
 answer for a sample show (one episode, audio on the media host), a ``boxd.it`` short link that
-redirects to The Crossing's IMDb page, and that page.
+redirects to The Crossing's IMDb page, and that page, and a Twitch channel page (``/alpinelight``
+on ``www.twitch.tv``) with OpenGraph facts and no stream.
 """
 
 from __future__ import annotations
@@ -245,6 +246,10 @@ def sites_app(recorder: Recorder) -> web.Application:
         "/2a1m", redirect_to("http://www.imdb.com/title/tt9000002/")
     )  # boxd.it (plain: the fake sites speak HTTP)
     r.add_get("/title/tt9000002/", text_page("<html><head><title>The Crossing</title></head></html>"))
+    r.add_get(
+        "/alpinelight",
+        text_page('<html><head><meta property="og:title" content="alpinelight - Twitch"></head></html>'),
+    )  # www.twitch.tv
     r.add_get(r"/catalog/{kind}/top/search={query}.json", catalog)
     r.add_get(r"/meta/{kind}/{id}.json", meta)
     r.add_get("/oembed", oembed)
@@ -279,6 +284,7 @@ class Sites:
             "itunes.apple.com",
             "boxd.it",
             "www.imdb.com",
+            "www.twitch.tv",
         ):
             self.network.serve(host, self.sites_port)
         self.network.answer("private.example", ["192.168.1.20"])
