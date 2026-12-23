@@ -1,12 +1,24 @@
 # Couchloom Cast: diagnostics
 
-Start with the doctor. It reads only local files and asks nothing of other services, except a TLS
-handshake with your browser address unless you pass `--offline`:
+Freezing or missing pictures while mirroring, and casts that open the wrong app or none:
+[TROUBLESHOOTING.md](../../docs/TROUBLESHOOTING.md). Firewalls and a phone on another network (VLAN):
+[NETWORK.md](../../docs/NETWORK.md).
+
+Start with the doctor. It changes nothing and asks nothing of other machines, except a TLS
+handshake with your browser address unless you pass `--offline`, and three pings to a phone whose
+address you give it with `--peer`:
 
 ```sh
 couchloom-cast-doctor            # one line per check: ok, warn or fail, with what to do
 couchloom-cast-doctor --json     # the same, for scripts
 couchloom-cast-doctor --offline  # skip the browser certificate check
+couchloom-cast-doctor --peer 192.168.10.23  # also look at the way to the phone with this address
+```
+
+With the Flatpak, run its doctor on the host, where it can see the services and the firewall:
+
+```sh
+python3 "$(flatpak info --show-location io.github.plasmabigscreensuite.CouchloomCast)/files/bin/couchloom-cast-doctor"
 ```
 
 | Check | What it looks at |
@@ -20,11 +32,19 @@ couchloom-cast-doctor --offline  # skip the browser certificate check
 | Browser certificate | your browser address answers with a valid certificate; a warning 14 days before it ends |
 | KDE Bigscreen UI | `org.kde.bigscreen.ui` is installed (warns; casting works without it) |
 | mpv | `mpv` is on `PATH` (warns; YouTube, films and photos work without it) |
+| aiortc | the receiver's Python loads it; for the Flatpak from the host, its files are there (warns; only screen mirroring needs it) |
+| Sound output | the sound server names a default output, and it is not the dummy one (warns). The name is not printed |
+| Addresses | the interfaces that are up and the home addresses mirroring offers to phones; public ones are only counted. Warns about bridges, VPNs, a second network and a missing IPv4 address |
+| Network address | the receiver answers on the TV's own address, not only on 127.0.0.1. The TV asks itself, so this proves nothing about the network |
+| UDP | a UDP port can be opened on each address, as each mirror does; nothing is sent |
+| Firewall | whether ufw, firewalld or nftables is on. Their rules need root, so it says which ports to look for instead; inside the Flatpak it says it cannot check |
+| Phone (`--peer`) | whether the phone is behind a router, is connected to the receiver now, and answers a ping. It cannot prove that the phone's UDP reaches the TV, and says so |
 
 The receiver's own log is in the user journal:
 
 ```sh
-journalctl --user -u couchloom-castd -n 200
+journalctl --user -u couchloom-castd -n 200          # the per-user install
+journalctl --user _COMM=couchloom-castd -n 200       # the Flatpak: -u has only systemd's lines
 ```
 
 The log holds no tokens, cookies, invite links, signed URLs, album keys or temporary paths; the e2e
@@ -44,7 +64,8 @@ Folders, all private to your user:
 
 **The phone cannot find the TV.** Phones find the TV by mDNS (`_couchloom-cast._tcp`) on the local
 network. Check that the phone and the TV are on the same network and that the network passes
-multicast (guest networks and some mesh systems do not). On the TV, `avahi-browse -rt _couchloom-cast._tcp`
+multicast (guest networks and some mesh systems do not). Across a router (another VLAN) it never
+finds the TV: enter the address by hand ([NETWORK.md](../../docs/NETWORK.md)). On the TV, `avahi-browse -rt _couchloom-cast._tcp`
 should list it. If `receiver.json` has `"mdns": false`, enter the address by hand on the phone.
 
 **The code is refused.** Pairing codes last a short time and are used once. Open Settings → Pair a
@@ -100,8 +121,8 @@ the log for the problem code.
 **A Twitch or Vimeo link opens in the browser instead of the video player.** The note under it
 says why: "This Twitch channel is offline", "Vimeo needs sign-in for this video", "… keeps this
 video for subscribers", "… took too long to answer", or "… could not be read; the site may have
-changed". The receiver's log has the same outcome per link (`journalctl --user -u
-couchloom-castd | grep yt-dlp`, no addresses or titles). The doctor reports the bundled yt-dlp
+changed". The receiver's log has the same outcome per link (`journalctl --user
+_COMM=couchloom-castd | grep yt-dlp`, no addresses or titles). The doctor reports the bundled yt-dlp
 (`ok  yt-dlp 2026.12.12 is bundled`; `warn  yt-dlp is not bundled` on an older install, where
 these links always open in the browser). Sites change often and an older yt-dlp stops finding
 their streams: if links that used to play now say "could not be read", update
@@ -154,7 +175,7 @@ casts the owner marked private) are never published to Home Assistant, by design
 
 ## The Flatpak's receiver does not start after an update
 
-`journalctl --user -u couchloom-castd` repeats `address already in use`: the receiver of 0.3.0 or
+`journalctl --user _COMM=couchloom-castd` repeats `address already in use`: the receiver of 0.3.0 or
 older is still running, because its service could not stop it. Releases after that end it by
 themselves. By hand:
 
