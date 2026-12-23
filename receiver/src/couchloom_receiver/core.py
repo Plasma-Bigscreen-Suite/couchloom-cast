@@ -332,6 +332,8 @@ class Receiver:
             except Exception as error:
                 LOG.warning("Closing player %s failed: %s", getattr(player, "id", "?"), type(error).__name__)
         for cid, connection in self.registry.connections.items():
+            if connection is self.airplay.source:
+                continue  # closed above, with its sessions
             close = getattr(connection, "close", None)  # optional: one that keeps a socket open
             if close is not None:
                 try:
