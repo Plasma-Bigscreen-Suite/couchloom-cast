@@ -255,6 +255,7 @@ class UiServer:
             "photos.control": photos,
             **{f"photos.{a}": photos for a in ("next", "previous", "goto", "play", "pause", "options")},
             "mirror.stop": lambda s, d: r.mirror_stop(p(s), d.get("mirror_id")),
+            "mirror.stats": lambda s, d: r.mirror_stats(p(s), d.get("mirror_id")),
             "recovery.choose": sync(
                 lambda s, d: r.recovery_choose(p(s), _arg(d, "recovery_id"), _arg(d, "choice"))
             ),

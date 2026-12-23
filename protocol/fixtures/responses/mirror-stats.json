@@ -1,0 +1,33 @@
+{
+ "_comment": "GET /api/v1/mirror/{mirror_id}/stats and the UI socket's mirror.stats: a landscape phone at 30 pictures a second with sound. Seconds and bits per second; what is not measured is null.",
+ "_schema": "mirror_stats",
+ "value": {
+  "connection": "connected",
+  "since": 84.2,
+  "silent": 0.0,
+  "video": {
+   "codec": "H264",
+   "decoder": "software",
+   "width": 1920,
+   "height": 1080,
+   "received_fps": 29.8,
+   "decoded_fps": 29.8,
+   "presented_fps": 29.5,
+   "bitrate": 5840000,
+   "packets_lost": 3,
+   "jitter": 0.0041,
+   "dropped": 2,
+   "pending": 0,
+   "longest_stall": 0.112,
+   "renderer": {
+    "backpressure": false,
+    "restarts": 0
+   }
+  },
+  "audio": {
+   "state": "playing",
+   "codec": "OPUS",
+   "drift": 0.021
+  }
+ }
+}

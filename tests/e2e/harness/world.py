@@ -176,7 +176,7 @@ async def start_world(
     env = {
         key: value
         for key, value in os.environ.items()
-        if not key.startswith(("DBUS_", "DISPLAY", "WAYLAND", "XDG_SESSION"))
+        if not key.startswith(("DBUS_", "DISPLAY", "WAYLAND", "XDG_SESSION", "PULSE_", "PIPEWIRE_"))
     }
     env.update(
         bus.env(),

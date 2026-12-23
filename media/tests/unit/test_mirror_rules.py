@@ -1,64 +1,50 @@
-"""Mirroring rules that need no peer: LAN-only candidates, session bookkeeping, the honest refusal."""
+"""Mirroring rules that need no peer: reading an offer, session bookkeeping, the honest refusal."""
 
 from __future__ import annotations
 
 import asyncio
 import sys
-from types import SimpleNamespace
-
-import pytest
 
 from couchloom_media import mirror
-from couchloom_media.mirror import (
-    FrameSink,
-    MirrorState,
-    NullSink,
-    WebRTCMirrorReceiver,
-    aiortc_available,
-    filter_sdp,
-    lan_address,
-)
+from couchloom_media.mirror import MirrorState, Session, WebRTCMirrorReceiver, aiortc_available
 
 
-@pytest.mark.parametrize(
-    ("host", "lan"),
-    [
-        ("192.168.1.20", True),
-        ("10.4.0.9", True),
-        ("172.20.0.3", True),
-        ("169.254.10.1", True),
-        ("fe80::1", True),
-        ("fd12::5", True),
-        ("abcd-1234.local", True),
-        ("::ffff:192.168.1.20", True),
-        ("::ffff:8.8.8.8", False),
-        ("8.8.8.8", False),
-        ("127.0.0.1", False),
-        ("0.0.0.0", False),
-        ("192.0.2.1", False),  # documentation range: private for ``ipaddress``, but not a home network
-        ("example.org", False),
-    ],
-)
-def test_lan_rules(host, lan):
-    assert lan_address(host) is lan
+def session(state: MirrorState) -> Session:
+    return Session(pc=None, window=None, send=None, state=state, wants_sound=False)
 
 
-def test_sdp_filter_keeps_lan_host_candidates_only():
+def test_an_offers_candidates_are_taken_out_and_treated_like_trickled_ones():
     offer = "\r\n".join(
         [
             "v=0",
+            "m=audio 9 UDP/TLS/RTP/SAVPF 111",
             "a=candidate:1 1 udp 2130706431 192.168.1.20 50000 typ host",
-            "a=candidate:2 1 udp 1694498815 203.0.113.9 50001 typ srflx raddr 0.0.0.0 rport 0",
-            "a=candidate:3 1 udp 16777215 10.0.0.9 3478 typ relay raddr 0.0.0.0 rport 0",
-            "a=candidate:4 1 udp 2130706431 abcd.local 50002 typ host",
+            "a=mid:sound",
+            "m=video 9 UDP/TLS/RTP/SAVPF 96",
+            "a=mid:1",
             "a=candidate:5 1 udp 2130706431 8.8.8.8 50003 typ host",
-            "a=candidate:6 1 udp 1845501695 192.168.1.21 50004 typ prflx",
+            "a=end-of-candidates",
         ]
     )
-    kept = filter_sdp(offer)
-    assert kept.endswith("\r\n") and kept.startswith("v=0\r\n")
-    assert "192.168.1.20" in kept and "abcd.local" in kept and "192.168.1.21" in kept
-    assert "203.0.113.9" not in kept and "typ relay" not in kept and "8.8.8.8" not in kept
+    kept, found = mirror.split_candidates(offer)
+    assert kept == (
+        "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=mid:sound\r\n"
+        "m=video 9 UDP/TLS/RTP/SAVPF 96\r\na=mid:1\r\n"
+    )
+    assert [c and (c["candidate"].split()[4], c["sdpMid"], c["sdpMLineIndex"]) for c in found] == [
+        ("192.168.1.20", "sound", 0),
+        ("8.8.8.8", "1", 1),
+        None,
+    ]
+    assert mirror.split_candidates("v=0")[1] == []  # the phone will trickle, and say when it is done
+
+
+def test_sound_needs_an_audio_section_that_is_on_and_has_opus():
+    audio = "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=rtpmap:111 opus/48000/2\r\n"
+    assert mirror.offers_opus(audio)
+    assert not mirror.offers_opus(audio.replace("m=audio 9", "m=audio 0"))
+    assert not mirror.offers_opus(audio.replace("opus/48000/2", "PCMU/8000"))
+    assert not mirror.offers_opus("v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 111\r\na=rtpmap:111 opus/48000/2\r\n")
 
 
 def test_aiortc_missing_is_detected(monkeypatch):
@@ -68,8 +54,9 @@ def test_aiortc_missing_is_detected(monkeypatch):
 
 async def test_refuses_honestly_without_aiortc(monkeypatch):
     monkeypatch.setattr(mirror, "aiortc_available", lambda: False)
-    receiver = WebRTCMirrorReceiver()
+    receiver = WebRTCMirrorReceiver(object)
     result = await receiver.start("m1", lambda _m: asyncio.sleep(0))
+    assert receiver.capabilities() is None
     assert not result.ok and result.problem.code == "unsupported"
     assert result.problem.message == "Screen mirroring is not installed on this TV"
     assert receiver.sessions == {}
@@ -92,25 +79,22 @@ async def test_state_changes_are_announced_once():
     receiver = WebRTCMirrorReceiver()
     states = []
     receiver.subscribe(states.append)
-    receiver.sessions["m1"] = {"state": MirrorState("m1", "connecting")}
+    receiver.sessions["m1"] = session(MirrorState("m1", "connecting"))
     await receiver.signal("m1", "not a message")
     receiver._set("m1", state="live", width=1170, height=2532)
     receiver._set("m1", state="live", width=1170, height=2532)
     assert states == [MirrorState("m1", "live", 1170, 2532)]
 
 
-async def test_null_sink_counts_frames_and_size_changes():
-    sink = NullSink()
-    for width, height in [(1170, 2532), (1170, 2532), (2532, 1170)]:
-        await sink.video(SimpleNamespace(width=width, height=height))
-    assert sink.frames == 3 and sink.sizes == [(1170, 2532), (2532, 1170)]
-    await sink.close()
-    assert await FrameSink().video(None) is None
+async def test_a_session_that_is_gone_has_no_stats():
+    receiver = WebRTCMirrorReceiver()
+    assert await receiver.stats("gone") is None
+    receiver._log_stats("gone", None)  # it ended while it was measured: nothing to log
 
 
 async def test_deadline_leaves_a_live_session_alone():
     receiver = WebRTCMirrorReceiver(connect_timeout=0)
-    receiver.sessions["m1"] = {"state": MirrorState("m1", "live", 1170, 2532)}
+    receiver.sessions["m1"] = session(MirrorState("m1", "live", 1170, 2532))
     await receiver._deadline("m1")
     assert receiver.state("m1").state == "live"
     await receiver._deadline("gone")  # ended meanwhile

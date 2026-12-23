@@ -333,7 +333,12 @@ class RoomControl(Protocol):
 @runtime_checkable
 class MirrorReceiver(Protocol):
     async def start(
-        self, mirror_id: str, send_signal: Callable[[dict], Awaitable[None]]
+        self,
+        mirror_id: str,
+        send_signal: Callable[[dict], Awaitable[None]],
+        *,
+        audio: bool = False,  # added 2026-12-23: the phone wants its sound played too
+        profile: str | None = None,  # added 2026-12-23: for the log; unknown values are fine
     ) -> ControlResult: ...
     async def signal(self, mirror_id: str, message: dict) -> None: ...
     async def stop(self, mirror_id: str) -> None: ...
@@ -347,8 +352,9 @@ class MirrorState:
     state: str  # connecting | live | ended | failed
     width: int | None = None
     height: int | None = None
-    audio: str = "none"  # none | unsupported
+    audio: str = "off"  # off | playing | unavailable (changed 2026-12-23; was none | unsupported)
     problem: Problem | None = None
+    stalled: bool = False  # added 2026-12-23: live, and nothing at all has come from the phone for seconds
 
 
 @runtime_checkable
@@ -358,6 +364,14 @@ class MirrorStateSource(Protocol):
 
     def state(self, mirror_id: str) -> MirrorState | None: ...
     def subscribe(self, listener: Callable[[MirrorState], None]) -> Callable[[], None]: ...
+
+
+@runtime_checkable
+class MirrorDetails(Protocol):
+    """Optional extra of a ``MirrorReceiver`` (added 2026-12-23)."""
+
+    def capabilities(self) -> Mapping[str, Any] | None: ...  # ``capabilities.mirror``; None: cannot mirror
+    async def stats(self, mirror_id: str) -> Mapping[str, Any] | None: ...  # None: no such session
 
 
 @runtime_checkable

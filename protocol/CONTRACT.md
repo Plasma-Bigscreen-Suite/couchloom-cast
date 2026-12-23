@@ -119,7 +119,7 @@ sessions show as `{"private": true}` to everyone else). See `protocol/fixtures/*
  "queue":{"items":[{"item_id","command_id","status":"queued","media":Media,"player":…,"sender":…,"added_at","can":["move","remove","retry"]}],"contributors":3,"paused_reason":null|"awaiting_person"|"player_unavailable"},
  "requests":[{"request_id","command_id","sender":…,"media":Media,"will_pause":"Alpine Light"|null,"expires_at","default_action":"queue"}],
  "photos": null | {"album":{"id","title","count"},"items":[{"asset_id","kind":"photo"|"video","duration":…,"thumb":"/api/v1/art/…","location":…}],"index":3,"playing":true,"options":{"duration":8,"transition":"crossfade","loop":true,"fit":"fit","live":false}},
- "mirror": null | {"mirror_id","sender":…,"kind":"webrtc"|"airplay","state":"connecting"|"live","width","height"},
+ "mirror": null | {"mirror_id","sender":…,"kind":"webrtc"|"airplay","state":"connecting"|"live","width","height","audio"?:"off"|"playing"|"unavailable","stalled"?:bool},
  "transfers":[{"transfer_id","name","size","received","state":"receiving"|"validating"|"ready"|"failed"|"canceled"}],
  "you":{"role","id","name","permissions":…,"private_session":false}}
 ```
@@ -137,7 +137,7 @@ Position is not streamed; clients interpolate from `position`, `position_at` and
 - `POST /api/v1/remote` `{"key":"up"|"down"|"left"|"right"|"ok"|"back"|"home"}` (permission `remote`; closed list). `POST /api/v1/remote/text` `{"text"}` only while the receiver reports a focused, authorized text field. `POST /api/v1/remote/power` `{"on":bool}` (permission `wake` for on).
 - Photos: `POST /api/v1/photos/control` `{"action":"next"|"previous"|"goto"|"play"|"pause"|"options","index"?,"options"?}`. `GET /api/v1/immich/albums`, `GET /api/v1/immich/albums/{id}` (permission `private_albums`), thumbnails only through `/api/v1/art/`.
 - Transfers: `POST /api/v1/transfers` `{"name","size","mime"}` → `{"transfer_id","chunk"}`; `PUT /api/v1/transfers/{id}?offset=n` (raw bytes, bounded); `DELETE /api/v1/transfers/{id}`. Size cap and free-space check on the receiver; files are removed on cancel, expiry, session end and at start-up after a crash.
-- Mirror: `POST /api/v1/mirror` `{"command_id"}` → `{"mirror_id","ice":[]}` then signalling messages `{"type":"mirror_signal","mirror_id","sdp"|"candidate"}` on the events socket (authenticated, same session). `DELETE /api/v1/mirror/{id}`.
+- Mirror: `POST /api/v1/mirror` `{"command_id","audio"?:bool,"profile"?:string}` → `{"mirror_id","ice":[],"audio"?:bool}` (section 10, Mirroring with sound) then signalling messages `{"type":"mirror_signal","mirror_id","sdp"|"candidate"}` on the events socket (authenticated, same session). `DELETE /api/v1/mirror/{id}`. `GET /api/v1/mirror/{id}/stats` (the sender only).
 - History (opt-in on T16): `GET /api/v1/history`, `DELETE /api/v1/history/{id}`, `DELETE /api/v1/history`, `PUT /api/v1/session/private` `{"private":bool}`. History rows hold Media `ref`s only.
 - Devices: `GET /api/v1/players?type=…`, `PUT /api/v1/players/default` `{"type","player"}` (only with `remember_player` consent and the permission to configure).
 
@@ -210,8 +210,32 @@ fixture in `fixtures/responses/` (`{"_comment","_schema","value"}`; `value` vali
   `mirror` block (`connecting` → `live` → gone). When the TV ends a mirror that never showed a
   picture it first sends `{"type":"mirror_signal","mirror_id","problem":{"code","message"}}`
   (`timeout` with what was missing: no offer, no network route, no secure link or no picture;
-  `unsupported_media` for an unusable offer), so the phone can show the reason. Without WebRTC support on the TV,
-  `POST /api/v1/mirror` answers `503 unavailable` with a plain message.
+  `unsupported_media` for an unusable offer), so the phone can show the reason. Without WebRTC support or a video player on the TV,
+  `POST /api/v1/mirror` answers `503 unavailable` with a plain message. A `problem` can also end a
+  mirror that was live: `internal` when the TV's window failed twice.
+- **Mirroring with sound, and its numbers** (added 2026-12-23). `/info`'s `capabilities.mirror`
+  `{audio, video_codecs[], stats}` says what this TV can do; `null`, or no `capabilities`, means an
+  older receiver or a TV that cannot mirror. **Only then** may a phone send `audio` and `profile` in
+  `POST /api/v1/mirror`: older receivers refuse unknown keys. `audio: true` asks for the phone's sound
+  and the answer's `audio` says whether this session will play it; only then does the offer carry one
+  send-only Opus section. A sound section nobody asked for, or that cannot be played, is answered
+  `inactive`; the picture is mirrored all the same. `profile` (at most 32 characters) is for the TV's
+  log; any value is accepted. Of the offered video codecs the answer keeps those the TV decodes, in the
+  phone's order (VP8, H.264 constrained baseline and baseline with packetization mode 1).
+  The `mirror` block's `width` and `height` are the picture on the screen now; `audio` is `off` (not
+  asked for, or nothing heard yet), `playing`, or `unavailable` (asked for, but the offer had no
+  sound after all, or the TV has no output now; it keeps trying). Silence is sound: a phone that
+  mutes itself sends silence and the state stays `playing`. `GET /api/v1/mirror/{mirror_id}/stats`
+  for the sender, and `mirror.stats {mirror_id}` on the UI socket, answer [`mirror_stats`]; `404`
+  also from a receiver without them. A value that was not measured is `null`. `longest_stall` is the
+  longest time a picture that had started to arrive was waited for, so a still screen is not a
+  stall; `dropped` counts decoded pictures replaced by a newer one; `pending` is how many wait now
+  (one, or two while the next arrives); `audio.drift` is how far the sound is behind the picture
+  (negative: ahead).
+  `stalled` in the `mirror` block is true while nothing at all has come from the phone for 3 seconds (not
+  while its screen stands still: a phone that is there is always heard); after 10 the session ends.
+  `silent` in the stats is that time in seconds.
+  Fixtures `responses/mirror-started.json`, `responses/mirror-stats.json`.
 - **History for phones.** Device snapshots never carry `history`; phones read
   `GET /api/v1/history` (only their own rows; the `history` permission is required). The `history`
   event `{"changed":true}` goes to the TV only. Fixture `snapshot-device.json` is a phone's view.

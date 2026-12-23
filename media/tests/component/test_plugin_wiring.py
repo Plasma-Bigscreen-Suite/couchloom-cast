@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 from couchloom_adapters.testing import FakeRegistry
 
 from couchloom_media import plugin
-from couchloom_media.mirror import MpvY4MSink, NullSink
+from couchloom_media.mirror_audio import PulseOutput
+from couchloom_media.mirror_video import MpvWindow
 
 
 def test_plugins_register_everything(tmp_path):
@@ -50,12 +52,38 @@ def test_plugins_register_everything(tmp_path):
     assert shared.player.proxy_url() == shared.proxy.url
 
 
-def test_the_mirror_sink_follows_mpv(tmp_path, monkeypatch):
+def test_mirroring_needs_mpv_and_uses_the_sound_library_that_is_there(tmp_path, monkeypatch):
     monkeypatch.setattr(plugin, "find_mpv", lambda: None)
-    assert isinstance(plugin.build(FakeRegistry(tmp_path / "a")).mirror.sink_factory(), NullSink)
+    monkeypatch.setattr(plugin, "load_pulse", lambda: None)
+    blind = plugin.build(FakeRegistry(tmp_path / "a")).mirror
+    assert blind.window is None and blind.output is None  # it refuses to start; it does not pretend
+    assert blind.refusal() is not None
     monkeypatch.setattr(plugin, "find_mpv", lambda: "/usr/bin/mpv")
-    sink = plugin.build(FakeRegistry(tmp_path / "b")).mirror.sink_factory()
-    assert isinstance(sink, MpvY4MSink) and sink.binary == "/usr/bin/mpv"
+    opened = []
+    library = SimpleNamespace(pa_simple_new=lambda *_args: opened.append(1) or 7)
+    monkeypatch.setattr(plugin, "load_pulse", lambda: library)
+    registry = FakeRegistry(tmp_path / "b")
+    mirror = plugin.build(registry).mirror
+    window = mirror.window()
+    assert isinstance(window, MpvWindow) and window.binary == "/usr/bin/mpv"
+    assert window.env["HOME"] == str(registry.cache_dir / "player-home")
+    assert isinstance(mirror.output(), PulseOutput) and opened == [1]
+    assert mirror.network == {"ports": None}
+
+
+def test_a_firewalled_tv_can_fix_the_ports(tmp_path, caplog):
+    path = tmp_path / "media" / "mirror.json"
+    path.parent.mkdir()
+    assert plugin.mirror_ports(tmp_path) is None
+    path.write_text('{"ports": "47800-47819"}')
+    assert plugin.mirror_ports(tmp_path) == (47800, 47819)
+    path.write_text("{}")
+    assert plugin.mirror_ports(tmp_path) is None and not caplog.text
+    for bad in ('{"ports": "80-90"}', "not json", "[1]"):
+        path.write_text(bad)
+        caplog.clear()
+        assert plugin.mirror_ports(tmp_path) is None
+        assert "mirror.json is ignored" in caplog.text and str(tmp_path) not in caplog.text
 
 
 class SlotRegistry:

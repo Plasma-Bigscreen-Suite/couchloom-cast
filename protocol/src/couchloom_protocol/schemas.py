@@ -390,7 +390,11 @@ PHOTOS_CONTROL = Obj(
 TRANSFER_CREATE = Obj(
     {"name": Str(255, 1), "size": Int(1, 2**42)}, {"mime": Maybe(Str(128, 1, r"[\w.+-]+/[\w.+-]+"))}
 )
-MIRROR_START = Obj({"command_id": COMMAND_ID})
+MIRROR_START = Obj(
+    {"command_id": COMMAND_ID},
+    # added 2026-12-23; a profile this receiver does not know is ignored, so it is not an enum
+    {"audio": Bool(), "profile": Str(32)},
+)
 MIRROR_SIGNAL = Obj(
     {"type": Str(enum=("mirror_signal",)), "mirror_id": ID},
     {"sdp": Obj(extra=True), "candidate": Maybe(Obj(extra=True))},
@@ -410,6 +414,9 @@ UI_COMMAND = Obj({"id": OneOf(Str(64, 1), Int()), "command": Str(64, 1, r"[a-z_]
 
 # -- responses ----------------------------------------------------------------------------------------
 
+MIRROR_CAPABILITIES = Obj(  # added 2026-12-23
+    {"audio": Bool(), "video_codecs": Arr(Str(16, 1), 16), "stats": Bool()}, extra=True
+)
 INFO = Obj(
     {
         "protocol": Int(1),
@@ -439,6 +446,10 @@ INFO = Obj(
             )
         ),
         "airplay": Obj({"enabled": Bool(), "reachable": Bool(), "name": Maybe(NAME)}),
+        "capabilities": Obj(  # added 2026-12-23
+            optional={"mirror": Maybe(MIRROR_CAPABILITIES)},  # null: this TV cannot mirror
+            extra=True,
+        ),
     },
     extra=True,
 )
@@ -571,7 +582,13 @@ MIRROR = Obj(
         "kind": Str(enum=("webrtc", "airplay")),
         "state": Str(enum=C.MIRROR_STATES),
     },
-    {"width": Maybe(Int(0)), "height": Maybe(Int(0)), "started_at": INSTANT},
+    {
+        "width": Maybe(Int(0)),
+        "height": Maybe(Int(0)),
+        "started_at": INSTANT,
+        "audio": Str(enum=C.MIRROR_AUDIO),  # added 2026-12-23
+        "stalled": Bool(),  # added 2026-12-23
+    },
     extra=True,
 )
 TRANSFER = Obj(
@@ -727,6 +744,41 @@ MIRROR_SIGNAL_OUT = Obj(
         # the `mirror` block goes away.
         "problem": PROBLEM,
     },
+)
+
+# -- added 2026-12-23: mirroring diagnostics and sound -------------------------------------------------
+
+MIRROR_STARTED = Obj({"mirror_id": ID, "ice": Arr(Any_(), 0)}, {"audio": Bool()}, extra=True)
+_MEASURED = Maybe(Num(0))  # null: not measured
+MIRROR_STATS = Obj(
+    {
+        "connection": Str(32),
+        "since": Num(0),
+        "video": Obj(
+            {
+                "codec": Maybe(Str(16)),
+                "decoder": Str(enum=("software", "hardware")),
+                "width": Maybe(Int(0)),
+                "height": Maybe(Int(0)),
+                "received_fps": _MEASURED,
+                "decoded_fps": _MEASURED,
+                "presented_fps": _MEASURED,
+                "bitrate": _MEASURED,
+                "packets_lost": Maybe(Int()),
+                "jitter": _MEASURED,
+                "dropped": Maybe(Int(0)),
+                "pending": Maybe(Int(0)),
+                "longest_stall": _MEASURED,
+                "renderer": Obj({"backpressure": Bool(), "restarts": Int(0)}, extra=True),
+            },
+            extra=True,
+        ),
+        "audio": Obj(
+            {"state": Str(enum=C.MIRROR_AUDIO), "codec": Maybe(Str(16)), "drift": Maybe(Num())}, extra=True
+        ),
+    },
+    {"silent": _MEASURED},
+    extra=True,
 )
 
 # -- added 2026-12-23: updates (CONTRACT section 12) ---------------------------------------------------
@@ -903,6 +955,8 @@ RESPONSES: dict[str, Schema] = {
     "history": HISTORY_LIST,
     "stale_revision": STALE_REVISION,
     "mirror_signal_out": MIRROR_SIGNAL_OUT,
+    "mirror_started": MIRROR_STARTED,
+    "mirror_stats": MIRROR_STATS,
     "update": UPDATE,
     "update_state": UPDATE_STATE,
     "update_status": UPDATE_STATUS,
