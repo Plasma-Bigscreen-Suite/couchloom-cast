@@ -676,6 +676,7 @@ SETTINGS = Obj(
         "browser.origin": Maybe(URL),
         "setup.done": Bool(),
         "shortcut.url": Maybe(Str(80, 1, C.SHORTCUT_URL_PATTERN)),
+        "update.auto": Bool(),
     },
     extra=True,
 )
@@ -724,6 +725,58 @@ MIRROR_SIGNAL_OUT = Obj(
     },
 )
 
+# -- added 2026-12-23: updates (CONTRACT section 12) ---------------------------------------------------
+
+VERSION = Str(32, 1, r"[0-9A-Za-z.+-]+")
+UPDATE_INSTALLS = ("flatpak", "user")
+UPDATE_TRIGGERS = ("timer", "request", "manual")
+# How the updater's last run ended.
+UPDATE_RESULT = Obj(
+    {"outcome": Str(enum=C.UPDATE_OUTCOMES), "at": INSTANT},
+    {
+        "reason": Maybe(Str(enum=C.UPDATE_REASONS)),
+        "detail": Maybe(TEXT),  # English, for logs and the doctor; the TV app words `reason` itself
+        "from": Maybe(VERSION),
+        "to": Maybe(VERSION),
+        "trigger": Str(enum=UPDATE_TRIGGERS),
+    },
+    extra=True,
+)
+# The owner snapshot's `update` block and the `update` event.
+UPDATE = Obj(
+    {
+        "available": Bool(),  # false: no updater on this TV (a development install, or never set up)
+        "version": VERSION,
+        "phase": Str(enum=C.UPDATE_PHASES),
+        "last": Maybe(UPDATE_RESULT),
+    },
+    {
+        "install": Maybe(Str(enum=UPDATE_INSTALLS)),
+        "latest": Maybe(VERSION),
+        "checked_at": Maybe(INSTANT),
+        "phase_at": Maybe(INSTANT),
+        "requested_at": Maybe(INSTANT),
+    },
+    extra=True,
+)
+# The updater's file <state dir>/update/state.json (written by the host, read by the receiver).
+UPDATE_STATE = Obj(
+    {"phase": Str(enum=tuple(p for p in C.UPDATE_PHASES if p != "requested")), "phase_at": INSTANT},
+    {
+        "version": Maybe(VERSION),
+        "install": Maybe(Str(enum=UPDATE_INSTALLS)),
+        "latest": Maybe(VERSION),
+        "checked_at": Maybe(INSTANT),
+        "started_at": Maybe(INSTANT),
+        "last": Maybe(UPDATE_RESULT),
+    },
+    extra=True,
+)
+# The receiver's file <state dir>/update/request: run now; `force` skips the wait for playback.
+UPDATE_REQUEST = Obj({"force": Bool(), "at": INSTANT})
+# `update.status` on the UI socket: what the updater asks before it installs.
+UPDATE_STATUS = Obj({"busy": Maybe(Str(enum=C.UPDATE_BUSY)), "update": UPDATE}, extra=True)
+
 SNAPSHOT = Obj(
     {
         "type": Str(enum=("snapshot",)),
@@ -752,6 +805,7 @@ SNAPSHOT = Obj(
         "devices": Arr(DEVICE, 64),
         "settings": SETTINGS,
         "text_input": TEXT_INPUT,
+        "update": UPDATE,
     },
     extra=True,
 )
@@ -788,6 +842,7 @@ EVENT_DATA: dict[str, Schema] = {
     "history": Obj({"changed": Bool()}, extra=True),
     "revision": Obj(),
     "text_input": TEXT_INPUT,
+    "update": UPDATE,
 }
 
 
@@ -825,6 +880,7 @@ REQUESTS: dict[str, Schema] = {
     "players_default": PLAYERS_DEFAULT,
     "ui_command": UI_COMMAND,
     "integration_submit": INTEGRATION_SUBMIT,
+    "update_request": UPDATE_REQUEST,
 }
 RESPONSES: dict[str, Schema] = {
     "error": ERROR,
@@ -843,6 +899,9 @@ RESPONSES: dict[str, Schema] = {
     "history": HISTORY_LIST,
     "stale_revision": STALE_REVISION,
     "mirror_signal_out": MIRROR_SIGNAL_OUT,
+    "update": UPDATE,
+    "update_state": UPDATE_STATE,
+    "update_status": UPDATE_STATUS,
 }
 SCHEMAS: dict[str, Schema] = {**REQUESTS, **RESPONSES}
 
