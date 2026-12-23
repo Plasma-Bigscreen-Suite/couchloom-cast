@@ -1,0 +1,486 @@
+"""The updater's rules without the machine: versions, checksums, the release on GitHub, the state
+file the TV reads, and whole runs with stand-ins for GitHub, the receiver, flatpak and systemctl."""
+
+import hashlib
+import io
+import json
+import os
+import subprocess
+import tarfile
+from pathlib import Path
+
+import couchloom_cast_update as up
+import pytest
+
+TAG = "v0.4.0"
+BASE = f"{up.DOWNLOADS}{TAG}/"
+BUNDLE = "couchloom-cast-0.4.0-x86_64.flatpak"
+TARBALL = "couchloom-cast-0.4.0.tar.gz"
+
+
+def sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def tarball(files: dict[str, str], top: str = "couchloom-cast-0.4.0") -> bytes:
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as tar:
+        for name, text in files.items():
+            data = text.encode()
+            info = tarfile.TarInfo(f"{top}/{name}" if top else name)
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+    return buffer.getvalue()
+
+
+class GitHub:
+    """GitHub's latest release and its files, from a dict; records every address asked for."""
+
+    def __init__(self, files: dict[str, bytes], tag: str = TAG, **release):
+        self.files, self.asked = files, []
+        self.release = {
+            "tag_name": tag,
+            "assets": [{"name": n, "browser_download_url": f"{up.DOWNLOADS}{tag}/{n}"} for n in files],
+            **release,
+        }
+
+    def __call__(self, url, accept="application/vnd.github+json"):
+        self.asked.append(url)
+        if url == up.LATEST:
+            return json.dumps(self.release).encode()
+        return self.files[url.rsplit("/", 1)[1]]
+
+
+class Runner:
+    """flatpak and systemctl: records each command and answers from `answers` (prefix -> result)."""
+
+    def __init__(self, answers=None):
+        self.calls, self.answers = [], answers or {}
+
+    def __call__(self, command, **options):
+        self.calls.append(command)
+        joined = " ".join(command)
+        # the exact command first, then the longest matching prefix (whole words)
+        for prefix in sorted(self.answers, key=len, reverse=True):
+            if joined == prefix or joined.startswith(prefix + " "):
+                code, out = self.answers[prefix]
+                return subprocess.CompletedProcess(command, code, out, "")
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+
+def flatpak_places(tmp_path) -> up.Places:
+    return up.Places.for_kind(up.FLATPAK, {"HOME": str(tmp_path), "XDG_RUNTIME_DIR": str(tmp_path / "run")})
+
+
+def user_places(tmp_path, version="0.3.2") -> up.Places:
+    places = up.Places.for_kind(up.USER, {"HOME": str(tmp_path), "XDG_RUNTIME_DIR": str(tmp_path / "run")})
+    (places.data / "releases" / f"{version}-20261221030000").mkdir(parents=True)
+    os.symlink(f"releases/{version}-20261221030000", places.data / "current")
+    return places
+
+
+def world(get, runner=None, busy=lambda sock: None, **extra) -> up.World:
+    said = []
+    w = up.World(
+        get=get,
+        runner=runner or Runner(),
+        busy=busy,
+        sleep=lambda seconds: None,
+        clock=lambda: 1_800_000_000.0,
+        arch=lambda: "x86_64",
+        say=said.append,
+        **extra,
+    )
+    w.said = said
+    return w
+
+
+def state_of(places) -> dict:
+    return json.loads((places.folder / "state.json").read_text())
+
+
+def flatpak_release(bundle=b"the new bundle", sums=None):
+    return GitHub({BUNDLE: bundle, f"{BUNDLE}.sha256": (sums or f"{sha(bundle)}  {BUNDLE}\n").encode()})
+
+
+def flatpak_runner(version="0.3.2"):
+    return Runner({"flatpak info": (0, f"Ref: app/x\n     Version: {version}\n     Arch: x86_64\n")})
+
+
+# -- small rules -------------------------------------------------------------------------------------
+
+
+def test_versions():
+    assert up.parse_version("v0.4.0") == (0, 4, 0) and up.parse_version("0.10.2") == (0, 10, 2)
+    for bad in (None, "", "0.4", "latest", "0.4.0-dev", "v0.4.0rc1"):
+        assert up.parse_version(bad) is None
+
+
+def test_a_checksum_must_name_the_file_and_match():
+    data = b"bytes"
+    assert up.checked(data, f"{sha(data)}  name.tar.gz\n", "name.tar.gz") == data
+    assert up.checked(data, f"{sha(data).upper()} *name.tar.gz\n", "name.tar.gz") == data
+    for sums in ("", f"{sha(data)}  other.tar.gz", f"{sha(b'other')}  name.tar.gz", "garbage"):
+        with pytest.raises(up.UpdateError) as error:
+            up.checked(data, sums, "name.tar.gz")
+        assert error.value.reason == "checksum"
+
+
+def test_the_latest_release_and_only_its_own_files():
+    github = GitHub({"SHA256SUMS": b""})
+    github.release["assets"].append({"name": "evil", "browser_download_url": "https://example.org/evil"})
+    github.release["assets"].append({"name": "old", "browser_download_url": f"{up.DOWNLOADS}v0.1.0/old"})
+    version, files = up.latest_release(github)
+    assert version == "0.4.0" and files == {"SHA256SUMS": f"{BASE}SHA256SUMS"}
+    assert github.asked == [up.LATEST]
+    for release in (
+        {"tag_name": "nightly"},
+        {"tag_name": TAG, "draft": True},
+        {"tag_name": TAG, "prerelease": True},
+        [],
+    ):
+        with pytest.raises(up.UpdateError) as error:
+            up.latest_release(lambda url, release=release: json.dumps(release).encode())
+        assert error.value.reason == "no_release"
+    with pytest.raises(up.UpdateError, match="Unreadable"):
+        up.latest_release(lambda url: b"<html>")
+
+
+def test_places_for_each_install():
+    env = {"HOME": "/home/tv", "XDG_RUNTIME_DIR": "/run/user/1000"}
+    flatpak = up.Places.for_kind(up.FLATPAK, env)
+    var = Path("/home/tv/.var/app") / up.APP_ID
+    assert flatpak.folder == var / "data/couchloom-cast/update"
+    assert flatpak.config == var / "config/couchloom-cast"
+    assert flatpak.runtime == Path("/run/user/1000/app") / up.APP_ID / "couchloom-cast"
+    user = up.Places.for_kind(up.USER, {**env, "XDG_DATA_HOME": "/data", "XDG_CONFIG_HOME": "/conf"})
+    assert user.folder == Path("/data/couchloom-cast/update") and user.config == Path("/conf/couchloom-cast")
+    assert user.units == Path("/conf/systemd/user") and user.bin == Path("/home/tv/.local/bin")
+    assert user.runtime == Path("/run/user/1000/couchloom-cast")
+    assert up.Places.for_kind(up.USER, {"HOME": "/home/tv"}).runtime == Path(
+        f"/run/user/{os.getuid()}/couchloom-cast"
+    )
+
+
+def test_the_install_kind_comes_from_the_receivers_unit(tmp_path):
+    env = {"HOME": str(tmp_path)}
+    assert up.install_kind(env) is None
+    unit = tmp_path / ".config/systemd/user/couchloom-castd.service"
+    unit.parent.mkdir(parents=True)
+    unit.write_text(f"ExecStart=/usr/bin/flatpak run --command=couchloom-castd {up.APP_ID}\n")
+    assert up.install_kind(env) == up.FLATPAK
+    unit.write_text("ExecStart=%h/.local/share/couchloom-cast/current/bin/couchloom-castd\n")
+    assert up.install_kind(env) == up.USER
+    unit.write_text("ExecStart=/opt/other\n")
+    assert up.install_kind(env) is None
+
+
+def test_the_installed_version(tmp_path):
+    flatpak = flatpak_places(tmp_path)
+    assert up.installed_version(flatpak, flatpak_runner("0.3.2")) == "0.3.2"
+    assert up.installed_version(flatpak, Runner({"flatpak info": (0, "Version: dev\n")})) is None
+    assert up.installed_version(flatpak, Runner({"flatpak info": (1, "Version: 0.3.2\n")})) is None
+    user = up.Places.for_kind(up.USER, {"HOME": str(tmp_path)})
+    assert up.installed_version(user) is None  # no "current" link
+    user_places(tmp_path, "0.3.2")
+    assert up.installed_version(user) == "0.3.2"
+    os.remove(user.data / "current")
+    os.symlink("releases/0.0.0-dev-20261221030000", user.data / "current")
+    assert up.installed_version(user) is None
+
+
+def test_the_state_file_is_written_whole_and_merged(tmp_path):
+    path = tmp_path / "update/state.json"
+    state = up.State(path, lambda: 1_800_000_000.0)
+    state.write(phase="checking", version="0.3.2")
+    assert json.loads(path.read_text()) == {
+        "phase": "checking",
+        "phase_at": "2027-01-15T08:00:00Z",
+        "version": "0.3.2",
+    }
+    state.finish("failed", "timer", reason="offline", detail="GitHub unreachable")
+    again = up.State(path)
+    assert again.values["phase"] == "idle" and again.values["last"]["from"] == "0.3.2"
+    assert again.values["last"]["reason"] == "offline" and not list(path.parent.glob(".state.json.*"))
+    path.write_text("[]")
+    assert up.State(path).values == {}
+
+
+def test_a_request_is_taken_once_and_one_left_for_the_other_install_is_cleared(tmp_path):
+    places = flatpak_places(tmp_path)
+    assert up.take_request(places) is None
+    other = up.Places.for_kind(up.USER, {"HOME": str(tmp_path)}).folder
+    for folder, text in ((places.folder, '{"force": true, "at": "x"}'), (other, "{}")):
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "request").write_text(text)
+    assert up.take_request(places) == {"force": True, "at": "x"}
+    assert not (places.folder / "request").exists() and not (other / "request").exists()
+    (places.folder / "request").write_text("not json")
+    assert up.take_request(places) == {}
+    (places.folder / "request").write_text("[1]")
+    assert up.take_request(places) == {}
+
+
+def test_automatic_updates_follow_the_tvs_setting(tmp_path):
+    places = flatpak_places(tmp_path)
+    assert up.auto_enabled(places)
+    places.config.mkdir(parents=True)
+    (places.config / "settings.json").write_text('{"update.auto": false}')
+    assert not up.auto_enabled(places)
+    (places.config / "settings.json").write_text('{"update.auto": true}')
+    assert up.auto_enabled(places)
+    (places.config / "settings.json").write_text("{")
+    assert up.auto_enabled(places)
+
+
+def test_the_architecture_names(monkeypatch):
+    monkeypatch.setattr(up.platform, "machine", lambda: "AMD64")
+    assert up.machine() == "x86_64"
+    monkeypatch.setattr(up.platform, "machine", lambda: "aarch64")
+    assert up.machine() == "aarch64"
+
+
+def test_unpacking_refuses_more_than_one_folder_and_links(tmp_path):
+    archive = tmp_path / "a.tar.gz"
+    archive.write_bytes(tarball({"packaging/install.sh": "echo"}))
+    assert up.unpack(archive, tmp_path / "out") == tmp_path / "out/couchloom-cast-0.4.0"
+    archive.write_bytes(tarball({"a/x": "1", "b/y": "2"}, top=""))
+    with pytest.raises(up.UpdateError, match="not one folder"):
+        up.unpack(archive, tmp_path / "two")
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as tar:
+        link = tarfile.TarInfo("top/escape")
+        link.type, link.linkname = tarfile.SYMTYPE, "/etc/passwd"
+        tar.addfile(link)
+    archive.write_bytes(buffer.getvalue())
+    with pytest.raises(up.UpdateError, match="Could not unpack"):
+        up.unpack(archive, tmp_path / "link")
+    archive.write_bytes(b"not a tarball")
+    with pytest.raises(up.UpdateError, match="Could not unpack"):
+        up.unpack(archive, tmp_path / "bad")
+
+
+# -- whole runs ----------------------------------------------------------------------------------------
+
+
+def test_the_flatpak_is_updated_checked_and_the_receiver_restarted(tmp_path):
+    places = flatpak_places(tmp_path)
+    runner = flatpak_runner()
+    runner.answers[
+        f"flatpak run --command=cat {up.APP_ID} /app/share/couchloom-cast/couchloom-cast-update"
+    ] = (
+        0,
+        "#!/usr/bin/env python3\n",
+    )
+    runner.answers["flatpak run --command=cat"] = (0, "[Unit]\n")
+    github = flatpak_release()
+    w = world(github, runner)
+    assert up.run(places, world=w) == 0
+    state = state_of(places)
+    assert state["phase"] == "idle" and state["version"] == "0.4.0" and state["install"] == "flatpak"
+    assert state["last"] == {
+        "outcome": "updated",
+        "reason": None,
+        "detail": None,
+        "from": "0.3.2",
+        "to": "0.4.0",
+        "trigger": "timer",
+        "at": "2027-01-15T08:00:00Z",
+    }
+    install = next(c for c in runner.calls if c[:2] == ["flatpak", "install"])
+    assert install[2:7] == ["--user", "--bundle", "--noninteractive", "--or-update", "-y"]
+    assert install[-1].endswith(BUNDLE)
+    restart = runner.calls.index(["systemctl", "--user", "restart", "couchloom-castd.service"])
+    assert ["systemctl", "--user", "daemon-reload"] in runner.calls[:restart]
+    # the units and the updater as the new Flatpak carries them
+    assert (places.units / "couchloom-cast-update.timer").read_text() == "[Unit]\n"
+    updater = places.bin / "couchloom-cast-update"
+    assert updater.read_text().startswith("#!") and os.access(updater, os.X_OK)
+    # only GitHub releases of this repository were asked for
+    assert all(url == up.LATEST or url.startswith(BASE) for url in github.asked)
+    assert not (places.folder / "work").exists()
+
+
+def test_a_flatpak_that_lacks_a_file_keeps_the_hosts_copy(tmp_path):
+    places = flatpak_places(tmp_path)
+    places.units.mkdir(parents=True)
+    (places.units / "couchloom-cast-update.path").write_text("kept")
+    runner = Runner({"flatpak run": (1, "")})
+    up.refresh_host_files(places, runner)
+    assert (places.units / "couchloom-cast-update.path").read_text() == "kept"
+
+
+def test_the_per_user_install_runs_the_releases_install_sh(tmp_path):
+    places = user_places(tmp_path)
+    data = tarball({"packaging/install.sh": "echo installing", "VERSION": "0.4.0"})
+    github = GitHub({TARBALL: data, "SHA256SUMS": f"{sha(data)}  {TARBALL}\n{sha(b'x')}  get.sh\n".encode()})
+    runner = Runner()
+    assert up.run(places, now=True, world=world(github, runner)) == 0
+    script = next(c for c in runner.calls if c[0] == "sh")
+    assert script[1].endswith("couchloom-cast-0.4.0/packaging/install.sh")
+    assert script[2:] == [
+        "--package",
+        script[1].rsplit("/packaging/", 1)[0],
+        "--version",
+        "0.4.0",
+        "--no-start",
+    ]
+    assert ["systemctl", "--user", "restart", "couchloom-castd.service"] in runner.calls
+    assert state_of(places)["last"]["trigger"] == "manual" and state_of(places)["version"] == "0.4.0"
+
+
+def test_nothing_newer_means_nothing_is_downloaded_or_restarted(tmp_path):
+    places = flatpak_places(tmp_path)
+    for installed in ("0.4.0", "0.5.1"):  # the same, or newer than GitHub's latest: never downgrade
+        github, runner = flatpak_release(), flatpak_runner(installed)
+        assert up.run(places, world=world(github, runner)) == 0
+        assert github.asked == [up.LATEST]
+        assert not any(c[:2] == ["flatpak", "install"] or "restart" in c for c in runner.calls)
+        assert state_of(places)["last"]["outcome"] == "up_to_date"
+        assert state_of(places)["latest"] == "0.4.0" and state_of(places)["checked_at"]
+
+
+def test_check_only_says_what_it_would_do(tmp_path):
+    places = flatpak_places(tmp_path)
+    github, runner = flatpak_release(), flatpak_runner()
+    w = world(github, runner)
+    assert up.main(["--check"], env={"HOME": str(tmp_path)}, world=w) == 1  # no receiver unit
+    assert up.run(places, check=True, world=w) == 0
+    assert "Couchloom Cast 0.4.0 is out (0.3.2 is installed)" in w.said
+    assert github.asked == [up.LATEST] and state_of(places)["phase"] == "idle"
+    assert "last" not in state_of(places)
+
+
+def test_a_bad_download_installs_nothing(tmp_path):
+    places = flatpak_places(tmp_path)
+    runner = flatpak_runner()
+    github = flatpak_release(sums=f"{sha(b'other')}  {BUNDLE}\n")
+    assert up.run(places, world=world(github, runner)) == 0
+    assert state_of(places)["last"]["reason"] == "checksum"
+    assert not any(c[:2] == ["flatpak", "install"] for c in runner.calls)
+    # a release without a bundle for this machine
+    github = GitHub({"SHA256SUMS": b""})
+    assert up.run(places, world=world(github, runner)) == 0
+    assert state_of(places)["last"]["reason"] == "no_package"
+    assert "aarch64" not in json.dumps(state_of(places))
+
+
+def test_failures_are_recorded_with_a_reason(tmp_path):
+    places = flatpak_places(tmp_path)
+
+    def offline(url, accept=None):
+        raise up.UpdateError("offline", "GitHub unreachable (URLError)")
+
+    w = world(offline, flatpak_runner())
+    assert up.run(places, world=w) == 1  # the unit tries again a little later
+    assert state_of(places)["last"]["reason"] == "offline"
+    assert "Update failed: GitHub unreachable (URLError)" in w.said
+    failing = flatpak_runner()
+    failing.answers["flatpak install"] = (1, "")
+    assert up.run(places, world=world(flatpak_release(), failing)) == 0
+    assert state_of(places)["last"]["reason"] == "install_failed"
+    assert not any("restart" in c for c in failing.calls)
+    assert up.run(places, world=world(flatpak_release(), Runner())) == 0
+    assert state_of(places)["last"]["reason"] == "unknown_version"
+    user = user_places(tmp_path / "user")
+    data = tarball({"packaging/install.sh": "exit 3"})
+    github = GitHub({TARBALL: data, "SHA256SUMS": f"{sha(data)}  {TARBALL}\n".encode()})
+    assert up.run(user, world=world(github, Runner({"sh": (3, "")}))) == 0
+    assert state_of(user)["last"]["reason"] == "install_failed"
+
+
+def test_automatic_updates_off_skips_the_night_run_but_not_update_now(tmp_path):
+    places = flatpak_places(tmp_path)
+    places.config.mkdir(parents=True)
+    (places.config / "settings.json").write_text('{"update.auto": false}')
+    github = flatpak_release()
+    assert up.run(places, world=world(github, flatpak_runner())) == 0
+    assert state_of(places)["last"]["reason"] == "auto_off" and github.asked == []
+    places.folder.mkdir(parents=True, exist_ok=True)
+    (places.folder / "request").write_text('{"force": false, "at": "2027-01-15T08:00:00Z"}')
+    assert up.run(places, world=world(github, flatpak_runner())) == 0
+    assert state_of(places)["last"]["outcome"] == "updated"
+    assert state_of(places)["last"]["trigger"] == "request"
+    assert not (places.folder / "request").exists()
+
+
+def test_the_night_run_waits_while_something_plays(tmp_path, monkeypatch):
+    monkeypatch.setattr(up, "MAX_WAITS", 2)
+    places = flatpak_places(tmp_path)
+    answers = iter(["playing", "mirroring", None])
+    slept = []
+    w = world(flatpak_release(), flatpak_runner(), busy=lambda sock: next(answers))
+    w.sleep = slept.append
+    phases = []
+    real_write = up.State.write
+
+    def spy(self, **changes):
+        phases.append(changes.get("phase"))
+        real_write(self, **changes)
+
+    monkeypatch.setattr(up.State, "write", spy)
+    assert up.run(places, world=w) == 0
+    assert "waiting" in phases and sum(slept) == 2 * up.WAIT_SECONDS
+    assert state_of(places)["last"]["outcome"] == "updated"
+    assert "Something is playing; looking again in 10 minutes" in w.said
+
+
+def test_still_playing_after_four_hours_waits_for_the_next_night(tmp_path, monkeypatch):
+    monkeypatch.setattr(up, "MAX_WAITS", 1)
+    places = flatpak_places(tmp_path)
+    runner = flatpak_runner()
+    assert up.run(places, world=world(flatpak_release(), runner, busy=lambda sock: "transfer")) == 0
+    assert state_of(places)["last"]["outcome"] == "skipped" and state_of(places)["last"]["reason"] == "busy"
+    assert state_of(places)["last"]["to"] == "0.4.0"
+    assert not any(c[:2] == ["flatpak", "install"] for c in runner.calls)
+
+
+def test_update_now_pressed_while_the_night_run_waits(tmp_path, monkeypatch):
+    places = flatpak_places(tmp_path)
+    asked = []
+
+    def busy(sock):
+        asked.append(sock)
+        return "playing"
+
+    def sleep(seconds):
+        # the person presses Update now and confirms: the request appears in the shared folder
+        places.folder.mkdir(parents=True, exist_ok=True)
+        (places.folder / "request").write_text('{"force": true, "at": "2027-01-15T08:00:00Z"}')
+
+    w = world(flatpak_release(), flatpak_runner(), busy=busy)
+    w.sleep = sleep
+    assert up.run(places, world=w) == 0
+    assert len(asked) == 1 and asked[0] == places.runtime / "ui.sock"
+    assert state_of(places)["last"]["outcome"] == "updated"
+    # without force it looks again at once (and here keeps waiting)
+    monkeypatch.setattr(up, "MAX_WAITS", 1)
+
+    def sleep_plain(seconds):
+        (places.folder / "request").write_text('{"force": false}')
+
+    w = world(flatpak_release(), flatpak_runner("0.3.9"), busy=busy)
+    w.sleep = sleep_plain
+    assert up.run(places, world=w) == 0
+    assert state_of(places)["last"]["reason"] == "busy"
+
+
+def test_a_forced_request_does_not_ask_the_receiver(tmp_path):
+    places = flatpak_places(tmp_path)
+    places.folder.mkdir(parents=True)
+    (places.folder / "request").write_text('{"force": true, "at": "2027-01-15T08:00:00Z"}')
+    w = world(flatpak_release(), flatpak_runner(), busy=lambda sock: pytest.fail("asked"))
+    assert up.run(places, world=w) == 0 and state_of(places)["last"]["outcome"] == "updated"
+
+
+def test_a_second_run_while_one_is_at_work_ends_at_once(tmp_path):
+    import fcntl
+
+    places = flatpak_places(tmp_path)
+    places.folder.mkdir(parents=True)
+    with open(places.folder / "lock", "w") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        w = world(flatpak_release(), flatpak_runner())
+        assert up.run(places, world=w) == 0
+    assert w.said == ["Another update is already running"]
+    assert not (places.folder / "state.json").exists()

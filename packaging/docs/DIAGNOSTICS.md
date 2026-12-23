@@ -138,3 +138,23 @@ casts the owner marked private) are never published to Home Assistant, by design
   settings and paired devices; `uninstall.sh --purge` removes those too.
 - A failed upgrade can be rolled back by pointing `~/.local/share/couchloom-cast/current` at the
   previous folder in `releases/` and restarting the service.
+
+## Updates
+
+TV preferences shows the version, the last check and its result. On the host:
+
+```sh
+journalctl --user -u couchloom-cast-update -n 50        # every run: what it found and did
+systemctl --user list-timers couchloom-cast-update.timer # when the next night run is
+cat ~/.local/share/couchloom-cast/update/state.json      # the Flatpak's: ~/.var/app/io.github.plasmabigscreensuite.CouchloomCast/data/couchloom-cast/update/
+couchloom-cast-update --now                              # try again, without waiting for playback
+```
+
+| On the TV | What it means | What to do |
+|---|---|---|
+| Skipped: something was playing | It waited 4 hours for playback to end. | Nothing: it tries the next night, or press Update now. |
+| Failed: GitHub could not be reached | No network, or GitHub was down. | It tries again later; check the TV's network. |
+| Failed: the download did not match its checksum | A damaged or changed file; nothing was installed. | Try again later; if it stays, report it. |
+| Failed: the release has nothing for this TV | No Flatpak for this TV's architecture in the release. | Install from a newer release when there is one. |
+| Failed: the updater did not start | `couchloom-cast-update.path` is off or missing. | `systemctl --user enable --now couchloom-cast-update.path`, or install again. |
+| Updates are not set up on this TV | A development install, or one from before updates existed. | Install again with `get.sh`. |

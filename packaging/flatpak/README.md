@@ -24,7 +24,11 @@ curl -fsSL https://github.com/Plasma-Bigscreen-Suite/couchloom-cast/releases/lat
    so phones stay paired;
 3. writes the host's user unit `~/.config/systemd/user/couchloom-castd.service` (read out of the
    installed Flatpak) and enables and starts it. It replaces a per-user install's unit, so only
-   one receiver runs.
+   one receiver runs;
+4. copies the updater (`~/.local/bin/couchloom-cast-update`) and its units
+   (`couchloom-cast-update.service`, `.timer`, `.path`) out of the Flatpak the same way and
+   enables the timer and the path unit ([Updates](#updates)). They need `python3` on the host;
+   without it the install says so and goes on without automatic updates.
 
 From a downloaded bundle instead:
 
@@ -49,11 +53,47 @@ flatpak run --command=couchloom-cast-doctor io.github.plasmabigscreensuite.Couch
 The launcher shows **Couchloom Cast**; `flatpak run io.github.plasmabigscreensuite.CouchloomCast`
 opens the TV app.
 
-## Update
+## Updates
 
-Install the newer bundle the same way (`get.sh --flatpak` again); `install.sh` reinstalls and
-restarts the service. A bundle is not tied to a Flatpak remote, so `flatpak update` does not
-update it.
+A bundle is not tied to a Flatpak remote, so `flatpak update` does not update it. The host's
+updater does instead, every night (`couchloom-cast-update.timer`, 03:00 plus up to an hour) and
+when **Update now** is pressed in TV preferences: it reads the release on GitHub, downloads
+`couchloom-cast-X.Y.Z-ARCH.flatpak` and its `.sha256`, checks it, runs
+`flatpak install --user --bundle --noninteractive --or-update`, refreshes its own copy and the
+units from the new Flatpak, and restarts `couchloom-castd.service`. It waits while something plays
+(Update now asks on the TV first). Installing the newer bundle by hand (`get.sh --flatpak` again)
+still works.
+
+```sh
+couchloom-cast-update --now                                  # update now, from the host
+systemctl --user disable --now couchloom-cast-update.timer   # no nightly updates
+journalctl --user -u couchloom-cast-update                   # what it did
+```
+
+**How Update now reaches the host.** The button is in the sandboxed TV app; installing a Flatpak
+and restarting the receiver's host unit can only be done on the host. The options were:
+
+| Way | What the sandbox would get |
+|---|---|
+| `flatpak-spawn --host couchloom-cast-update` | `--talk-name=org.freedesktop.Flatpak`: any command on the host, as the user. A sandbox escape by design. |
+| Start the unit over D-Bus | `--talk-name=org.freedesktop.systemd1`: start, stop and change every user unit. |
+| **A file in the app's own data folder** (chosen) | Nothing new. |
+
+The receiver writes `update/request` (`{"force", "at"}`) into its own data folder, which the
+sandbox always may write and which the host sees as
+`~/.var/app/io.github.plasmabigscreensuite.CouchloomCast/data/couchloom-cast/update/`. The host's
+`couchloom-cast-update.path` (`PathExists=` that file) starts the updater, which removes the
+request at once, so each press runs it once. The updater writes `update/state.json` (step, last
+result, versions) into the same folder; the receiver reads it every 2 seconds and sends it to the
+TV app (CONTRACT section 12). The worst a compromised sandbox can do this way is ask for an
+update to GitHub's latest release of this repository, checked against its checksum, which the
+timer does every night anyway. The same files, under `~/.local/share/couchloom-cast/update/`,
+serve the per-user install, so both share one updater and one set of units.
+
+**Busy.** Before installing, the updater asks the receiver over its socket
+(`$XDG_RUNTIME_DIR/app/<app id>/couchloom-cast/ui.sock`, `update.status`) whether something is
+playing, mirroring or receiving a file. A night run waits; Update now while something plays
+is refused by the receiver until the person confirms on the TV (`force`).
 
 ## Uninstall
 
@@ -66,6 +106,7 @@ Without a checkout:
 
 ```sh
 systemctl --user disable --now couchloom-castd.service; rm -f ~/.config/systemd/user/couchloom-castd.service; systemctl --user daemon-reload
+systemctl --user disable --now couchloom-cast-update.timer couchloom-cast-update.path; rm -f ~/.config/systemd/user/couchloom-cast-update.* ~/.local/bin/couchloom-cast-update
 flatpak uninstall --user -y io.github.plasmabigscreensuite.CouchloomCast    # add --delete-data to remove settings and pairings
 ```
 
@@ -138,14 +179,17 @@ folder, no devices beyond the GPU, no system bus.
 | `--filesystem=xdg-config/kdeglobals:ro` | The person's colour scheme, so a high-contrast theme wins over the app's colours. Read only. |
 
 Transfers, settings, pairings, history and the TV identity live in the sandbox's own
-`~/.var/app/io.github.plasmabigscreensuite.CouchloomCast/`.
+`~/.var/app/io.github.plasmabigscreensuite.CouchloomCast/`. Updates need no permission at all
+([Updates](#updates)): no `org.freedesktop.Flatpak`, no `flatpak-spawn --host`, no
+`org.freedesktop.systemd1`.
 
 ## What differs from the per-user install
 
 - **AirPlay** needs `uxplay`, which is not in the Flatpak; the AirPlay switch stays unavailable.
 - **Avahi.** mDNS is announced by the receiver itself over the network (zeroconf), not through
   the host's Avahi daemon.
-- **Updates** come from a newer bundle, not `flatpak update` (no Flatpak remote is published).
+- **Updates** come from a newer bundle installed by the host's updater ([Updates](#updates)),
+  not `flatpak update` (no Flatpak remote is published).
 - **Architectures.** Releases carry an x86_64 bundle. `build.sh --arch aarch64` builds one for
   ARM (the lock and `pydeps.py` cover both).
 

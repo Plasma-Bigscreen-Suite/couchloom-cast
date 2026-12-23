@@ -149,7 +149,7 @@ jobs:
       python-version: "3.12"
       install: pip install -r requirements-test.txt && pip install --no-deps -e protocol -e receiver -e media -e adapters -e integrations
       apt-packages: dbus-daemon
-      source: packaging/checks packaging/doctor packaging/flatpak
+      source: packaging/checks packaging/doctor packaging/flatpak packaging/update
       unit: packaging/tests/unit
       component: packaging/tests/component
       integration: packaging/tests/integration -m "not flatpak"
