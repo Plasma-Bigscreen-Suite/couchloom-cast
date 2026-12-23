@@ -45,6 +45,7 @@ BigscreenUI.ContextDrawer {
         spacing: 6
         BigscreenUI.KeyNavigationGroup.orientation: Qt.Vertical
         onActiveFocusChanged: if (activeFocus) durationRow.forceActiveFocus()
+        DrawerKeys { target: drawer }
 
         CastComboRow {
             id: durationRow

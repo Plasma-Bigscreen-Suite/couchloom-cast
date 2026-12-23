@@ -91,8 +91,12 @@ States with a way forward:
   nothing else once the controls have gone. The controls are T05's card. The picture in the
   renders is a still from the fixture (`_mirror_frame`); on the TV it is the mirror player's own
   window.
-- **T13.** The rows show the receiver's `detail` text. Set-up and changes happen on a phone (they
-  need typing); the TV says where to do them.
+- **T13.** The rows show the receiver's `detail` text. A menu has what is true for its
+  service, and nothing is typed on the TV: Music Assistant connects with Couchside's sign-in on
+  this TV (`connections.import`; the receiver reads it, the token never reaches the TV app) and its
+  speaker is picked from the ones Music Assistant knows, first this TV's own; Home Assistant is
+  shared or not; Immich shows the terminal command that asks for its address and API key. A row
+  says "Checking…" until the receiver has tried the settings; settings that don't work are not kept.
 - **T14.** The receiver lists players by media type. The rows group those types (YouTube, Movies
   and series, Music, Photos and albums, Direct streams, Web pages) and a choice is set for each
   type in its group. "Web pages" is a sixth row, below the five in the reference (the list
@@ -110,7 +114,9 @@ States with a way forward:
   characters (the certificate); its code has the whole text.
 - **T18.** The background tone and the accent come from the album art (Kirigami `ImageColors`).
   They are not the reference's hand-picked colours. The accent turns to mint when it would fall
-  below 4.5:1 contrast. "Open Couchside" appears only when Couchside is installed.
+  below 4.5:1 contrast. "Open Couchside" appears only when Couchside is installed. When the
+  music plays but Couchside's screen did not open (`partial` in the cast's detail), the line at the
+  top says so and Open Couchside has the receiver open the screen again (`commands.show`).
 - **T22 (and Recent casts on T02).** OK on a history entry offers Play again, Add to queue,
   Remove and Close (`history.replay`, `history.delete`). OK on a Recent casts card plays it again.
 - **Artwork from a real receiver** comes over the local socket (`art.get`). Fixture renders read
@@ -148,8 +154,9 @@ A mirrored phone is a session, not a question, so T12 holds the screen and every
 - **Keyboard.** KWin activates every window that opens, also under an exclusive overlay, so the
   player's window would get the D-pad. `MirrorGuard` takes the keyboard back within a fifth of a
   second, for 5 seconds after the session starts or its state or picture size changes, and whenever
-  another window of this app has it. When the keyboard goes at any other moment, it asks
-  `mirror.stats` whether the player's window had to be replaced, and only then takes it back. A
+  another window of this app has it. A changed count of the player's windows (`mirror.window`) is
+  such a moment too. A receiver that doesn't send the count is asked (`mirror.stats`) when the
+  keyboard goes at any other moment, and only a replaced window makes it take the keyboard back. A
   Glance panel, the home overlay or the power menu that the person opens later keeps it until it
   closes.
 - **Home** minimizes every application window, which an overlay is not. `MirrorTask`, a clear

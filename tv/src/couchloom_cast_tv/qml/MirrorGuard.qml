@@ -3,9 +3,11 @@ import QtQuick
 // Keeps the remote's keys on the mirroring surface. KWin gives the keyboard to any window that
 // opens, also to the mirror player's own window under the surface, although the surface holds it
 // exclusively. So for a while after the player may have opened a window (the session starts, its
-// state or the picture's size changes, an iPhone goes from its screen to a video), and whenever one of this app's own windows has the keys,
-// the surface asks for them back. When the keys go at another moment, the receiver is asked
-// whether the player's window was replaced (`restarts` in `mirror.stats`). Anything else that
+// state, the picture's size or the count of its windows changes, or an iPhone goes from its screen
+// to a video), and whenever one of this app's own windows has the keys, the surface asks for them
+// back. An older receiver doesn't count the windows in the snapshot (`mirror.window`), nor does any
+// for AirPlay: when the keys go at another moment it is asked whether the player's window was
+// replaced (`restarts` in `mirror.stats`). Anything else that
 // takes them, such as Glance, the home overlay or the power menu, was opened by the person and is
 // left alone.
 Item {
@@ -24,7 +26,9 @@ Item {
 
     readonly property string session: !content || !content.mirroring ? ""
         : [content.mirrorId, content.mirror.state, content.mirror.width, content.mirror.height,
-           content.mirror.content || ""].join(" ")
+           content.mirror.content || "", content.mirror.window].join(" ")
+    // How often the player's window was replaced, when the receiver tells it by itself.
+    readonly property bool counted: session !== "" && typeof content.mirror.window === "number"
     function expect(): void {           // the player may just have opened a window
         tries = 0
         settle.restart()
@@ -37,7 +41,7 @@ Item {
     }
 
     readonly property bool elsewhere: session !== "" && window !== windowWatch.focusWindow && !ownActive
-    onElsewhereChanged: if (elsewhere && !settle.running) cast.requestMirrorStats(content.mirrorId)
+    onElsewhereChanged: if (elsewhere && !counted && !settle.running) cast.requestMirrorStats(content.mirrorId)
     Connections {
         target: cast
         function onMirrorStatsChanged() {

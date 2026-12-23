@@ -208,6 +208,17 @@ def test_back_closes_the_drawer_first_then_the_page(run):
     assert app.focus_name() == "optionsButton"
 
 
+def test_choosing_in_the_drawer_keeps_the_keys_in_the_drawer(run):
+    app = run("photos", "T11")
+    assert app.focus_name() == "photoDuration"
+    app.press("ok", settle=0.6)
+    app.press("down")
+    app.press("ok", settle=0.8)
+    assert app.sent("photos.options") and app.focus_name() == "photoDuration"
+    app.press("down")
+    assert app.focus_name() == "transition"
+
+
 def test_confirm_dialog_back_keeps_things_as_they_were(run):
     app = run("household-owner", "T22")
     clear = app.find("clearHistory")

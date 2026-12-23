@@ -6,7 +6,8 @@ import org.kde.bigscreen.ui as BigscreenUI
 
 // T18 Couchside hand-off: music cast to this TV plays in Couchside (through Music Assistant).
 // This view says so and hands over: Open Couchside (focused) starts the Couchside app, pause and
-// the queue stay one press away. The background and accent come from the album art (Kirigami's
+// the queue stay one press away. When the music plays but Couchside's screen did not open, it says
+// that, and Open Couchside has the receiver try the screen again (never the music). The background and accent come from the album art (Kirigami's
 // ImageColors) when the TV preference allows it and the result is legible; otherwise the theme.
 BigscreenUI.Page {
     id: page
@@ -15,6 +16,10 @@ BigscreenUI.Page {
     readonly property string screenId: "T18"
     readonly property var np: cast.snapshot.now_playing || null
     readonly property var media: np ? np.media || {} : {}
+    readonly property string commandId: np && np.command_id || ""
+    onCommandIdChanged: cast.followCommand(commandId)
+    Component.onDestruction: cast.followCommand("")
+    readonly property var partial: np && cast.commandDetail.partial || null
     readonly property bool useArtwork: ((cast.snapshot.settings || {})["artwork.colors"] || "artwork") === "artwork"
                                        && Theme.palette && colors.ready
 
@@ -89,11 +94,12 @@ BigscreenUI.Page {
         spacing: 0
         visible: !!page.np
         InfoLine {
-            iconName: "audio-volume-high-symbolic"
-            iconColor: page.accent
-            color: page.accent
+            objectName: "playingIn"
+            iconName: page.partial ? "dialog-warning-symbolic" : "audio-volume-high-symbolic"
+            iconColor: page.partial ? Theme.warning : page.accent
+            color: page.partial ? Theme.warning : page.accent
             pixelSize: 21
-            text: i18n("Playing in %1", (page.np && page.np.player || {}).name || "Couchside")
+            text: page.partial ? page.partial.message || "" : i18n("Playing in %1", (page.np && page.np.player || {}).name || "Couchside")
         }
         BigscreenUI.Label {
             objectName: "songTitle"
@@ -153,12 +159,17 @@ BigscreenUI.Page {
             CastButton {
                 id: openButton
                 objectName: "openCouchside"
-                visible: cast.appInstalled("couchside")
+                visible: !!page.partial || cast.appInstalled("couchside")
                 focus: visible
                 primary: true
                 iconName: "music-note-16th-symbolic"
                 text: i18n("Open Couchside")
-                onClicked: cast.launchApp("couchside")
+                onClicked: {
+                    if (page.partial)
+                        cast.send("commands.show", { command_id: page.commandId })
+                    else
+                        cast.launchApp("couchside")
+                }
             }
             CastRoundButton {
                 objectName: "pauseMusic"

@@ -6,21 +6,86 @@
    "name": "Immich",
    "state": "connected",
    "detail": "Photos and videos · Display only",
-   "fields": {}
+   "fields": {
+    "id": "immich",
+    "name": "Immich",
+    "fields": [
+     {
+      "key": "url",
+      "label": "Server address",
+      "secret": false,
+      "value": "http://immich.home.example:2283"
+     },
+     {
+      "key": "api_key",
+      "label": "API key",
+      "secret": true,
+      "set": true
+     }
+    ]
+   }
   },
   {
    "id": "music_assistant",
    "name": "Music Assistant",
    "state": "connected",
    "detail": "Living Room TV · Couchside",
-   "fields": {}
+   "fields": {
+    "id": "music_assistant",
+    "name": "Music Assistant",
+    "fields": [
+     {
+      "key": "url",
+      "label": "Server address",
+      "secret": false,
+      "value": "http://ma.home.example:8095"
+     },
+     {
+      "key": "token",
+      "label": "Long-lived token",
+      "secret": true,
+      "set": true
+     },
+     {
+      "key": "player_id",
+      "label": "This room's speaker",
+      "secret": false,
+      "value": "living-room-tv",
+      "choices": [
+       {
+        "id": "living-room-tv",
+        "name": "Living Room TV"
+       },
+       {
+        "id": "kitchen",
+        "name": "Kitchen"
+       },
+       {
+        "id": "bedroom",
+        "name": "Bedroom"
+       }
+      ]
+     }
+    ]
+   }
   },
   {
    "id": "home_assistant",
    "name": "Home Assistant",
    "state": "connected",
    "detail": "Couchloom Bridge",
-   "fields": {}
+   "fields": {
+    "id": "home_assistant",
+    "name": "Home Assistant",
+    "fields": [
+     {
+      "key": "enabled",
+      "type": "bool",
+      "label": "Share with Home Assistant",
+      "value": true
+     }
+    ]
+   }
   },
   {
    "id": "airplay",
@@ -68,7 +133,8 @@
     "media_types": [
      "music_track",
      "music_album",
-     "music_playlist"
+     "music_playlist",
+     "music_search"
     ],
     "verified": true,
     "note": null,
@@ -159,5 +225,17 @@
    "codec": "Opus",
    "drift": 0.012
   }
+ },
+ "connections.configure": {
+  "id": "music_assistant",
+  "name": "Music Assistant",
+  "state": "connected",
+  "detail": "Speaker: Kitchen"
+ },
+ "connections.import": {
+  "id": "music_assistant",
+  "name": "Music Assistant",
+  "state": "connected",
+  "detail": "Speaker: Living Room TV"
  }
 }
