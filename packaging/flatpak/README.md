@@ -219,7 +219,7 @@ folder, no devices beyond the GPU, no system bus.
 | `--share=network` | Phones connect to the receiver (TLS on 8771, every interface); the browser upstream on 127.0.0.1:8772, and TLS on 8773 only while the owner has set a reverse proxy on another computer; mDNS announcements; Bigscreen Bridge's loopback WebSocket; Music Assistant, Immich and Home Assistant; the media the direct player streams. Listening needs the host's network namespace. |
 | `--socket=wayland`, `--socket=fallback-x11`, `--share=ipc` | The TV app's window and mpv's video. X11 only where there is no Wayland. |
 | `--device=dri` | Qt Quick and mpv render on the GPU; mpv decodes with VA-API. |
-| `--socket=pulseaudio` | The direct player's sound (PipeWire's PulseAudio server). |
+| `--socket=pulseaudio` | The direct player's sound and a mirrored phone's, the latter through the runtime's own `libpulse-simple` (PipeWire's PulseAudio server). |
 | `--own-name=org.bigscreen.Cast` | The session-bus name Home Assistant's bridge and the suite use to reach Couchloom Cast. |
 | `--talk-name=org.bigscreen.Bridge` | Opening and controlling the TV apps, focus around decision surfaces, and starting Couchside and Stremio TV from the TV app. |
 | `--talk-name=org.bigscreen.Remote` | Couchloom Remote: CEC wake and input switch, volume, the allow-listed navigation keys. |
@@ -264,8 +264,8 @@ COUCHLOOM_CAST_FLATPAK_BUNDLE=OUT/couchloom-cast-dev-x86_64.flatpak \
 They install the bundle into a private user installation and check: `couchloom-castd
 --version`; the imports and the three plugins; Kirigami, KDE Bigscreen UI and layer-shell-qt
 loading offscreen; the receiver in fixture mode answering on its socket and over HTTP; the TV app
-running offscreen; the doctor inside and from the host; the bundled mpv playing a file; the web
-app, icons and licences inside; `appstreamcli validate` and `desktop-file-validate` on the
+running offscreen; the doctor inside and from the host; the bundled mpv playing a file and taking a mirrored screen's
+pictures; `couchloom-cast-connect` reaching the receiver; the web app, icons and licences inside; `appstreamcli validate` and `desktop-file-validate` on the
 installed metainfo and desktop entry.
 
 One of them runs the receiver's unit in your own `systemd --user`, because `flatpak run` talks to no
