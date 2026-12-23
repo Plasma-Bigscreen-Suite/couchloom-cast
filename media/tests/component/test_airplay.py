@@ -1,26 +1,36 @@
-"""The supervised AirPlay receiver: a stub ``uxplay`` on PATH, private settings, and the Avahi check
-against a fake Avahi on a private ``dbus-daemon`` standing in for the system bus."""
+"""The supervised AirPlay receiver: a stub ``uxplay`` on PATH that prints what a test tells it to,
+private settings, and the Avahi and screen saver calls against fakes on a private ``dbus-daemon``."""
 
 from __future__ import annotations
 
+import asyncio
 import json
+import logging
 import os
 import shutil
 
 import pytest
 from couchloom_integrations.testing import PrivateBus
-from dbus_next import Message
+from dbus_next import Message, MessageType
 from dbus_next.aio import MessageBus
 
-from couchloom_media.airplay import NOTES, Advertisement, UxPlayConnection, _decoders
+from couchloom_media.airplay import (
+    NOTES,
+    REASONS,
+    Advertisement,
+    ScreenSaver,
+    UxPlayConnection,
+    _decoders,
+    _output,
+)
 from couchloom_media.private import read_private_json, write_private_json
 
 
 class FakeAdvertisement:
     """Stands in for Avahi: names that are announced on the network."""
 
-    def __init__(self) -> None:
-        self.names: set[str] = set()
+    def __init__(self, *names: str) -> None:
+        self.names: set[str] = set(names)
         self.asked: list[str] = []
 
     async def announced(self, name: str) -> bool:
@@ -28,14 +38,49 @@ class FakeAdvertisement:
         return name in self.names
 
 
+class FakeScreenSaver:
+    def __init__(self) -> None:
+        self.calls: list[bool] = []
+
+    async def hold(self, on: bool) -> None:
+        self.calls.append(on)
+
+
+# Prints the lines of the file "say" in its working folder as they are added, like UxPlay's log.
 FAKE_UXPLAY = """\
 import json, os, sys, time
-with open(os.path.join(os.getcwd(), "argv.json"), "w") as f:
-    json.dump(sys.argv[1:], f)
+if sys.argv[1:] == ["-h"]:
+    sys.exit(print(os.environ.get("FAKE_HELP", "-n name\\n-hls [v]\\n-m [mac]\\n-pin[xxxx]\\n-pw [pwd]\\n"
+                                  "-ca [<fn>]\\n-nofreeze Do NOT")))
+with open(os.environ["UXPLAYRC"]) as f:
+    options = f.read()
+with open("runs", "a") as f:
+    f.write(json.dumps({"argv": sys.argv[1:], "options": options, "tty": sys.stdout.isatty()}) + "\\n")
 if os.environ.get("FAKE_UXPLAY_EXIT"):
     sys.exit(3)
-time.sleep(30)
+print(os.environ.get("FAKE_START", "Initialized server socket(s)"))
+done = 0
+while True:
+    try:
+        with open("say") as f:
+            lines = f.read().split("\\n")[:-1]
+    except FileNotFoundError:
+        lines = []
+    for line in lines[done:]:
+        if line == "!exit":
+            sys.exit(0)
+        print(line)
+    done = len(lines)
+    time.sleep(0.01)
 """
+
+CONNECT = (
+    "Accepted IPv4 client on socket 27, port 7101",
+    "connection request from Sample iPhone (iPhone99,9) with deviceID = 02:00:00:00:00:01",
+)
+MIRROR = "raop_rtp_mirror starting mirroring"
+MIRROR_END = "raop_rtp_mirror->running is no longer true"
+MUSIC = "start audio connection, format ALAC 44100/16/2"
 
 
 @pytest.fixture
@@ -43,167 +88,414 @@ def uxplay(stub_binary):
     return stub_binary("uxplay", FAKE_UXPLAY)
 
 
-def connection(tmp_path, uxplay, *, decoders=("avdec_h264", "avdec_aac"), ad=None, **options):
-    async def found() -> set[str]:
-        return set(decoders)
+@pytest.fixture
+async def make(tmp_path, uxplay):
+    """``make(**options)``: a connection in ``tmp_path``; closed at the end."""
+    made = []
 
-    return UxPlayConnection(
-        tmp_path / "config",
-        tmp_path / "state",
-        room_name=lambda: "Living room",
-        advertisement=ad or FakeAdvertisement(),
-        decoders=found,
-        which=lambda name: str(uxplay) if uxplay and name == "uxplay" else None,
-        settle=0.3,
-        **options,
-    )
+    def build(root=tmp_path, binary=uxplay, *, decoders=("avdec_h264", "avdec_aac"), ad=None, **options):
+        async def found():
+            return None if decoders is None else set(decoders)
+
+        options = {
+            "backoff": (0.05,),
+            "look": (0.02, 0.05),
+            "linger": 0.1,
+            "pause_after": 0.1,
+            "screen_saver": FakeScreenSaver(),
+            **options,
+        }
+        conn = UxPlayConnection(
+            root / "config",
+            root / "state",
+            advertisement=ad or FakeAdvertisement(),
+            decoders=found,
+            which=lambda name: str(binary) if binary and name == "uxplay" else None,
+            **options,
+        )
+        conn.folder = root / "state" / "airplay"
+        made.append(conn)
+        return conn
+
+    yield build
+    for conn in made:
+        await conn.close()
 
 
-def read_argv(root):
-    return json.loads((root / "state" / "airplay" / "argv.json").read_text())
+async def until(check, what="the condition"):
+    async with asyncio.timeout(10):
+        while not check():
+            await asyncio.sleep(0.01)
+    return check()
 
 
-async def test_off_until_turned_on(tmp_path, uxplay):
-    conn = connection(tmp_path, uxplay)
-    assert (await conn.status()).state == "off" and not conn.running
+def say(conn, *lines):
+    with open(conn.folder / "say", "a") as f:
+        f.write("".join(line + "\n" for line in lines))
+
+
+def runs(conn):
+    try:
+        return [json.loads(line) for line in (conn.folder / "runs").read_text().splitlines()]
+    except FileNotFoundError:
+        return []
+
+
+async def ready(conn):
+    await until(lambda: conn.airplay_state().running)
+
+
+async def test_off_until_turned_on(make):
+    conn = make()
+    assert (await conn.status()).state == "off" and not conn.running and not conn.bundled
     assert (await conn.test()).state == "off"
     form = conn.describe()
-    assert {f["key"] for f in form["fields"]} >= {"enabled", "name", "pin", "allow", "block", "takeover"}
-    assert not any(f["secret"] for f in form["fields"])
-    assert form["fields"][1]["value"] == "Living room"
+    assert [f["key"] for f in form["fields"] if f["secret"]] == ["password"]
+    assert {f["key"]: f["value"] for f in form["fields"]}["name"] == "Living room"
     assert any("7100–7102" in n for n in form["notes"]) and len(form["notes"]) == len(NOTES)
+    state = conn.airplay_state()
+    assert state.available and not state.running and state.reason is None and state.session is None
+    await conn.end_session()  # nothing runs: nothing is started
+    assert conn.proc is None
 
 
-async def test_reachable_only_when_really_advertised(tmp_path, uxplay):
-    ad = FakeAdvertisement()
-    ad.names.add("Living room")  # someone else already uses the room name
-    conn = connection(tmp_path, uxplay, ad=ad)
+async def test_reachable_only_when_really_advertised(make, tmp_path):
+    ad = FakeAdvertisement("Living room")  # someone else already uses the room name
+    conn = make(ad=ad)
     started = await conn.configure(
         {"enabled": "on", "allow": "aa:bb:cc:dd:ee:ff", "block": ["11:22:33:44:55:66"], "takeover": True}
     )
-    try:
-        assert conn.running and conn.name == "Living room 2"
-        assert started.state == "error" and "not visible" in started.detail
-        argv = read_argv(tmp_path)
-        assert argv[:6] == ["-n", "Living room 2", "-nh", "-p", "7100", "-fs"]
-        assert "-pin" in argv and argv[argv.index("-reg") + 1].endswith("airplay/registered")
-        assert argv[argv.index("-allow") + 1] == "AA:BB:CC:DD:EE:FF" and "-restrict" in argv
-        assert argv[argv.index("-block") + 1] == "11:22:33:44:55:66" and "-nohold" in argv
-        ad.names.add("Living room 2")
-        status = await conn.status()
-        assert status.state == "connected" and status.detail == "Visible as Living room 2"
-        proc = conn.proc
-        assert (await conn.start()) == status and conn.proc is proc  # already running: not started twice
-        assert (tmp_path / "config" / "media" / "airplay.json").stat().st_mode & 0o777 == 0o600
-        assert (tmp_path / "state" / "airplay").stat().st_mode & 0o777 == 0o700
-        described = conn.describe()
-        assert described["fields"][4]["value"] == ["AA:BB:CC:DD:EE:FF"]
-    finally:
-        off = await conn.disconnect()
-    assert off.state == "off" and not conn.running
-    assert read_private_json(tmp_path / "config" / "media" / "airplay.json")["enabled"] is False
+    assert started.state == "error" and started.detail == REASONS["starting"]
+    await until(lambda: conn.reason == "not_visible")
+    assert conn.name == "Living room 2" and (await conn.status()).detail == REASONS["not_visible"]
+    run = runs(conn)[0]
+    argv = run["argv"]
+    assert argv[:6] == ["-n", "Living room 2", "-nh", "-p", "7100", "-fs"] and run["tty"]
+    assert "-hls" in argv and "-nofreeze" in argv and run["options"] == ""
+    assert "-pin" in argv and argv[argv.index("-reg") + 1].endswith("airplay/registered")
+    assert argv[argv.index("-allow") + 1] == "AA:BB:CC:DD:EE:FF" and "-restrict" in argv
+    assert argv[argv.index("-block") + 1] == "11:22:33:44:55:66" and "-nohold" in argv
+    ad.names.add("Living room 2")
+    await until(lambda: conn.visible)
+    status = await conn.status()
+    assert status.state == "connected" and status.detail == "Visible as Living room 2"
+    assert conn.airplay_state().visible and conn.airplay_state().reason is None
+    proc = conn.proc
+    assert (await conn.start()) == status and conn.proc is proc  # already running: not started twice
+    assert (await conn.configure({"enabled": True})) == status and conn.proc is proc  # nothing changed
+    assert (tmp_path / "config" / "media" / "airplay.json").stat().st_mode & 0o777 == 0o600
+    assert conn.folder.stat().st_mode & 0o777 == 0o700
+    ad.names.clear()
+    await until(lambda: conn.reason == "not_visible")
+    off = await conn.disconnect()
+    assert off.state == "off" and not conn.running and proc.returncode is not None
+    assert read_private_json(conn.path)["enabled"] is False
 
 
-async def test_names_taken_up_to_nine_times(tmp_path, uxplay):
-    ad = FakeAdvertisement()
-    ad.names.update({"Den", *(f"Den {n}" for n in range(2, 10))})
-    conn = connection(tmp_path, uxplay, ad=ad)
+async def test_the_identity_stays_and_the_password_is_not_in_argv(make, monkeypatch):
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-test")
+    conn = make()
+    refused = await conn.configure({"enabled": True, "access": "password"})
+    assert refused.detail in (REASONS["starting"], REASONS["password_missing"])
+    await until(lambda: conn.reason == "password_missing")
+    assert not runs(conn) and not conn.password_set()
+    assert (await conn.configure({"password": "two words"})).detail.startswith("Use 6 to 64")
+    await conn.configure({"password": "Sofa-12!"})
+    await ready(conn)
+    first = runs(conn)[0]
+    assert first["options"] == "pw Sofa-12!\n" and "Sofa-12!" not in str(first["argv"])
+    assert (conn.folder / "options").stat().st_mode & 0o777 == 0o600 and conn.password_set()
+    assert "-pin" not in first["argv"] and "waylandsink" in first["argv"]
+    assert "Sofa-12!" not in str(conn.describe())
+    await conn.configure({"access": "anyone"})
+    await until(lambda: len(runs(conn)) == 2)
+    second = runs(conn)[1]
+    mac = second["argv"][second["argv"].index("-m") + 1]
+    assert mac == first["argv"][first["argv"].index("-m") + 1] and int(mac[:2], 16) & 3 == 2
+    assert second["options"] == "" and "-pin" not in second["argv"]
+    assert (await conn.configure({"access": "everyone"})).detail == "Choose anyone, pin or password"
+
+
+async def test_an_older_uxplay_gets_only_the_options_it_knows(make, monkeypatch):
+    monkeypatch.setenv("FAKE_HELP", "-n name\n-pin use a pin\n")
+    conn = make()
+    await conn.configure({"enabled": True, "remember": "0"})
+    await ready(conn)
+    argv = runs(conn)[0]["argv"]
+    assert "-pin" in argv and not {"-reg", "-hls", "-nofreeze", "-m", "-ca"} & set(argv)
+    await conn.configure({"access": "password", "password": "secret-1"})
+    await until(lambda: conn.reason == "access_unsupported")
+
+
+async def test_names(make, tmp_path):
+    ad = FakeAdvertisement("Den", *(f"Den {n}" for n in range(2, 10)))
+    conn = make(ad=ad)
     assert await conn.unique_name("Den") == "Den 9"  # gives up after nine tries
     assert ad.asked == ["Den", *(f"Den {n}" for n in range(2, 9))]
+    room = ["--Sofa"]
+    named = make(tmp_path / "b", room_name=lambda: room[0])
+    await named.configure({"enabled": True})
+    await ready(named)
+    assert named.name == "Sofa"  # a leading dash would be read as an option
+    room[0] = "Sof"
+    await named.configure({"enabled": True})  # the TV was renamed: started again under the new name
+    await until(lambda: len(runs(named)) == 2)
+    assert named.name == "Sof"
 
 
-async def test_refusals(tmp_path, uxplay, monkeypatch):
-    missing = connection(tmp_path / "a", None)
+async def test_refusals(make, tmp_path):
+    missing = make(tmp_path / "a", None)
     refused = await missing.configure({"enabled": True})
     assert refused.state == "unsupported" and refused.detail == "UxPlay is not installed on this TV"
-    assert (await missing.status()).state == "unsupported"
-    no_codecs = connection(tmp_path / "b", uxplay, decoders=("autovideosink", "avdec_h264"))
-    refused = await no_codecs.configure({"enabled": True})
+    await until(lambda: missing.airplay_state().reason == "not_installed")
+    assert not missing.airplay_state().available
+    no_codecs = make(tmp_path / "b", decoders=("avdec_h264",))
+    await no_codecs.configure({"enabled": True})
+    await until(lambda: no_codecs.reason == "codecs")
+    refused = await no_codecs.status()
     assert refused.state == "unsupported" and "decoders" in refused.detail and not no_codecs.running
-    assert (await no_codecs.status()).detail == refused.detail  # the reason is kept
-    conn = connection(tmp_path / "c", uxplay)
+    conn = make(tmp_path / "c", decoders=None)  # nothing known about the decoders: tried anyway
     assert (await conn.configure({"name": "x" * 60})).state == "error"
     assert (await conn.configure({"name": "Den\nTV"})).state == "error"
     assert (await conn.configure({"allow": "not-a-device"})).state == "error"
     assert (await conn.configure({"block": [7]})).state == "error"
-    monkeypatch.setenv("FAKE_UXPLAY_EXIT", "1")
-    crashed = await conn.configure({"enabled": True, "pin": False, "name": "Den"})
-    assert crashed.state == "error" and crashed.detail == "UxPlay stopped (exit 3)"
-    argv = read_argv(tmp_path / "c")
-    assert "-pin" not in argv and "-reg" not in argv and argv[1] == "Den"
-    configured = connection(tmp_path / "d", uxplay)
-    os.makedirs(tmp_path / "d" / "config" / "media", mode=0o700)
-    await configured.configure({"enabled": False})
-    data = read_private_json(configured.path)
-    data["binary"] = str(tmp_path / "nowhere")
-    write_private_json(configured.path, {**data, "enabled": True})
+    await conn.configure({"name": "Den", "enabled": True})
+    await ready(conn)
+    assert runs(conn)[0]["argv"][1] == "Den"
+    configured = make(tmp_path / "d")
+    write_private_json(configured.path, {"binary": str(tmp_path / "nowhere"), "enabled": True})
     assert configured.binary() is None and (await configured.status()).state == "unsupported"
-    data["binary"] = str(uxplay)
-    write_private_json(configured.path, {**data, "enabled": True})
-    assert configured.binary() == str(uxplay)
-    assert (await configured.status()).detail == "Not running"
 
 
-async def test_code_without_remembering_and_names(tmp_path, uxplay):
-    conn = connection(tmp_path, uxplay)
-    try:
-        await conn.configure(
-            {"enabled": "yes", "remember": "0", "name": "  ", "allow": "", "takeover": "off"}
-        )
-        argv = read_argv(tmp_path)
-        assert "-pin" in argv and "-reg" not in argv and "-restrict" not in argv and "-nohold" not in argv
-        assert conn.name == "Living room" and conn.settings()["name"] is None
-    finally:
-        await conn.stop()
+async def test_a_binary_that_cannot_start(make, tmp_path):
+    broken = tmp_path / "not-a-program"
+    broken.write_text("")
+    conn = make()
+    write_private_json(conn.path, {"binary": str(broken), "enabled": True})
+    assert conn.binary() == str(broken) and (await conn.status()).detail == "Not running"
+    await conn.start()
+    await until(lambda: conn.reason == "stopped")
+    assert (await conn.status()).detail == REASONS["stopped"]
 
 
-async def test_a_stubborn_receiver_is_killed(tmp_path):
-    # A shell stub ignores SIGTERM from its first instruction, long before the settle time is over.
-    stubborn = tmp_path / "uxplay-stubborn"
-    stubborn.write_text("#!/bin/sh\ntrap '' TERM\nexec sleep 30\n")
-    stubborn.chmod(0o700)
-    conn = connection(tmp_path, stubborn, stop_timeout=0.2)
+async def test_an_unwritable_folder_is_reported(make, tmp_path):
+    (tmp_path / "state").mkdir()
+    (tmp_path / "state" / "airplay").write_text("in the way")
+    conn = make()
     await conn.configure({"enabled": True})
-    proc = conn.proc
-    assert conn.running
-    await conn.stop()
+    await until(lambda: conn.reason == "stopped")
+
+
+async def test_it_is_started_again_after_growing_pauses(make, monkeypatch):
+    monkeypatch.setenv("FAKE_UXPLAY_EXIT", "1")
+    conn = make(backoff=(0.01, 0.01, 30.0))
+    await conn.configure({"enabled": True})
+    await until(lambda: len(runs(conn)) == 3)
+    await until(lambda: conn.proc.returncode == 3)
+    await asyncio.sleep(0.2)
+    assert len(runs(conn)) == 3 and conn.reason == "stopped"  # now it waits
+    monkeypatch.delenv("FAKE_UXPLAY_EXIT")
+    await conn.end_session()  # a restart does not wait
+    await ready(conn)
+    steady = make(steady=0.0, backoff=(0.01, 30.0))  # long enough counts as a good run
+    monkeypatch.setenv("FAKE_UXPLAY_EXIT", "1")
+    await steady.configure({"enabled": False})
+    await steady.configure({"enabled": True})
+    await until(lambda: len(runs(steady)) >= 7)
+
+
+@pytest.mark.parametrize(
+    ("line", "reason"),
+    [("*** ERROR: Error initialising socket 98", "port_in_use"), ("No DNS-SD Server found", "no_mdns")],
+)
+async def test_a_program_that_runs_but_is_of_no_use_is_stopped(make, monkeypatch, line, reason):
+    monkeypatch.setenv("FAKE_START", line)
+    conn = make(backoff=(30.0,))
+    await conn.configure({"enabled": True})
+    await until(lambda: conn.reason == reason)
+    assert not conn.running and (await conn.status()).detail == REASONS[reason]
+
+
+async def test_mirroring_a_video_and_the_end(make, caplog):
+    caplog.set_level(logging.INFO)
+    saver = FakeScreenSaver()
+    conn = make(screen_saver=saver)
+    states = []
+    stop_listening = conn.subscribe(states.append)
+    await conn.configure({"enabled": True})
+    await ready(conn)
+    say(conn, CONNECT[0], '*** CLIENT MUST NOW ENTER PIN = "0420" AS AIRPLAY PASSWORD')
+    await until(lambda: conn.airplay_state().pin == "0420")
+    say(conn, CONNECT[1], MIRROR)
+    session = await until(lambda: conn.airplay_state().session)
+    assert (session.kind, session.device, session.paused) == ("screen", "Sample iPhone", False)
+    assert conn.airplay_state().pin is None
+    # from mirroring to an app's video: one session, not an end and a new start
+    say(conn, MIRROR_END)
+    say(conn, "on_video_play: location = http://localhost/master.m3u8", "on_video_rate = 0.0")
+    video = await until(lambda: (s := conn.airplay_state().session) and s.paused and s)
+    assert video.kind == "video" and video.session_id == session.session_id
+    say(conn, "on_video_stop")  # still connected, nothing shown: over after a moment
+    await until(lambda: conn.airplay_state().session is None)
+    say(conn, MIRROR)
+    again = await until(lambda: conn.airplay_state().session)
+    assert again.session_id != session.session_id and again.device == "Sample iPhone"
+    say(conn, "Connection closed on socket 27")
+    await until(lambda: conn.airplay_state().session is None)
+    assert None not in [s.session and s.session.kind for s in states if s.session] and saver.calls == [
+        True,
+        False,
+        True,
+        False,
+    ]
+    assert states == [s for i, s in enumerate(states) if i == 0 or s != states[i - 1]]
+    stop_listening()
+    assert "Sample iPhone" not in caplog.text and "0420" not in caplog.text
+
+
+async def test_music_with_cover_position_and_pause(make):
+    conn = make(pause_after=0.5)
+    await conn.configure({"enabled": True})
+    await ready(conn)
+    cover = conn.folder / "cover"
+    cover.write_bytes(b"\xff\xd8\xffpicture")
+    say(
+        conn,
+        *CONNECT,
+        MUSIC,
+        "=Audio Metadata=",
+        "Title: North Light",
+        "Artist: Sample",
+        "",
+        "coverart size 9",
+    )
+    say(conn, "audio progress (min:sec):   1:10; remaining:   3:10; track length 4:20")
+    song = await until(lambda: (s := conn.airplay_state().session) and s.position and s)
+    assert (song.kind, song.title, song.artist) == ("audio", "North Light", "Sample")
+    assert song.artwork == b"\xff\xd8\xffpicture" and (song.position, song.duration) == (70.0, 260.0)
+    say(conn, "audio progress (min:sec):   1:11; remaining:   3:09; track length 4:20")
+    await until(lambda: conn.airplay_state().session.position == 71.0)
+    assert not conn.airplay_state().session.paused
+    await until(lambda: conn.airplay_state().session.paused)  # no more positions
+    say(conn, "audio progress (min:sec):   1:12; remaining:   3:08; track length 4:20")
+    await until(lambda: not conn.airplay_state().session.paused)
+    cover.write_bytes(b"<svg>")
+    say(conn, "coverart size 5")
+    await until(lambda: conn.airplay_state().session.artwork is None)
+    assert conn.screen_saver.calls == []  # music does not keep the screen on
+    # it stops in the middle: the session is over, nothing is left behind
+    say(conn, "!exit")
+    await until(lambda: conn.airplay_state().session is None)
+    await until(lambda: not cover.exists())
+
+
+async def test_ending_a_session_restarts_it(make):
+    conn = make()
+    await conn.configure({"enabled": True})
+    await ready(conn)
+    say(conn, *CONNECT, MIRROR)
+    await until(lambda: conn.airplay_state().session)
+    (conn.folder / "say").unlink()
+    say(conn, MIRROR_END)
+    old = conn.proc
+    await conn.end_session()
+    assert old.returncode is not None and conn.airplay_state().session is None
+    await ready(conn)
+    assert len(runs(conn)) == 2 and conn.proc is not old
+
+
+async def test_a_stubborn_receiver_is_killed(make, tmp_path):
+    # A shell stub ignores SIGTERM from its first instruction.
+    stubborn = tmp_path / "uxplay-stubborn"
+    stubborn.write_text("#!/bin/sh\n[ \"$1\" = -h ] && exit\ntrap '' TERM\necho ready\nexec sleep 30\n")
+    stubborn.chmod(0o700)
+    conn = make(binary=stubborn, stop_timeout=0.2)
+    await conn.configure({"enabled": True})
+    proc = await until(lambda: conn.proc)
+    await asyncio.sleep(0.2)
+    await conn.close()
     assert proc.returncode == -9 and conn.proc is None
-    await conn.stop()  # nothing left to stop
+    await conn.close()  # nothing left to stop
 
 
-def test_loose_or_broken_settings_are_ignored(tmp_path, uxplay):
-    conn = connection(tmp_path, uxplay)
-    write_private_json(conn.path, {"enabled": True, "port": "7100", "allow": ["bad", "AA:BB:CC:DD:EE:FF"]})
+def test_loose_or_broken_settings_are_ignored(tmp_path):
+    conn = UxPlayConnection(tmp_path / "config", tmp_path / "state")
+    write_private_json(
+        conn.path,
+        {"enabled": True, "port": "7100", "allow": ["bad", "AA:BB:CC:DD:EE:FF"], "pin": False, "mac": "x"},
+    )
     settings = conn.settings()
     assert settings["enabled"] and settings["port"] == 7100 and settings["allow"] == ["AA:BB:CC:DD:EE:FF"]
+    assert settings["access"] == "anyone" and settings["mac"] is None  # a file from before the choice
     os.chmod(conn.path, 0o644)
     assert conn.settings()["enabled"] is False  # others could have changed it: not trusted
     conn.path.write_text("{oops")
     os.chmod(conn.path, 0o600)
-    assert conn.settings()["enabled"] is False
+    assert conn.settings()["enabled"] is False and conn.settings()["access"] == "pin"
 
 
-async def test_uxplay_found_on_path(tmp_path, uxplay, monkeypatch):
+def test_uxplay_found_on_path(tmp_path, uxplay, monkeypatch):
     monkeypatch.setenv("PATH", f"{uxplay.parent}{os.pathsep}{os.environ['PATH']}")
     conn = UxPlayConnection(tmp_path / "config", tmp_path / "state")
     assert conn.binary() == str(uxplay) and conn.room_name() == "Living room"
-    assert isinstance(conn.advertisement, Advertisement)
+    assert isinstance(conn.advertisement, Advertisement) and isinstance(conn.screen_saver, ScreenSaver)
     monkeypatch.setenv("PATH", str(tmp_path / "empty"))
     assert conn.binary() is None
 
 
 async def test_decoder_probe(stub_binary):
-    probe = stub_binary(
+    inspect = stub_binary(
+        "gst-inspect",
+        "import sys\nassert sys.argv[1] == '--exists'\n"
+        "sys.exit(sys.argv[2] not in ('avdec_h264', 'avdec_aac'))\n",
+    )
+    assert await _decoders(str(inspect)) == {"avdec_h264", "avdec_aac"}
+    nowhere = str(inspect.parent / "missing")
+    binding = stub_binary(
         "python-probe",
         "import sys\nassert sys.argv[1:3] == ['-I', '-c'] and 'Gst.ElementFactory.find' in sys.argv[3]\n"
-        "print('avdec_h264 avdec_aac autovideosink')\n",
+        "print('checked avdec_h264 avdec_aac')\n",
     )
-    assert await _decoders(str(probe)) == {"avdec_h264", "avdec_aac", "autovideosink"}
-    assert await _decoders(str(probe.parent / "missing-python")) == set()
-    failing = stub_binary(
-        "python-without-gi", "import sys\nprint('Traceback', file=sys.stderr)\nsys.exit(1)\n"
-    )
-    assert await _decoders(str(failing)) == set()
+    assert await _decoders(nowhere, str(binding)) == {"avdec_h264", "avdec_aac"}
+    assert await _decoders(nowhere, nowhere) is None
+    failing = stub_binary("python-without-gi", "import sys\nsys.exit(1)\n")
+    assert await _decoders(nowhere, str(failing)) is None
+
+
+async def test_a_command_that_hangs_is_given_up(monkeypatch, stub_binary):
+    slow = stub_binary("slow", "import time\ntime.sleep(60)\n")
+    real = asyncio.wait_for
+    monkeypatch.setattr(asyncio, "wait_for", lambda awaitable, _: real(awaitable, 0.1))
+    assert await _output(str(slow)) is None
+
+
+async def test_the_screen_stays_on_while_a_picture_shows(need, monkeypatch):
+    need(PrivateBus.available() and shutil.which("dbus-daemon") is not None, "needs dbus-daemon")
+    monkeypatch.setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent/bus")
+    saver = ScreenSaver()
+    await saver.hold(True)  # no session bus: nothing to hold, nothing raised
+    assert saver.bus is None or not saver.bus.connected
+    saver = ScreenSaver()
+    held: list[str] = []
+    with PrivateBus() as bus:
+        monkeypatch.setenv("DBUS_SESSION_BUS_ADDRESS", bus.address)
+        service = await MessageBus(bus_address=bus.address).connect()
+        await service.request_name("org.freedesktop.ScreenSaver")
+
+        def handler(message: Message):
+            if message.message_type is MessageType.METHOD_CALL and message.member == "Inhibit":
+                held.append(message.sender)
+                return Message.new_method_return(message, "u", [7])
+            return None
+
+        service.add_message_handler(handler)
+        await saver.hold(True)
+        await saver.hold(True)
+        assert len(held) == 1 and saver.bus.unique_name == held[0]
+        await saver.hold(False)
+        await saver.hold(False)
+        assert saver.bus is None
+        service.disconnect()
 
 
 # -- the Avahi check on a private bus ------------------------------------------------------------
