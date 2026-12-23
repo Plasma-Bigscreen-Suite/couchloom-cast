@@ -1,0 +1,81 @@
+{
+ "_comment": "POST /api/v1/resolve: a Disney+ page whose title has no exact match in Stremio TV's catalog: the problem plus the choices that really exist (catalog titles of a similar name, to confirm, and the page in the TV's browser).",
+ "_schema": "resolved",
+ "value": {
+  "preview_id": "pv-7c6d5e4f3a2b41c0b9a8",
+  "candidates": [
+   {
+    "media": {
+     "type": "series",
+     "ref": {
+      "imdb_id": "tt9900002"
+     },
+     "title": "Alpine Light Stories",
+     "subtitle": "2023 · Documentary",
+     "source": "Stremio TV · search for Alpine Light",
+     "artwork": null,
+     "duration": null,
+     "live": false
+    },
+    "start_time": null,
+    "start_time_source": null,
+    "players": [
+     {
+      "id": "stremio",
+      "name": "Stremio TV",
+      "verified": true,
+      "default": true,
+      "note": null
+     }
+    ],
+    "actions": [
+     "play_now",
+     "queue"
+    ],
+    "notes": [
+     "Matched by title only; check it is the right one"
+    ]
+   },
+   {
+    "media": {
+     "type": "webpage",
+     "ref": {
+      "url": "https://www.disneyplus.com/movies/alpine-light/1a2b3c4d5e6f"
+     },
+     "title": "Alpine Light",
+     "subtitle": "www.disneyplus.com",
+     "source": "Disney+ page",
+     "artwork": null,
+     "duration": null,
+     "live": false
+    },
+    "start_time": null,
+    "start_time_source": null,
+    "players": [
+     {
+      "id": "browser",
+      "name": "Web browser",
+      "verified": false,
+      "default": true,
+      "note": "Opens the page only; the TV cannot confirm playback"
+     }
+    ],
+    "actions": [
+     "play_now",
+     "queue"
+    ],
+    "notes": [
+     "The TV can only open this page; playback is not verified"
+    ]
+   }
+  ],
+  "ambiguous": true,
+  "problem": {
+   "code": "no_match",
+   "message": "Stremio TV has no exact match for Alpine Light (2025)",
+   "alternatives": [
+    "find_in_stremio"
+   ]
+  }
+ }
+}
