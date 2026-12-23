@@ -99,7 +99,7 @@ def test_packets_are_played_and_timed(bench):
     assert b.player.state == "off"
     b.feed(3)
     until(lambda: b.states == ["playing"])
-    assert b.outputs[0].written == [960] * 3
+    assert b.outputs[0].written == [round(Level.START * RATE) + 960, 960, 960]  # a head start, then the sound
     assert [timestamp for timestamp, _ in b.heard] == [0, 1, 2]
     # heard when the first sample of the packet plays: what is buffered, less the packet itself
     assert all(0.0 < ahead <= 0.0401 for _, ahead in b.heard)
@@ -108,19 +108,23 @@ def test_packets_are_played_and_timed(bench):
     assert b.states == ["playing"]  # the end of the session is not a change of the sound
 
 
-def test_the_buffer_neither_fills_nor_runs_dry(bench):
+def test_what_the_level_asks_for_is_done(bench, caplog):
+    caplog.set_level("INFO")
     b = bench()
-    b.feed(Level.SETTLE + 1)
-    b.outputs[0].buffered = 0.10
-    b.feed(40)
-    assert b.outputs[0].written[-1] == 957
-    b.outputs[0].buffered = 0.03
-    b.feed(60)
-    assert b.outputs[0].written[-1] == 963
-    b.outputs[0].buffered = 0.4
-    before = b.player.skipped
     b.feed(1)
-    assert b.player.skipped == before + 1  # far too late: left out
+    plans = [(0.02, 0), (0.0, -1), None, (0.0, 1)]
+    seen = []
+
+    def plan(latency, waiting, now, seconds):
+        seen.append((latency, waiting, seconds))
+        return plans[len(seen) - 1]
+
+    b.player.level.plan = plan
+    b.feed(4)
+    assert b.outputs[0].written[1:] == [1920, 959, 961]  # silence and sound, shorter, longer
+    assert b.player.skipped == 1 and seen == [(0.06, 0.0, 0.02)] * 4
+    b.player.close()
+    assert "ran out 0 time(s), 1 packet(s) left out" in caplog.text
 
 
 def test_a_slow_output_never_keeps_more_than_half_a_second(bench):
@@ -235,7 +239,7 @@ def test_a_stream_on_the_default_output(monkeypatch):
     assert server is None and device is None  # the session's server, the default output
     assert name == b"Couchloom Cast" and stream == b"Screen mirroring" and direction == PulseOutput.PLAYBACK
     assert (spec._obj.format, spec._obj.rate, spec._obj.channels) == (PulseOutput.S16LE, RATE, 2)
-    assert attr._obj.tlength == attr._obj.prebuf == 11520  # 60 ms
+    assert attr._obj.tlength == 48000 and attr._obj.prebuf == attr._obj.minreq == 1920  # 250 and 10 ms
     output.write(b"1234")
     assert lib.calls[1] == ("write", (42, b"1234", 4, None))
     assert output.latency() == pytest.approx(0.06)
