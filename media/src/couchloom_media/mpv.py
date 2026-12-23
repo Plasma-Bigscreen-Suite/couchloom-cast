@@ -192,6 +192,8 @@ class MpvProcess:
                     future = self._pending.pop(message["request_id"])
                     if not future.done():
                         future.set_result(message)
+                        # The one who asked goes first: news that follows in the socket is newer.
+                        await asyncio.sleep(0)
                 elif "event" in message:
                     self.on_event(message)
         finally:
@@ -251,7 +253,11 @@ def _utc_now() -> datetime:
 
 
 class DirectPlayer:
-    """Loads one item at a time into mpv and turns its properties into ``PlaybackState``."""
+    """Loads one item at a time into mpv and turns its properties into ``PlaybackState``.
+
+    mpv sends each property on its own, the position before the duration. An item is therefore
+    ``opening`` until mpv has opened it and answered how long it is and whether it can seek
+    (``_file_opened``): a sender never sees it playing as a live stream without seeking first."""
 
     def __init__(
         self,
@@ -271,6 +277,7 @@ class DirectPlayer:
         self.status = "ended"
         self.problem: Problem | None = None
         self.listeners: list[Callable[[PlaybackState | None], None]] = []
+        self._opened: asyncio.Task | None = None
         process.on_event = self._event
         process.on_exit = self._exit
 
@@ -286,9 +293,7 @@ class DirectPlayer:
             if self.item_key and self.props.get("path") == self.loaded_path:
                 if self.props.get("eof-reached"):
                     self.status = "ended"
-                elif (
-                    self.status in ("opening", "playing", "paused") and self.props.get("time-pos") is not None
-                ):
+                elif self.status in ("playing", "paused") and self.props.get("time-pos") is not None:
                     self.status = "paused" if self.props.get("pause") else "playing"
         elif kind == "end-file" and self.item_key:
             reason = event.get("reason")
@@ -298,10 +303,26 @@ class DirectPlayer:
             elif reason == "eof":
                 self.status = "ended"
         elif kind == "file-loaded" and self.item_key and self.status == "opening":
-            self.status = "paused" if self.props.get("pause") else "playing"
+            self._opened = asyncio.create_task(self._file_opened())
+            return
         else:
             return
         self._emit()
+
+    async def _file_opened(self) -> None:
+        """Ask for what an item is announced with, then announce it."""
+        for name in ("duration", "seekable"):
+            try:
+                self.props[name] = await self.process.command("get_property", name)
+            except MpvError as exc:
+                if str(exc) != "property unavailable":
+                    return  # mpv went away: ``_exit`` reports it
+                self.props[name] = None  # a live stream has no duration
+            except TimeoutError:
+                pass  # a busy mpv: what it announced so far stands
+        if self.status == "opening":
+            self.status = "paused" if self.props.get("pause") else "playing"
+            self._emit()
 
     def _exit(self, code: int | None) -> None:
         if self.item_key and self.status not in ("ended", "failed"):
@@ -327,10 +348,12 @@ class DirectPlayer:
         )
         await self.process.command("set_property", "force-media-title", title or "")
         await self.process.command("set_property", "pause", False)
+        if self._opened is not None:
+            self._opened.cancel()  # it asks about the item before
         self.item_key, self.loaded_path, self.title, self.live_hint = item_key, location, title, live
         self.status, self.problem = "opening", None
-        self.props.pop("eof-reached", None)
-        self.props.pop("time-pos", None)
+        for name in ("eof-reached", "time-pos", "duration", "seekable"):
+            self.props.pop(name, None)
         await self.process.command("loadfile", location, "replace")
         self._emit()
 

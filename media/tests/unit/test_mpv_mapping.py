@@ -14,10 +14,12 @@ from couchloom_media.mpv import ARGS, DirectPlayer, MpvError, MpvProcess, _probl
 
 
 class FakeProcess:
-    """Records commands; the test plays mpv's part by calling ``on_event`` / ``on_exit``."""
+    """Records commands; the test plays mpv's part by calling ``on_event`` / ``on_exit`` and by
+    filling ``facts``, mpv's answers to ``get_property`` (an exception is raised)."""
 
     def __init__(self) -> None:
         self.commands: list[tuple] = []
+        self.facts: dict = {}
         self.starts = 0
         self.on_event = self.on_exit = None
 
@@ -25,6 +27,12 @@ class FakeProcess:
         self.starts += 1
 
     async def command(self, *args, timeout: float = 5.0):
+        if args[0] == "get_property":
+            await asyncio.sleep(0)  # mpv's answer takes a moment
+            answer = self.facts.get(args[1], MpvError("property unavailable"))
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
         self.commands.append(args)
 
 
@@ -38,6 +46,13 @@ def player() -> tuple[DirectPlayer, FakeProcess, list]:
 
 def change(direct: DirectPlayer, name: str, value) -> None:
     direct._event({"event": "property-change", "name": name, "data": value})
+
+
+async def opened(direct: DirectPlayer, **facts) -> None:
+    """mpv opened the file: it says so, and answers what it knows about it."""
+    direct.process.facts = facts
+    direct._event({"event": "file-loaded"})
+    await direct._opened
 
 
 async def test_load_sets_proxy_start_title_and_unpauses():
@@ -71,8 +86,9 @@ async def test_playing_paused_ended_from_properties():
     assert direct.status == "opening"
     change(direct, "path", "https://cast.home.example/alpine.mp4")
     change(direct, "seekable", True)
-    assert direct.status == "opening"  # no position yet
     change(direct, "time-pos", 12.5)
+    assert direct.status == "opening"  # mpv has not said that it opened the file
+    await opened(direct, duration=2707.0, seekable=True)
     state = direct.state()
     assert state.status == "playing" and state.position == 12.5 and state.position_at == "now"
     assert state.rate == 1.0 and state.capabilities == ("play", "pause", "stop", "seek") and not state.live
@@ -94,7 +110,7 @@ async def test_file_loaded_and_end_file_events():
     direct._event({"event": "end-file", "reason": "eof"})
     assert states == []
     await direct.load("https://cast.home.example/alpine.mp4", item_key="k1")
-    direct._event({"event": "file-loaded"})
+    await opened(direct)
     assert direct.status == "playing"
     direct._event({"event": "end-file", "reason": "stop"})
     assert direct.status == "playing"  # a replaced or stopped file is not an ending of ours
@@ -102,7 +118,7 @@ async def test_file_loaded_and_end_file_events():
     assert direct.status == "ended"
     await direct.load("https://cast.home.example/alpine.mp4", item_key="k2")
     change(direct, "pause", True)
-    direct._event({"event": "file-loaded"})
+    await opened(direct)
     assert direct.status == "paused"
     direct._event({"event": "end-file", "reason": "error", "file_error": "HTTP error 403 Forbidden"})
     assert direct.status == "failed" and direct.state().problem.code == "expired"
@@ -111,12 +127,68 @@ async def test_file_loaded_and_end_file_events():
     assert len(states) == count
 
 
+async def test_playing_is_announced_only_with_its_duration_and_seeking():
+    """mpv sends each property on its own, the position before the duration."""
+    direct, process, states = player()
+    url = "https://cast.home.example/alpine.mp4"
+    await direct.load(url, item_key="k1")
+    process.facts = {"duration": 2707.0, "seekable": True}
+    direct._event({"event": "file-loaded"})
+    change(direct, "path", url)
+    change(direct, "time-pos", 12.0)
+    assert {s.status for s in states} == {"opening"}
+    await direct._opened
+    change(direct, "duration", 2707.0)
+    change(direct, "seekable", True)
+    playing = [s for s in states if s.status == "playing"]
+    assert playing and all(s.duration == 2707.0 and "seek" in s.capabilities for s in playing)
+    assert not any(s.live for s in states)
+
+
+async def test_the_next_item_does_not_show_the_facts_of_the_one_before():
+    direct, _process, states = player()
+    await direct.load("https://cast.home.example/alpine.mp4", item_key="k1")
+    await opened(direct, duration=2707.0, seekable=True)
+    await direct.load("https://cast.home.example/short.mp4", item_key="k2")
+    assert states[-1].item_key == "k2" and states[-1].duration is None
+    direct._event({"event": "file-loaded"})
+    waiting = direct._opened
+    await direct.load("https://cast.home.example/other.mp4", item_key="k3")  # before mpv answered
+    await asyncio.wait([waiting])
+    assert waiting.cancelled() and direct.status == "opening"
+    await opened(direct, duration=60.0, seekable=True)
+    assert direct.state().duration == 60.0 and direct.status == "playing"
+
+
+async def test_an_item_that_ends_while_mpv_answers_stays_ended():
+    direct, process, _states = player()
+    await direct.load("https://cast.home.example/alpine.mp4", item_key="k1")
+    process.facts = {"duration": 0.1, "seekable": True}
+    direct._event({"event": "file-loaded"})
+    direct._event({"event": "end-file", "reason": "eof"})
+    await direct._opened
+    assert direct.status == "ended"
+
+
+async def test_mpv_that_goes_away_or_does_not_answer_about_the_file():
+    direct, _process, _states = player()
+    await direct.load("https://cast.home.example/alpine.mp4", item_key="k1")
+    await opened(direct, duration=MpvError("mpv closed its control socket"))
+    assert direct.status == "opening"  # never "playing": its exit is reported next
+    direct._exit(9)
+    assert direct.status == "failed"
+    await direct.load("https://cast.home.example/alpine.mp4", item_key="k2")
+    change(direct, "duration", 2707.0)
+    await opened(direct, duration=TimeoutError(), seekable=True)
+    assert direct.status == "playing" and direct.state().duration == 2707.0  # what mpv announced
+
+
 async def test_live_and_volume_mapping():
     direct, _process, _states = player()
     await direct.load("https://cast.home.example/live.m3u8", item_key="k1")
     change(direct, "path", "https://cast.home.example/live.m3u8")
+    await opened(direct, seekable=True)
     change(direct, "time-pos", 0.0)
-    change(direct, "seekable", True)
     state = direct.state()
     assert state.live and "seek" not in state.capabilities and state.duration is None
     assert state.volume.level is None and state.volume.muted is None
@@ -247,6 +319,29 @@ async def test_commands_replies_and_errors():
         await process.command("get_property", "volume")
     process._reader.feed_eof()
     await process._task
+
+
+async def test_an_answer_is_used_before_the_news_that_follows_it():
+    """An answer and a newer change that arrive together are taken in their order."""
+    process, _sock, events, _exits = connected(lambda request: None)
+    order: list = []
+    process.on_event = lambda event: order.append(event["data"])
+
+    async def ask():
+        order.append(await process.command("get_property", "duration"))
+
+    asking = asyncio.create_task(ask())
+    while not process._pending:
+        await asyncio.sleep(0)
+    [request_id] = process._pending
+    answer = {"request_id": request_id, "error": "success", "data": 1}
+    news = {"event": "property-change", "name": "duration", "data": 2}
+    process._reader.feed_data(b"".join(json.dumps(m).encode() + b"\n" for m in (answer, news)))
+    process.proc = None
+    process._reader.feed_eof()
+    await process._task
+    await asking
+    assert order == [1, 2] and events == []
 
 
 async def test_reader_skips_noise_and_fails_waiters_on_close():
