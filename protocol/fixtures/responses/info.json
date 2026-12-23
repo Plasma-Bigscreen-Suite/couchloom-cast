@@ -23,6 +23,16 @@
    "enabled": true,
    "reachable": true,
    "name": "Living Room TV"
+  },
+  "capabilities": {
+   "mirror": {
+    "audio": true,
+    "video_codecs": [
+     "VP8",
+     "H264"
+    ],
+    "stats": true
+   }
   }
  }
 }

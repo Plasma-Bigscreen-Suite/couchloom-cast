@@ -20,6 +20,7 @@ __all__ = [
     "EVENTS",
     "INTERRUPT_RULES",
     "MEDIA_TYPES",
+    "MIRROR_AUDIO",
     "MIRROR_STATES",
     "PAIRING_STATES",
     "PERMISSIONS",
@@ -115,6 +116,7 @@ PAIRING_STATES = ("pending", "approved", "declined", "expired", "canceled")
 QUEUE_PAUSED_REASONS = ("awaiting_person", "player_unavailable", "stopped")
 TRANSFER_STATES = ("receiving", "validating", "ready", "failed", "canceled")
 MIRROR_STATES = ("connecting", "live")
+MIRROR_AUDIO = ("off", "playing", "unavailable")  # added 2026-12-23
 RECOVERY_ALTERNATIVES = ("find_in_stremio", "mirror", "choose_player", "retry", "close")
 
 CONTROL_ACTIONS = (

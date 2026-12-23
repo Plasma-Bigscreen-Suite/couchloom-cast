@@ -133,6 +133,7 @@ class Gateway:
             ("DELETE", "/transfers/{transfer_id}", self.transfers_delete),
             ("POST", "/mirror", self.mirror_post),
             ("DELETE", "/mirror/{mirror_id}", self.mirror_delete),
+            ("GET", "/mirror/{mirror_id}/stats", self.mirror_stats),
             ("GET", "/history", self.history_get),
             ("DELETE", "/history", self.history_clear),
             ("DELETE", "/history/{history_id}", self.history_delete),
@@ -477,6 +478,9 @@ class Gateway:
 
     async def mirror_delete(self, request: web.Request) -> web.StreamResponse:
         return _json(await self.receiver.mirror_stop(self.auth(request), request.match_info["mirror_id"]))
+
+    async def mirror_stats(self, request: web.Request) -> web.StreamResponse:
+        return _json(await self.receiver.mirror_stats(self.auth(request), request.match_info["mirror_id"]))
 
     # -- history, players, art ----------------------------------------------------------------------
 

@@ -25,6 +25,7 @@ from couchloom_protocol import schemas
 from couchloom_protocol.constants import (
     ACTIVE_STATUSES,
     CAPABILITIES,
+    MIRROR_AUDIO,
     PROTOCOL,
     RECOVERY_ALTERNATIVES,
     STATUSES,
@@ -718,7 +719,13 @@ class Receiver:
             "artwork": None,  # never what is playing: this answer needs no sign-in
             "android_apk": self.webapp.apk.info() if self.webapp.apk else None,
             "airplay": self._airplay_status(),
+            "capabilities": self._capabilities(),
         }
+
+    def _capabilities(self) -> dict[str, Any]:
+        """What this TV can do that a phone must know before it asks."""
+        describe = getattr(self.registry.mirror_receiver, "capabilities", None)
+        return {"mirror": describe() if callable(describe) else None}
 
     def _airplay_status(self) -> dict[str, Any]:
         enabled = bool(self.settings["airplay.enabled"])
@@ -2781,6 +2788,7 @@ class Receiver:
             "state": "connecting",
             "width": None,
             "height": None,
+            "audio": "off",
             "started_at": iso(self.clock.time()),
             "command_id": body["command_id"],
         }
@@ -2802,13 +2810,19 @@ class Receiver:
                         }
                     )
 
-        result = await asyncio.wait_for(receiver.start(mirror_id, send_signal), 15.0)
+        wanted = body.get("audio", False)
+        capable = bool((self._capabilities()["mirror"] or {}).get("audio"))
+        if wanted and not capable:
+            self.mirror["audio"] = "unavailable"
+        result = await asyncio.wait_for(
+            receiver.start(mirror_id, send_signal, audio=wanted, profile=body.get("profile")), 15.0
+        )
         if not result.ok:
             self.mirror = None
             raise ApiError(
                 "unavailable", result.problem.message if result.problem else "Mirroring could not start"
             )
-        out = {"mirror_id": mirror_id, "ice": []}
+        out = {"mirror_id": mirror_id, "ice": [], "audio": wanted and capable}
         self.mirror_commands[body["command_id"]] = {"key": p.key, "result": out}
         self._emit("mirror", lambda v: view_mirror(self.mirror, v) if v.role != "guest" else None)
         self._open_surface("mirror", mirror_id)
@@ -2850,12 +2864,25 @@ class Receiver:
         await self._stop_mirror()
         return {"ok": True}
 
+    async def mirror_stats(self, p: Principal, mirror_id: str | None) -> dict[str, Any]:
+        """What the running mirror measures (for the phone that sends it, and the TV)."""
+        p.require_role("owner", "device")
+        if self.mirror is None or self.mirror["mirror_id"] != mirror_id:
+            raise ApiError("not_found", "No such mirroring session")
+        if not (p.is_owner or self.mirror["sender_key"] == p.key):
+            raise ApiError("forbidden", "Only the sender or the TV can see how mirroring runs")
+        measure = getattr(self.registry.mirror_receiver, "stats", None)
+        stats = await asyncio.wait_for(measure(mirror_id), CALL_TIMEOUT) if callable(measure) else None
+        if stats is None:
+            raise ApiError("unavailable", "This mirroring session measures nothing")
+        return dict(stats)
+
     async def _mirror_state(self, mirror_id: str, message: Mapping[str, Any]) -> None:
         """Apply a mirror state change, from ``send_signal({"state": ...})`` or ``subscribe``."""
         if self.mirror is None or self.mirror["mirror_id"] != mirror_id:
             return
         if message.get("state") in ("connecting", "live"):
-            self.mirror.update({k: message[k] for k in ("state", "width", "height") if k in message})
+            self.mirror.update({k: message[k] for k in ("state", "width", "height", "audio") if k in message})
             self._emit("mirror", lambda v: view_mirror(self.mirror, v) if v.role != "guest" else None)
         elif message.get("state") in ("ended", "failed"):
             await self._stop_mirror()
@@ -2863,6 +2890,8 @@ class Receiver:
     def _on_mirror_state(self, state: Any) -> None:
         """Listener for the optional ``MirrorReceiver.subscribe`` (a ``MirrorState``-like object)."""
         message = {k: getattr(state, k, None) for k in ("state", "width", "height")}
+        if (audio := getattr(state, "audio", None)) in MIRROR_AUDIO:
+            message["audio"] = audio
         self._spawn(self._mirror_state(str(getattr(state, "mirror_id", "")), message))
 
     async def _stop_mirror(self) -> None:

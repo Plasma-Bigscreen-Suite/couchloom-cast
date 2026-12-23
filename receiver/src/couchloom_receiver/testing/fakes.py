@@ -558,20 +558,50 @@ class FakeMirrorReceiver:
         self.senders: dict[str, Callable[[dict], Awaitable[None]]] = {}
         self.listeners: list[Callable[[Any], None]] = []
         self.fail_next = False
+        self.sound = True  # whether this TV can play the phone's sound
+        self.asked: list[tuple[bool, str | None]] = []  # (audio, profile) of every start
+
+    def capabilities(self) -> dict[str, Any]:
+        return {"audio": self.sound, "video_codecs": ["VP8", "H264"], "stats": True}
+
+    async def stats(self, mirror_id: str) -> dict[str, Any] | None:
+        if mirror_id not in self.senders:
+            return None
+        video: dict[str, Any] = dict.fromkeys(
+            ("codec", "width", "height", "received_fps", "decoded_fps", "presented_fps", "bitrate",
+             "packets_lost", "jitter", "longest_stall")
+        )  # fmt: skip
+        video |= {"decoder": "software", "dropped": 0, "pending": 0}
+        video["renderer"] = {"backpressure": False, "restarts": 0}
+        sound = {"state": "off", "codec": None, "drift": None}
+        return {"connection": "connected", "since": 1.0, "video": video, "audio": sound}
 
     def subscribe(self, listener: Callable[[Any], None]) -> Callable[[], None]:
         self.listeners.append(listener)
         return lambda: self.listeners.remove(listener) if listener in self.listeners else None
 
     def publish(
-        self, mirror_id: str, state: str, width: int | None = None, height: int | None = None
+        self,
+        mirror_id: str,
+        state: str,
+        width: int | None = None,
+        height: int | None = None,
+        audio: str = "off",
     ) -> None:
         """Report a state through ``subscribe`` (the other path is ``send_signal({"state": ...})``)."""
-        snapshot = SimpleNamespace(mirror_id=mirror_id, state=state, width=width, height=height)
+        snapshot = SimpleNamespace(mirror_id=mirror_id, state=state, width=width, height=height, audio=audio)
         for listener in list(self.listeners):
             listener(snapshot)
 
-    async def start(self, mirror_id: str, send_signal: Callable[[dict], Awaitable[None]]) -> ControlResult:
+    async def start(
+        self,
+        mirror_id: str,
+        send_signal: Callable[[dict], Awaitable[None]],
+        *,
+        audio: bool = False,
+        profile: str | None = None,
+    ) -> ControlResult:
+        self.asked.append((audio, profile))
         if self.fail_next:
             self.fail_next = False
             return ControlResult(False, Problem("unsupported", "Mirroring could not start"))

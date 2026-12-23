@@ -1,0 +1,9 @@
+{
+ "_comment": "POST /api/v1/mirror from a phone that asked for its sound (audio: true) on a TV that can play it.",
+ "_schema": "mirror_started",
+ "value": {
+  "mirror_id": "m-alex",
+  "ice": [],
+  "audio": true
+ }
+}

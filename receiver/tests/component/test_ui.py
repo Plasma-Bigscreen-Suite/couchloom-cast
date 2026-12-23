@@ -210,6 +210,8 @@ async def test_match_recovery_photos_and_mirror(rx, ui):
     started = await rx.mirror_start(alex, {"command_id": uuid.uuid4().hex})
     await ui.ok("test.mirror_live", mirror_id=started["mirror_id"])
     assert rx.mirror["state"] == "live"
+    stats = await ui.ok("mirror.stats", mirror_id=started["mirror_id"])
+    schemas.validate("mirror_stats", stats)
     await ui.ok("mirror.stop")
     assert (await ui.call("mirror.stop"))["error"]["code"] == "not_found"
 

@@ -185,6 +185,7 @@ async def test_guest_gets_forbidden_on_every_paired_only_route(rx, browser):
         ("DELETE", "/api/v1/transfers/t-0001", None),
         ("POST", "/api/v1/mirror", {"command_id": uuid.uuid4().hex}),
         ("DELETE", "/api/v1/mirror/m-1", None),
+        ("GET", "/api/v1/mirror/m-1/stats", None),
         ("GET", "/api/v1/history", None),
         ("DELETE", "/api/v1/history", None),
         ("DELETE", "/api/v1/history/h-1", None),
@@ -443,6 +444,10 @@ async def test_mirror_over_http_and_websocket_signalling(rx, native):
             break
     assert seen[-1]["type"] == "mirror_signal" and seen[-1]["sdp"]["type"] == "answer"
     assert fakes_of(rx).mirror.signals[0][1] == {"sdp": {"type": "offer"}}
+    stats = await native.get(f"/api/v1/mirror/{started['mirror_id']}/stats", headers=bearer(token))
+    assert stats.status == 200 and (await stats.json())["connection"] == "connected"
+    assert (await native.get("/api/v1/mirror/m-1/stats", headers=bearer(token))).status == 404
+    assert (await native.get(f"/api/v1/mirror/{started['mirror_id']}/stats")).status == 401
     assert (
         await native.delete(f"/api/v1/mirror/{started['mirror_id']}", headers=bearer(token))
     ).status == 200
