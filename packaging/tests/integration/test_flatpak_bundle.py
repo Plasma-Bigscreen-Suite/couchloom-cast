@@ -591,7 +591,7 @@ def service(installed, receiver, monkeypatch):
     # with a name that is taken. Its sandbox keeps its mounts. (An update is always a new commit.)
     removed = installed["FLATPAK_USER_DIR"] / ".removed"
     if removed.exists():
-        removed.rename(removed.with_name(".removed-before"))
+        removed.rename(removed.with_name(f".removed-{time.time_ns()}"))  # each test here may leave one
     bystanders = {pid for pid, _ in doctor.flatpak_receivers()}
     assert len(bystanders) == 1
     made = Service(units, bystanders)
