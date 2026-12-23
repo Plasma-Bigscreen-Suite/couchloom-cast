@@ -2,13 +2,24 @@
 
 from __future__ import annotations
 
-from .ports import CAPABILITIES, MEDIA_TYPES, PROBLEM_CODES, STATUSES, TERMINAL_STATUSES, VOLUME_MODES
+from .ports import (
+    AVAILABILITIES,
+    CAPABILITIES,
+    MEDIA_TYPES,
+    PHASES,
+    PROBLEM_CODES,
+    SHOWN,
+    STATUSES,
+    TERMINAL_STATUSES,
+    VOLUME_MODES,
+)
 
 PROTOCOL = 1
 
 __all__ = [
     "ACTIONS",
     "ACTIVE_STATUSES",
+    "AVAILABILITIES",
     "CAPABILITIES",
     "CODE_ALPHABET",
     "CODE_LENGTH",
@@ -23,6 +34,7 @@ __all__ = [
     "MIRROR_STATES",
     "PAIRING_STATES",
     "PERMISSIONS",
+    "PHASES",
     "PHOTO_ACTIONS",
     "PLATFORMS",
     "PROBLEM_CODES",
@@ -36,6 +48,7 @@ __all__ = [
     "SESSION_COOKIE",
     "SETTINGS_CHOICES",
     "SETTINGS_DEFAULTS",
+    "SHOWN",
     "STATUSES",
     "SURFACES",
     "TERMINAL_STATUSES",

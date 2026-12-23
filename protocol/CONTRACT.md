@@ -66,7 +66,7 @@ Every route checks the role and permission on the receiver. Errors use
 ```jsonc
 // Media: what is to be shown. `ref` is typed and safe to persist; never a signed URL or a path.
 {"type": "youtube_video",            // youtube_video | youtube_playlist | youtube_live | movie | series | episode
-                                      // | music_track | music_album | music_playlist | immich_assets | immich_album
+                                      // | music_track | music_album | music_playlist | music_search | immich_assets | immich_album
                                       // | file | stream | webpage | mirror
  "ref": {"video_id": "…"},           // per type, see couchloom_protocol.media
  "title": "Alpine Light", "subtitle": "Nature documentary", "source": "YouTube",
@@ -102,6 +102,25 @@ Statuses (distinct, never merged): `queued`, `awaiting_approval`, `opening`, `re
 observed the app showing the item (for example Stremio details) without confirmed playback;
 `playing` needs an observed player state for the same item. A status carries
 `"detail": {"code","message","player"?}` when there is something to say.
+
+Routing and progress (added 2026-12-23, `info.capabilities.player_availability` and `.command_progress`):
+
+- `players[]` in a preview and in `GET /api/v1/players` carry `availability`: `ready` (running and
+  answering), `launchable` (closed, can be started and controlled), `unreachable` (should answer and
+  does not now), `uncontrollable` (installed, but its control hook or connection is missing) or
+  `missing`. `default` is true only for `ready` and `launchable`; `note` explains the others. When no
+  player can open anything the preview has a `problem` with that reason, and a command that names no
+  player is refused `unavailable` with the same `problem`.
+- `detail` also has `phase` (`resolving`, `opening_app`, `searching`, `shown`, `playing`), `shown`, what
+  the app was observed to show (`item`, `search`, `now_playing`, `app`), and `partial`
+  `{"code":"ui_not_opened","message","retry":"show"}` when the music plays and the app's screen did not
+  open. `opening` is acceptance, not success. An app that accepts an item and never confirms it gets
+  `ready` when it was seen to show it, else `opening` with code `uncertain`, after a minute.
+- `POST /api/v1/commands/{command_id}/show` opens the app's screen again for what is on the TV now and
+  answers like `GET /api/v1/commands/{command_id}`. It never plays anything. `conflict` when the
+  command is no longer on the TV.
+- `music_search` `{"query"}`: a music link Music Assistant cannot play exactly. It opens a search in
+  Couchside and plays nothing; exact recordings found on other services may follow as more candidates.
 
 ## 6. Snapshot and events
 

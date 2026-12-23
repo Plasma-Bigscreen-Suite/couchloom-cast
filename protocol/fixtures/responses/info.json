@@ -23,6 +23,10 @@
    "enabled": true,
    "reachable": true,
    "name": "Living Room TV"
+  },
+  "capabilities": {
+   "command_progress": true,
+   "player_availability": true
   }
  }
 }
