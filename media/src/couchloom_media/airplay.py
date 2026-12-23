@@ -8,13 +8,18 @@ a per-user install. This module
 - starts exactly one, with ``argv`` only (no shell) and a private options file instead of the
   person's ``~/.uxplayrc``; the password is in that file, never in ``argv``;
 - keeps it running: a program that ends is started again after a growing pause, one that cannot get
-  its ports or reach Avahi is stopped and tried again;
+  its ports or reach Avahi is stopped and tried again. After ``GIVE_UP`` failures in a row the reason
+  is ``failing``, and it is still tried every few minutes;
+- makes sure that it works, not only that it exists: its server has to take a connection, and its
+  name has to be announced. When either is missing for long, it is started again, but never while a
+  phone is connected;
 - reads its output on a pseudo terminal (on a pipe it would be held back for minutes) and tells the
   receiver who is connected, what is shown and which PIN to show (``airplay_state``);
 - says "connected" (reachable) only while the program runs *and* its name really resolves as
   ``_airplay._tcp`` through Avahi. Anything less is ``error`` with the reason.
 
-UxPlay's lines name devices and addresses: they never reach the log.
+UxPlay's lines name devices and addresses: only what ``airplay_log.public`` lets through reaches the
+log.
 """
 
 from __future__ import annotations
@@ -28,16 +33,19 @@ import re
 import secrets
 import shutil
 import sys
+import time
 from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 from couchloom_protocol.constants import AIRPLAY_ACCESS, AIRPLAY_PASSWORD_PATTERN
-from couchloom_protocol.ports import AirPlaySession, AirPlayState, ServiceStatus
+from couchloom_protocol.ports import AirPlayHealth, AirPlaySession, AirPlayState, ServiceStatus
 from couchloom_protocol.sandbox import flatpak_id
 from dbus_next import BusType, Message, MessageType
 from dbus_next.aio import MessageBus
 
+from .airplay_log import AirPlayLog
 from .airplay_output import UxPlayOutput
 from .private import private_dir, read_private_json, remove, write_private_json
 
@@ -60,6 +68,8 @@ REASONS = {
     "starting": "AirPlay is starting",
     "stopped": "AirPlay stopped by itself and is being started again",
     "not_visible": "Running, but not visible on the network yet",
+    "not_answering": "AirPlay does not answer and is being started again",
+    "failing": "AirPlay is not running: it keeps stopping. It is tried again every few minutes",
 }
 VIDEO_DECODERS = {"avdec_h264", "vah264dec", "vaapih264dec", "v4l2h264dec"}
 ELEMENTS = (*sorted(VIDEO_DECODERS), "avdec_aac", "avdec_alac")
@@ -70,7 +80,12 @@ DECODER_CHECK = (
 DEVICE_ID = re.compile(r"[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}")
 NAME = re.compile(r"[^\x00-\x1f\x7f]{1,48}")
 PASSWORD = re.compile(AIRPLAY_PASSWORD_PATTERN)
-BACKOFF = (1.0, 2.0, 5.0, 10.0, 30.0, 60.0)
+BACKOFF = (1.0, 2.0, 5.0, 10.0, 30.0, 60.0, 300.0)
+RECHECK = 60.0  # between looks for what was missing: the program, a decoder, a password
+GIVE_UP = 5  # failures in a row until the reason is "failing"
+PATIENCE = (90.0, 180.0)  # seconds without an answer, and without its name on the network
+ANSWER_TIMEOUT = 5.0
+VERSION = re.compile(r"UxPlay (?:version )?(\d[\w.]{0,15})")
 STEADY = 60.0  # after running this long, the next failure starts again at the shortest pause
 MAX_COVER = 5 * 1024 * 1024
 
@@ -190,6 +205,9 @@ class UxPlayConnection:
         look: tuple[float, float] = (1.0, 30.0),
         linger: float = 2.0,
         pause_after: float = 3.0,
+        patience: tuple[float, float] = PATIENCE,
+        answer_timeout: float = ANSWER_TIMEOUT,
+        log: AirPlayLog | None = None,
     ):
         self.path = Path(config_dir) / "media" / "airplay.json"
         self.state_dir = Path(state_dir) / "airplay"
@@ -207,6 +225,14 @@ class UxPlayConnection:
         self.look = look  # seconds between looks at the announcement: until it is there, and after
         self.linger = linger  # a phone that changes from mirroring to an app's video sends nothing between
         self.pause_after = pause_after  # UxPlay prints the position every second while music plays
+        self.patience = patience
+        self.answer_timeout = answer_timeout
+        self.log = log or AirPlayLog()
+        self.health = AirPlayHealth()
+        self.checked_at: float | None = None  # when it last proved to work
+        self._fault: str | None = None  # why a program that still ran was stopped
+        self._useless = asyncio.Event()
+        self._news = asyncio.Event()  # UxPlay printed something
         self.proc: asyncio.subprocess.Process | None = None
         self.name: str | None = None
         self._wanted: str | None = None  # the name asked for, before a number was added to it
@@ -300,7 +326,11 @@ class UxPlayConnection:
             reason=self.reason if self._task is not None else None,
             pin=self.output.pin,
             session=self._session,
+            health=self.health,
         )
+
+    def airplay_log(self) -> dict[str, Any]:
+        return self.log.view()
 
     def subscribe(self, listener: Callable[[AirPlayState], None]) -> Callable[[], None]:
         self._listeners.append(listener)
@@ -337,7 +367,11 @@ class UxPlayConnection:
 
     def _feed(self, line: str) -> None:
         out = self.output
+        playing = out.in_metadata  # titles, which may look like anything
         out.feed(line)
+        if not (playing or out.in_metadata):
+            self.log.uxplay(line, (out.device,) if out.device else ())
+        self._news.set()
         if "audio progress" in line:
             self._quiet = False
             if self._pausing is not None:
@@ -443,6 +477,8 @@ class UxPlayConnection:
             return "password_missing"
         listed = await _output(binary, "-h")
         known = set(re.findall(r"^-([A-Za-z0-9]+)", listed[1], re.MULTILINE)) if listed else set()
+        version = VERSION.search(listed[1]) if listed else None
+        self.health = replace(self.health, version=version[1] if version else None)
         if s["access"] == "password" and "pw" not in known:
             return "access_unsupported"
         found = await self.decoders()
@@ -472,7 +508,8 @@ class UxPlayConnection:
 
     async def _run_once(self, argv: list[str]) -> None:
         """Run UxPlay until it ends or turns out to be of no use."""
-        self.output, self.visible = UxPlayOutput(), False
+        self.output, self.visible, self._fault = UxPlayOutput(), False, None
+        self.proc = None
         loop = asyncio.get_running_loop()
         master, slave = os.openpty()
         try:
@@ -485,12 +522,15 @@ class UxPlayConnection:
                 env=self._environment(),
                 start_new_session=True,
             )
-        except OSError:
+        except OSError as error:
             os.close(master)
+            self.log.note(f"UxPlay could not be started ({type(error).__name__})", warning=True)
             return
         finally:
             os.close(slave)
-        useless = asyncio.Event()
+        self.health = replace(self.health, running_since=time.time())
+        self.log.note(f"UxPlay {self.health.version or '(unknown version)'} started")
+        self._useless = useless = asyncio.Event()
         decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
         rest = ""
 
@@ -511,7 +551,7 @@ class UxPlayConnection:
                 useless.set()
 
         loop.add_reader(master, readable)
-        watch = asyncio.create_task(self._watch_visible())
+        watch = asyncio.create_task(self._watch())
         waits = [asyncio.create_task(self.proc.wait()), asyncio.create_task(useless.wait())]
         try:
             await asyncio.wait(waits, return_when=asyncio.FIRST_COMPLETED)
@@ -523,6 +563,7 @@ class UxPlayConnection:
             os.close(master)
             failure, self.output, self.visible = self.output.failure, UxPlayOutput(), False
             self.output.failure = failure
+            self.health = replace(self.health, running_since=None)
             self._quiet = False
             self._update_session()
             remove(self.state_dir / "cover")
@@ -537,15 +578,59 @@ class UxPlayConnection:
                 proc.kill()
                 await proc.wait()
 
-    async def _watch_visible(self) -> None:
-        looks = 0
+    async def _answers(self) -> bool:
+        """Whether UxPlay's server takes a connection. The kernel would accept one for a program that
+        hangs, so UxPlay's own line about it counts. Nothing is sent: UxPlay takes a request for a
+        phone, which could keep a real one out."""
+        out, accepted = self.output, self.output.accepted
+        try:
+            async with asyncio.timeout(self.answer_timeout):
+                _reader, writer = await asyncio.open_connection("127.0.0.1", self.settings()["port"] + 1)
+                try:
+                    await self._printed(lambda: out.accepted > accepted)
+                finally:
+                    writer.close()
+        except (OSError, TimeoutError):
+            return False
+        # Until it is closed there too, this connection looks like a phone's.
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(1):
+                await self._printed(lambda: not out.clients)
+        return True
+
+    async def _printed(self, check: Callable[[], bool]) -> None:
+        while not check():
+            self._news.clear()
+            await self._news.wait()
+
+    async def _watch(self) -> None:
+        """Look again and again whether phones can find UxPlay and connect to it."""
+        loop, looks = asyncio.get_running_loop(), 0
+        answered = seen = loop.time()
         while True:
             await asyncio.sleep(self.look[1] if self.visible or looks > 10 else self.look[0])
+            if self.output.clients or self._session is not None:
+                answered = seen = loop.time()  # it works; a look that fails must not end what plays
+                continue
+            answers = self.output.ready and await self._answers()
+            announced = self.output.ready and await self.advertisement.announced(self.name or "")
+            now = loop.time()
+            if answers:
+                answered, self.checked_at = now, time.time()
+            if announced:
+                seen = now
+            late = now - answered >= self.patience[0]
+            if self.output.clients or self._session is not None:
+                continue  # a phone came in the meantime
+            if late or now - seen >= self.patience[1]:
+                self._fault = "not_answering" if late else "not_visible"
+                self._useless.set()
+                return
             if not self.output.ready:
                 continue
             looks += 1
-            self.visible = await self.advertisement.announced(self.name or "")
-            if self.visible:
+            self.visible = announced
+            if announced:
                 self._set(None)
             elif looks >= 3:
                 self._set("not_visible")
@@ -556,22 +641,41 @@ class UxPlayConnection:
         while True:
             try:
                 argv = await self._prepare()
-            except OSError as error:
-                LOG.warning("AirPlay could not be prepared: %s", type(error).__name__)
-                argv = "stopped"
-            if isinstance(argv, str):
-                self._set(argv)
-                await asyncio.sleep(self.backoff[-1])  # a package may be installed meanwhile
-                continue
-            started = loop.time()
-            await self._run_once(argv)
-            if loop.time() - started >= self.steady:
-                failures = 0
-            if failures == 0:
-                LOG.warning("UxPlay ended (exit %s)", self.proc.returncode if self.proc else "none")
-            self._set(self.output.failure or "stopped")
-            await asyncio.sleep(self.backoff[min(failures, len(self.backoff) - 1)])
+                if isinstance(argv, str):
+                    if argv != self.reason:
+                        self.log.note(f"AirPlay cannot start: {REASONS[argv]}", warning=True)
+                    self._set(argv)
+                    await asyncio.sleep(min(RECHECK, self.backoff[-1]))
+                    continue
+                started = loop.time()
+                await self._run_once(argv)
+                # One that was stopped for not working did not have a good run, however long it took.
+                if self._fault is None and loop.time() - started >= self.steady:
+                    failures = 0
+            except Exception as error:  # whatever it is: AirPlay must not stay dead without a word
+                self.log.note(f"AirPlay could not be prepared ({type(error).__name__})", warning=True)
+                self.proc, self.output, self._fault = None, UxPlayOutput(), None
+            pause = self.backoff[min(failures, len(self.backoff) - 1)]
             failures += 1
+            self._ended(failures, pause)
+            await asyncio.sleep(pause)
+            self.health = replace(self.health, restarts=self.health.restarts + 1)
+
+    def _ended(self, failures: int, pause: float) -> None:
+        """Say and remember why it does not run now."""
+        reason = self.output.failure or self._fault or "stopped"
+        status = self.proc.returncode if self.proc is not None else None
+        self.health = replace(
+            self.health, last_exit_at=time.time(), last_exit_reason=reason, last_exit_status=status
+        )
+        self.log.note(
+            f"UxPlay ended ({reason}, exit status {'none' if status is None else status}), failure "
+            f"{failures} in a row; starting it again in {pause:g} s",
+            warning=True,
+        )
+        # What a person can put right stays the reason; the others say that it keeps happening.
+        lasting = failures >= GIVE_UP and reason in ("stopped", "not_answering")
+        self._set("failing" if lasting else reason)
 
     async def _restart(self) -> None:
         """Stop the one that runs, then start one again when AirPlay is on. Never two at once."""
@@ -585,6 +689,7 @@ class UxPlayConnection:
     async def _halt(self) -> None:
         task, self._task = self._task, None
         if task is not None:
+            self.log.note("AirPlay is stopped: turned off, changed, or its session was ended")
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await task

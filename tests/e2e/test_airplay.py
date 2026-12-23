@@ -9,7 +9,8 @@ import pytest
 STAND_IN = """\
 import os, sys, time
 if sys.argv[1:] == ["-h"]:
-    known = "-n x", "-hls x", "-m x", "-pin[xxxx]", "-reg x", "-pw x", "-ca x", "-nofreeze x"
+    known = ["UxPlay 1.73.7: a stand-in"]
+    known += "-n x", "-hls x", "-m x", "-pin[xxxx]", "-reg x", "-pw x", "-ca x", "-nofreeze x"
     sys.exit(print("\\n".join(known)))
 here = os.path.dirname(os.path.abspath(sys.argv[0]))
 with open(os.path.join(here, "runs"), "a") as f:
@@ -21,6 +22,8 @@ while True:
     with open(os.path.join(here, "say")) as f:
         lines = f.read().split("\\n")[:-1]
     for line in lines[done:]:
+        if line == "!crash":
+            sys.exit(3)
         print(line, flush=True)
     done = len(lines)
     time.sleep(0.02)
@@ -125,3 +128,18 @@ async def test_access_is_changed_with_a_phone_connected_only_when_forced(world, 
     airplay = await uxplay.airplay()
     assert airplay["access"] == "password" and airplay["password_set"] and not airplay["active"]
     assert "sample-pass-1" not in "".join(uxplay.runs()) + world.log()
+
+
+async def test_a_program_that_dies_comes_back_and_the_log_tells(world, uxplay):
+    health = (await uxplay.airplay())["health"]
+    assert (health["version"], health["restarts"], health["last_exit"]) == ("1.73.7", 0, None)
+    uxplay.say(PHONE, "GStreamer error (audio): Sample iPhone at 192.168.1.20", "!crash")
+    await uxplay.until_running(2)
+    health = (await uxplay.airplay())["health"]
+    assert health["restarts"] == 1 and health["running_since"]
+    assert (health["last_exit"]["reason"], health["last_exit"]["status"]) == ("stopped", 3)
+    log = await world.ui.call("airplay.log")
+    text = "\n".join(line["text"] for line in log["lines"])
+    assert "exit status 3" in text and text.count("UxPlay 1.73.7 started") == 2
+    assert "uxplay: GStreamer error (audio): <name> at <address>" in text
+    assert "Sample iPhone" not in text + world.log() and "192.168.1.20" not in text + world.log()

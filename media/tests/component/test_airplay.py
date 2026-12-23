@@ -8,12 +8,14 @@ import json
 import logging
 import os
 import shutil
+import socket
 
 import pytest
 from couchloom_integrations.testing import PrivateBus
 from dbus_next import Message, MessageType
 from dbus_next.aio import MessageBus
 
+from couchloom_media import airplay
 from couchloom_media.airplay import (
     NOTES,
     REASONS,
@@ -23,6 +25,7 @@ from couchloom_media.airplay import (
     _decoders,
     _output,
 )
+from couchloom_media.airplay_log import AirPlayLog
 from couchloom_media.private import read_private_json, write_private_json
 
 
@@ -50,14 +53,27 @@ class FakeScreenSaver:
 FAKE_UXPLAY = """\
 import json, os, sys, time
 if sys.argv[1:] == ["-h"]:
-    sys.exit(print(os.environ.get("FAKE_HELP", "-n name\\n-hls [v]\\n-m [mac]\\n-pin[xxxx]\\n-pw [pwd]\\n"
-                                  "-ca [<fn>]\\n-nofreeze Do NOT")))
+    known = "UxPlay 1.73.7: An open-source AirPlay mirroring server.\\n-n name\\n-hls [v]\\n-m [mac]\\n"
+    known += "-pin[xxxx]\\n-pw [pwd]\\n-ca [<fn>]\\n-nofreeze Do NOT"
+    sys.exit(print(os.environ.get("FAKE_HELP", known)))
 with open(os.environ["UXPLAYRC"]) as f:
     options = f.read()
 with open("runs", "a") as f:
     f.write(json.dumps({"argv": sys.argv[1:], "options": options, "tty": sys.stdout.isatty()}) + "\\n")
 if os.environ.get("FAKE_UXPLAY_EXIT"):
     sys.exit(3)
+if os.environ.get("FAKE_SERVE"):  # its server: "hang" leaves connections to the kernel's queue
+    import socket, threading
+    server = socket.create_server(("127.0.0.1", int(sys.argv[sys.argv.index("-p") + 1]) + 1))
+    def serve():
+        while not os.path.exists("hang"):
+            client, _ = server.accept()
+            print(f"Accepted IPv4 client on socket {client.fileno()}, port 7101")
+            number = client.fileno()
+            client.recv(1)
+            client.close()
+            print(f"Connection closed on socket {number}")
+    threading.Thread(target=serve, daemon=True).start()
 print(os.environ.get("FAKE_START", "Initialized server socket(s)"))
 done = 0
 while True:
@@ -103,6 +119,7 @@ async def make(tmp_path, uxplay):
             "linger": 0.1,
             "pause_after": 0.1,
             "screen_saver": FakeScreenSaver(),
+            "log": AirPlayLog(journal=lambda text, warning: False),  # never this machine's journal
             **options,
         }
         conn = UxPlayConnection(
@@ -302,6 +319,164 @@ async def test_it_is_started_again_after_growing_pauses(make, monkeypatch):
     await steady.configure({"enabled": False})
     await steady.configure({"enabled": True})
     await until(lambda: len(runs(steady)) >= 7)
+
+
+# -- the watchdog ----------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def serving(monkeypatch):
+    """``serving(conn)``: UxPlay's server is there too, on ports nobody else uses."""
+    monkeypatch.setenv("FAKE_SERVE", "1")
+
+    def settle(conn, **more):
+        with socket.create_server(("127.0.0.1", 0)) as free:
+            port = free.getsockname()[1]
+        write_private_json(conn.path, {"port": port - 1, "enabled": True, **more})
+        return conn
+
+    return settle
+
+
+def said(conn):
+    return "\n".join(text for _, text in conn.airplay_log()["lines"])
+
+
+async def test_it_proves_to_be_alive_by_taking_a_connection(make, serving):
+    conn = serving(make(ad=FakeAdvertisement(), patience=(0.3, 60.0)))
+    await conn.start()
+    await ready(conn)
+    conn.advertisement.names.add("Living room")
+    await until(lambda: conn.visible and conn.checked_at)
+    first, proc = conn.checked_at, conn.proc
+    await until(lambda: conn.checked_at > first)
+    await asyncio.sleep(0.5)  # longer than its patience
+    assert conn.proc is proc and conn.visible and conn.airplay_state().reason is None
+    health = conn.airplay_state().health
+    assert (health.version, health.restarts, health.last_exit_at) == ("1.73.7", 0, None)
+    assert health.running_since <= first and conn.airplay_state().session is None
+    assert "UxPlay 1.73.7 started" in said(conn) and "Accepted" not in said(conn)
+
+
+async def test_one_that_hangs_is_started_again(make, serving):
+    conn = serving(make(patience=(0.3, 60.0), answer_timeout=0.05))
+    await conn.start()
+    await until(lambda: conn.checked_at)
+    (conn.folder / "hang").touch()  # it runs and its port is open, but nobody answers
+    proc = conn.proc
+    health = await until(lambda: (h := conn.airplay_state().health).restarts and h)
+    assert (health.last_exit_reason, health.last_exit_status) == ("not_answering", -15)
+    assert proc.returncode == -15
+    (conn.folder / "hang").unlink()
+    await until(lambda: conn.running and conn.proc is not proc and conn.airplay_state().running)
+    assert "not_answering" in said(conn)
+
+
+async def test_one_that_never_gets_ready_is_started_again(make, monkeypatch):
+    monkeypatch.setenv("FAKE_START", "thinking")
+    conn = make(patience=(0.1, 60.0), backoff=(30.0,))
+    await conn.configure({"enabled": True})
+    await until(lambda: conn.reason == "not_answering")
+    assert not conn.running and (await conn.status()).detail == REASONS["not_answering"]
+
+
+async def test_one_that_lost_its_name_is_started_again(make, serving):
+    conn = serving(make(ad=FakeAdvertisement(), patience=(60.0, 0.3)))
+    await conn.start()
+    await ready(conn)
+    conn.advertisement.names.add("Living room")
+    await until(lambda: conn.visible)
+    conn.advertisement.names.clear()  # Avahi was started again: it forgot what UxPlay registered
+    await until(lambda: conn.airplay_state().health.restarts == 1)
+    assert conn.airplay_state().health.last_exit_reason == "not_visible"
+
+
+async def test_a_phone_is_never_cut_off_by_a_look_that_fails(make):
+    conn = make(patience=(0.2, 0.2))  # nothing answers and nothing is announced
+    await conn.configure({"enabled": True})
+    await ready(conn)
+    say(conn, *CONNECT, MIRROR)
+    await until(lambda: conn.airplay_state().session)
+    proc = conn.proc
+    await asyncio.sleep(0.8)
+    assert conn.proc is proc and conn.airplay_state().session and conn.health.restarts == 0
+    say(conn, MIRROR_END, "Connection closed on socket 27")
+    await until(lambda: conn.airplay_state().health.restarts)  # now it may
+
+
+async def test_a_phone_that_comes_during_the_look_is_not_cut_off(make, monkeypatch):
+    conn = make(patience=(0.0, 0.0))
+
+    async def meanwhile():
+        conn.output.clients.add("27")
+        return False
+
+    monkeypatch.setattr(conn, "_answers", meanwhile)
+    await conn.configure({"enabled": True})
+    await until(lambda: conn.output.clients)
+    proc = conn.proc
+    await asyncio.sleep(0.2)
+    assert conn.proc is proc and conn.running
+
+
+async def test_one_that_keeps_ending_says_so_and_is_still_tried(make, monkeypatch):
+    monkeypatch.setenv("FAKE_UXPLAY_EXIT", "1")
+    conn = make(backoff=(0.01, 0.01, 0.01, 0.01, 0.4))
+    await conn.configure({"enabled": True})
+    await until(lambda: conn.reason == "failing")
+    assert len(runs(conn)) == airplay.GIVE_UP and (await conn.status()).detail == REASONS["failing"]
+    health = conn.airplay_state().health
+    assert (health.last_exit_reason, health.last_exit_status, health.running_since) == ("stopped", 3, None)
+    assert health.restarts == airplay.GIVE_UP - 1
+    assert "exit status 3), failure 5 in a row; starting it again in 0.4 s" in said(conn)
+    monkeypatch.delenv("FAKE_UXPLAY_EXIT")
+    await ready(conn)  # by itself
+    conn.advertisement.names.add(conn.name)
+    await until(lambda: conn.airplay_state().visible)
+    assert conn.reason is None
+
+
+async def test_an_error_nobody_thought_of_does_not_end_the_watch(make, monkeypatch):
+    conn = make()
+    calls = []
+
+    async def broken():
+        calls.append(1)
+        raise RuntimeError("secret detail")
+
+    monkeypatch.setattr(conn, "_prepare", broken)
+    await conn.configure({"enabled": True})
+    await until(lambda: len(calls) >= 3)
+    assert "RuntimeError" in said(conn) and "secret detail" not in said(conn)
+    assert conn.airplay_state().health.last_exit_status is None
+
+
+async def test_what_is_missing_is_logged_once(make):
+    conn = make(binary=None, backoff=(0.01,))
+    await conn.configure({"enabled": True})
+    await until(lambda: conn.reason == "not_installed")
+    await asyncio.sleep(0.1)
+    assert said(conn).count("not installed") == 1
+
+
+async def test_titles_and_names_stay_out_of_the_log(make):
+    conn = make()
+    await conn.configure({"enabled": True})
+    await ready(conn)
+    say(
+        conn,
+        *CONNECT,
+        MUSIC,
+        "=Audio Metadata=",
+        "Title: GStreamer error of the heart",
+        "GStreamer error: x",
+        "",
+    )
+    say(conn, "GStreamer error (audio): Sample iPhone went away", "GStreamer error: last")
+    await until(lambda: "last" in said(conn))
+    assert "GStreamer error (audio): <name> went away" in said(conn)
+    assert "heart" not in said(conn) and "error: x" not in said(conn) and "Sample iPhone" not in said(conn)
+    assert conn.airplay_log()["left_out"] >= 2
 
 
 @pytest.mark.parametrize(

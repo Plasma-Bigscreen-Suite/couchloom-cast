@@ -187,6 +187,8 @@ AIRPLAY_REASONS = (
     "starting",
     "stopped",  # it ended by itself and is being started again
     "not_visible",  # it runs, but its name does not show up on the network
+    "not_answering",  # it runs, but takes no connections; it is started again
+    "failing",  # it ended several times in a row; it is tried again every few minutes
 )
 SETTINGS_CHOICES = {
     "airplay.access": AIRPLAY_ACCESS,

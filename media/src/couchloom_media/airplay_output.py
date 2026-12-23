@@ -36,6 +36,7 @@ def clean(text: str, limit: int) -> str | None:
 class UxPlayOutput:
     def __init__(self) -> None:
         self.ready = False  # its sockets are open
+        self.accepted = 0  # connections its server took: proof that it still works
         self.failure: str | None = None  # a reason from AIRPLAY_REASONS: it runs, but is of no use
         self._reset()
 
@@ -52,6 +53,11 @@ class UxPlayOutput:
         self.position: float | None = None
         self.duration: float | None = None
         self._in_metadata = False
+
+    @property
+    def in_metadata(self) -> bool:
+        """The next lines say what plays."""
+        return self._in_metadata
 
     @property
     def kind(self) -> str | None:
@@ -73,6 +79,7 @@ class UxPlayOutput:
             minutes, seconds, long_minutes, long_seconds = map(int, found.groups())
             self.position, self.duration = minutes * 60.0 + seconds, long_minutes * 60.0 + long_seconds
         elif found := ACCEPTED.search(line):
+            self.accepted += 1
             self.clients.add(found[1])
         elif found := CLOSED.search(line):
             self.clients.discard(found[1])

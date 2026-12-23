@@ -41,8 +41,25 @@ QtObject {
         case "port_in_use": return i18n("Another program on this TV uses AirPlay’s network ports.")
         case "no_mdns": return i18n("Phones cannot find this TV: its Avahi service is not running.")
         case "stopped": return i18n("AirPlay stopped and is being started again.")
+        case "not_answering": return i18n("AirPlay stopped answering and is being started again.")
+        case "failing": return i18n("AirPlay is not running: it keeps stopping. The TV tries again every few minutes.")
         }
         return i18n("Not reachable right now. Check that the TV is on the same network.")
+    }
+
+    // How its program has been doing, on one line; "" when it is off or the receiver does not say.
+    function when(at: string): string { return cast.daysAgo(at) === 0 ? cast.timeOf(at) : cast.dateText(at) }
+    readonly property string healthText: {
+        const health = airplay.health
+        if (!on || !installed || !health)
+            return ""
+        const parts = [health.running_since ? i18n("Running since %1", when(health.running_since))
+                                            : i18n("Not running")]
+        if (health.restarts > 0 && health.last_exit)
+            parts.push(i18n("Restarts: %1, last %2", health.restarts, when(health.last_exit.at)))
+        if (health.version)
+            parts.push(i18n("UxPlay %1", health.version))
+        return parts.join(" · ")
     }
 
     // Who may use it, as a sentence for the guide.

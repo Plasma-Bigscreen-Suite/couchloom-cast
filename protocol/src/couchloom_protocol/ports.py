@@ -436,6 +436,18 @@ class AirPlaySession:
 
 
 @dataclass(frozen=True, slots=True)
+class AirPlayHealth:
+    """How the AirPlay program has been doing since the receiver started (added 2026-12-23)."""
+
+    version: str | None = None
+    running_since: float | None = None  # epoch seconds, as the others; None while it does not run
+    restarts: int = 0  # by itself after it ended or stopped working, not after a change of settings
+    last_exit_at: float | None = None
+    last_exit_reason: str | None = None  # one of AIRPLAY_REASONS
+    last_exit_status: int | None = None  # negative: the signal that ended it
+
+
+@dataclass(frozen=True, slots=True)
 class AirPlayState:
     """Added 2026-12-23. ``reason`` is one of AIRPLAY_REASONS, or None when all is well or off."""
 
@@ -445,12 +457,17 @@ class AirPlayState:
     reason: str | None = None
     pin: str | None = None  # to show on the TV now
     session: AirPlaySession | None = None
+    health: AirPlayHealth | None = None  # added 2026-12-23
 
 
 @runtime_checkable
 class AirPlayReceiver(Protocol):
     """Optional extra of the ``airplay`` connection (added 2026-12-23). The receiver subscribes at
-    start, then turns it on or off with ``configure``; the connection keeps the program running."""
+    start, then turns it on or off with ``configure``; the connection keeps the program running.
+
+    Optional (added 2026-12-23; the receiver checks with getattr): ``checked_at``, when it last made
+    sure that the program works (epoch seconds or None; a new time is not reported to listeners), and
+    ``airplay_log()``, ``{"lines": [(epoch seconds, text)], "left_out": int}`` without private data."""
 
     bundled: bool  # part of this install (the Flatpak): AirPlay starts turned on
 

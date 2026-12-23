@@ -14,7 +14,7 @@ from urllib.parse import unquote
 
 from couchloom_protocol.constants import normalize_code
 from couchloom_protocol.media import media_key
-from couchloom_protocol.ports import PlaybackState, TransferInfo, Volume
+from couchloom_protocol.ports import AirPlayHealth, AirPlayState, PlaybackState, TransferInfo, Volume
 
 from .guests import Invite
 from .pairing import Offer, PairingRequest
@@ -74,6 +74,22 @@ def apply_fixture(receiver: Any, data: dict[str, Any]) -> None:
         fakes.room.active_source = cec.get("active_source", False)
         if settings.get("airplay.enabled"):
             fakes.connections["airplay"].state = "connected"
+            health = data["receiver"]["airplay"].get("health") if "receiver" in data else None
+            if health is not None:  # a TV whose AirPlay program is watched (CONTRACT section 14)
+                last = health["last_exit"] or {}
+                receiver.airplay.state = AirPlayState(
+                    available=True,
+                    running=health["running_since"] is not None,
+                    visible=True,
+                    health=AirPlayHealth(
+                        version=health["version"],
+                        running_since=parse_iso(health["running_since"]),
+                        restarts=health["restarts"],
+                        last_exit_at=parse_iso(last.get("at")),
+                        last_exit_reason=last.get("reason"),
+                        last_exit_status=last.get("status"),
+                    ),
+                )
         receiver.connection_states.update({k: c.state for k, c in fakes.connections.items()})
         receiver.room = {
             "connected": fakes.room.cec_connected,
