@@ -119,7 +119,7 @@ sessions show as `{"private": true}` to everyone else). See `protocol/fixtures/*
  "queue":{"items":[{"item_id","command_id","status":"queued","media":Media,"player":…,"sender":…,"added_at","can":["move","remove","retry"]}],"contributors":3,"paused_reason":null|"awaiting_person"|"player_unavailable"},
  "requests":[{"request_id","command_id","sender":…,"media":Media,"will_pause":"Alpine Light"|null,"expires_at","default_action":"queue"}],
  "photos": null | {"album":{"id","title","count"},"items":[{"asset_id","kind":"photo"|"video","duration":…,"thumb":"/api/v1/art/…","location":…}],"index":3,"playing":true,"options":{"duration":8,"transition":"crossfade","loop":true,"fit":"fit","live":false}},
- "mirror": null | {"mirror_id","sender":…,"kind":"webrtc"|"airplay","state":"connecting"|"live","width","height","audio"?:"off"|"playing"|"unavailable","stalled"?:bool},
+ "mirror": null | {"mirror_id","sender":…,"kind":"webrtc"|"airplay","state":"connecting"|"live","width","height","audio"?:"off"|"playing"|"unavailable","stalled"?:bool,"window"?:int},
  "transfers":[{"transfer_id","name","size","received","state":"receiving"|"validating"|"ready"|"failed"|"canceled"}],
  "you":{"role","id","name","permissions":…,"private_session":false}}
 ```
@@ -151,7 +151,7 @@ the owner snapshot on connect and then the same events plus owner-only ones
 `pairing.offer`, `pairing.cancel`, `pairing.decide {pairing_id, allow}`, `guest.open`,
 `guest.extend`, `guest.end`, `request.decide {request_id, decision: "play_now"|"queue"|"decline"}`,
 `match.choose {command_id, candidate}`/`match.cancel`, `queue.*`, `control.*`, `photos.*`,
-`mirror.stop`, `recovery.choose`, `settings.get`, `settings.set {key, value}`,
+`mirror.stop {mirror_id?, restore_focus?: bool}`, `recovery.choose`, `settings.get`, `settings.set {key, value}`,
 `devices.list`, `devices.set_permission`, `devices.revoke`, `connections.list`,
 `connections.test {id}`, `connections.configure`, `connections.disconnect`, `players.list`,
 `players.set_default`, `players.reset`, `history.*`, `tv.rename`.
@@ -159,7 +159,9 @@ the owner snapshot on connect and then the same events plus owner-only ones
 `surface` events tell the TV app which decision surface to raise over another app
 (`incoming_cast` T05, `pairing_request` T17, `match` T08, `recovery` T20, `mirror` T12). The
 receiver starts the TV app with a fixed command when none is connected, and restores the
-previous app's focus through the bridge when the surface closes.
+previous app's focus through the bridge when the surface closes. `mirror.stop` with
+`restore_focus: false` (the person pressed Home) ends the mirror without bringing that app back;
+the default is true.
 
 Settings keys (per TV): `tv.name`, `cec.wake_and_switch` (false), `guest.decision`
 (`ask`|`queue_only`|`block`), `history.enabled` (false), `artwork.colors` (`artwork`|`theme`),
@@ -235,6 +237,9 @@ fixture in `fixtures/responses/` (`{"_comment","_schema","value"}`; `value` vali
   `stalled` in the `mirror` block is true while nothing at all has come from the phone for 3 seconds (not
   while its screen stands still: a phone that is there is always heard); after 10 the session ends.
   `silent` in the stats is that time in seconds.
+  `window` in the `mirror` block counts the picture windows that have shown a picture: 0 before the
+  first, 1 with it, and one more each time the TV had to replace the window. A new window takes the
+  keyboard when it appears, so the TV app takes it back whenever the number grows.
   Fixtures `responses/mirror-started.json`, `responses/mirror-stats.json`.
 - **History for phones.** Device snapshots never carry `history`; phones read
   `GET /api/v1/history` (only their own rows; the `history` permission is required). The `history`

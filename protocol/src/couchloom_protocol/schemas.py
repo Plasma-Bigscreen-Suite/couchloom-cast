@@ -412,6 +412,9 @@ INTEGRATION_SUBMIT = Obj(  # added 2026-12-21: local UI socket, Home Assistant t
 )
 UI_COMMAND = Obj({"id": OneOf(Str(64, 1), Int()), "command": Str(64, 1, r"[a-z_]+(\.[a-z_]+)*")}, extra=True)
 
+# added 2026-12-23: the UI socket's `mirror.stop`; `restore_focus` false leaves the home screen in front
+MIRROR_STOP = Obj({}, {"mirror_id": Maybe(ID), "restore_focus": Bool()}, extra=True)
+
 # -- responses ----------------------------------------------------------------------------------------
 
 MIRROR_CAPABILITIES = Obj(  # added 2026-12-23
@@ -936,6 +939,7 @@ REQUESTS: dict[str, Schema] = {
     "session_private": SESSION_PRIVATE,
     "players_default": PLAYERS_DEFAULT,
     "ui_command": UI_COMMAND,
+    "mirror_stop": MIRROR_STOP,
     "integration_submit": INTEGRATION_SUBMIT,
     "update_request": UPDATE_REQUEST,
 }

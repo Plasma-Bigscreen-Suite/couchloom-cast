@@ -11,6 +11,9 @@ Read this before relying on anything not in the base contract.
 - `GET /mirror/{mirror_id}/stats` and the UI socket's `mirror.stats {mirror_id}` [`mirror_stats`]. Why: tell a phone that sends little from a TV that shows late.
 - `MirrorReceiver.start` gains keywords `audio`, `profile`; new optional port `MirrorDetails` (`capabilities()`, `stats()`).
 - `mirror_signal_out.problem` may also end a live mirror (`internal`: the TV's window failed twice); its shape is unchanged.
+- Snapshot `mirror.window` (int; `MirrorState.window`): 0, then one more for every picture window that shows its first picture, with a `mirror` event. Why: a new window takes the keyboard, and the TV app must take it back.
+- UI socket `mirror.stop` accepts `restore_focus` (bool, default true) [`mirror_stop`]. Why: after Home the previous app must not come back over the home screen.
+- No wire change: while a `mirror` surface is open the integrations hold off the screen saver and stop Couchloom Ambient (`integrations/README.md`).
 
 ### Earlier entries
 

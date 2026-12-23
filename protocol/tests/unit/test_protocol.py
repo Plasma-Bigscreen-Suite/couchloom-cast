@@ -224,6 +224,7 @@ REQUESTS_OK = {
     "session_private": {"private": True},
     "players_default": {"type": "youtube_video", "player": "vacuumtube"},
     "ui_command": {"id": 1, "command": "pairing.offer"},
+    "mirror_stop": {"id": 1, "command": "mirror.stop", "mirror_id": "m-1", "restore_focus": False},
 }
 
 REQUESTS_BAD = {
@@ -266,6 +267,7 @@ REQUESTS_BAD = {
     ],
     "transfer_create": [{"name": "x", "size": 0}, {"name": "x", "size": 1, "mime": "not a mime"}],
     "ui_command": [{"command": "x"}, {"id": 1, "command": "rm -rf"}],
+    "mirror_stop": [{"restore_focus": "no"}, {"mirror_id": 7}],
 }
 
 

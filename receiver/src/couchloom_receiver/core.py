@@ -2860,13 +2860,16 @@ class Receiver:
                     "unavailable", "The TV took too long to handle the phone's video link"
                 ) from None
 
-    async def mirror_stop(self, p: Principal, mirror_id: str | None = None) -> dict[str, Any]:
+    async def mirror_stop(
+        self, p: Principal, mirror_id: str | None = None, *, restore_focus: bool = True
+    ) -> dict[str, Any]:
+        """``restore_focus=False``: the person went to the home screen, so no app is brought back."""
         p.require_role("owner", "device")
         if self.mirror is None or (mirror_id and self.mirror["mirror_id"] != mirror_id):
             raise ApiError("not_found", "No such mirroring session")
         if not (p.is_owner or self.mirror["sender_key"] == p.key):
             raise ApiError("forbidden", "Only the sender or the TV can stop mirroring")
-        await self._stop_mirror()
+        await self._stop_mirror(restore_focus=restore_focus)
         return {"ok": True}
 
     async def mirror_stats(self, p: Principal, mirror_id: str | None) -> dict[str, Any]:
@@ -2901,7 +2904,7 @@ class Receiver:
         message["window"] = int(getattr(state, "window", 0))
         self._spawn(self._mirror_state(str(getattr(state, "mirror_id", "")), message))
 
-    async def _stop_mirror(self) -> None:
+    async def _stop_mirror(self, *, restore_focus: bool = True) -> None:
         mirror, self.mirror = self.mirror, None
         if mirror is None:
             return
@@ -2910,7 +2913,7 @@ class Receiver:
             await self._quiet(receiver.stop(mirror["mirror_id"]))
         LOG.info("Mirroring %s stopped", mirror["mirror_id"])
         self._emit("mirror", lambda v: None)
-        self._close_surface("mirror", mirror["mirror_id"])
+        self._close_surface("mirror", mirror["mirror_id"], restore_focus=restore_focus)
 
     # ================================================================================================
     # history (opt-in, refs only)
