@@ -269,6 +269,12 @@ test('open with: without a preview it goes back to the preview; other player lis
   await page.at('/open-with');
   await page.see('For streams on Living Room TV');
   await page.close();
+  resolve.candidates = [cand('music_search', [{ id: 'couchside', name: 'Couchside' }, { id: 'b', name: 'B' }])];
+  await previewOf('https://example.org/e', { scenario: { resolve } });
+  await page.click(await page.find(/^CouchsideOpen with$/));
+  await page.at('/open-with');
+  await page.see('For music on Living Room TV');
+  await page.close();
   resolve.candidates = [cand('stream', [])];
   await previewOf('https://example.org/d', { scenario: { resolve } });
   await page.find('Play now');

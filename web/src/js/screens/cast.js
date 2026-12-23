@@ -334,7 +334,7 @@ export function openWithScreen(ctx) {
   let remember = !!pv.remember;
   const group = h('div', { class: 'stack', role: 'radiogroup', 'aria-labelledby': 'avail-h' });
   const useBtn = btn('', { ico: 'check', onClick: () => { pv.player = selected; pv.remember = remember; ctx.back('/preview'); } });
-  const typeName = { youtube_video: 'YouTube', youtube_playlist: 'YouTube', youtube_live: 'YouTube', movie: 'movies', series: 'series', episode: 'episodes', music_track: 'music', music_album: 'music', music_playlist: 'music', stream: 'streams', webpage: 'web pages', file: 'files' }[m.type] || 'this kind of link';
+  const typeName = { youtube_video: 'YouTube', youtube_playlist: 'YouTube', youtube_live: 'YouTube', movie: 'movies', series: 'series', episode: 'episodes', music_track: 'music', music_album: 'music', music_playlist: 'music', music_search: 'music', stream: 'streams', webpage: 'web pages', file: 'files' }[m.type] || 'this kind of link';
   function draw() {
     group.textContent = '';
     for (const p of players) {
