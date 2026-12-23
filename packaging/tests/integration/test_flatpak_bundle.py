@@ -336,12 +336,20 @@ def newer_bundle(installed, name: str) -> str:
     """The same app as a new commit (as a newer release would be), as a bundle: the bundle imported
     into a local repository, committed again on top of itself and bundled."""
     repo = installed["HOME"] / "bundle-repo"
-    if not repo.exists():
-        flatpak("build-import-bundle", str(repo), os.environ["COUCHLOOM_CAST_FLATPAK_BUNDLE"])
     ref = f"app/{APP_ID}/{flatpak('--default-arch').stdout.strip()}/stable"
-    flatpak("build-commit-from", f"--src-ref={ref}", f"--subject={name}", str(repo), ref)
     out = installed["HOME"] / f"{name}.flatpak"
-    flatpak("build-bundle", f"--runtime-repo={FLATHUB}", str(repo), str(out), APP_ID, "stable")
+    steps = [
+        ["flatpak", "build-commit-from", f"--src-ref={ref}", f"--subject={name}", str(repo), ref],
+        ["flatpak", "build-bundle", f"--runtime-repo={FLATHUB}", str(repo), str(out), APP_ID, "stable"],
+    ]
+    if not repo.exists():
+        steps[:0] = [
+            ["ostree", "init", "--mode=archive-z2", f"--repo={repo}"],
+            ["flatpak", "build-import-bundle", str(repo), os.environ["COUCHLOOM_CAST_FLATPAK_BUNDLE"]],
+        ]
+    for step in steps:
+        done = subprocess.run(step, capture_output=True, text=True, timeout=1800)
+        assert done.returncode == 0, (step, done.stdout, done.stderr)
     return str(out)
 
 

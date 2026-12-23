@@ -271,8 +271,9 @@ jobs:
         with:
           python-version: "3.12"
           # elfutils (eu-strip) and librsvg2-common (the SVG loader appstreamcli compose reads the
-          # icon with) are only Recommends of flatpak-builder, and apt-packages skips those.
-          apt-packages: flatpak flatpak-builder elfutils librsvg2-common appstream desktop-file-utils dbus-daemon
+          # icon with) are only Recommends of flatpak-builder, and apt-packages skips those. ostree
+          # makes the local repository the bundle tests commit a newer version of the app into.
+          apt-packages: flatpak flatpak-builder elfutils librsvg2-common appstream desktop-file-utils dbus-daemon ostree
           install: pip install -r requirements-test.txt
       - name: Restore flatpak-builder's cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
