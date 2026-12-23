@@ -32,7 +32,9 @@
      "H264"
     ],
     "stats": true
-   }
+   },
+   "command_progress": true,
+   "player_availability": true
   }
  }
 }

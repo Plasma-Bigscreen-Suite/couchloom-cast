@@ -27,6 +27,7 @@ MEDIA_TYPES = (
     "music_track",
     "music_album",
     "music_playlist",
+    "music_search",  # added 2026-12-23: a search shown in the music app, never played
     "immich_assets",
     "immich_album",
     "file",
@@ -49,6 +50,17 @@ STATUSES = (
     "failed",
 )
 TERMINAL_STATUSES = ("ended", "declined", "expired", "canceled", "failed")
+
+# How usable a player is right now (added 2026-12-23). Only ready and launchable players are ever a
+# default: ready answers now, launchable is closed (or still starting) but can be opened and
+# controlled, unreachable should answer and does not (temporary), uncontrollable is installed
+# without a working control hook or connection, missing is not installed.
+AVAILABILITIES = ("ready", "launchable", "unreachable", "uncontrollable", "missing")
+USABLE = ("ready", "launchable")
+
+# What an app was observed to show, and how far a command has come (added 2026-12-23).
+SHOWN = ("item", "search", "now_playing", "app")
+PHASES = ("resolving", "opening_app", "searching", "shown", "playing")
 
 CAPABILITIES = ("play", "pause", "seek", "stop", "next", "previous", "captions", "shuffle", "repeat")
 VOLUME_MODES = ("absolute", "step", "none")
@@ -113,6 +125,20 @@ class Resolution:
 
 
 @dataclass(frozen=True, slots=True)
+class Availability:
+    """Added 2026-12-23. ``note`` says why in plain words; ``code`` is the problem code to report
+    when a person's cast cannot be opened because of it."""
+
+    state: str  # one of AVAILABILITIES
+    note: str | None = None
+    code: str = "player_unreachable"
+
+    @property
+    def usable(self) -> bool:
+        return self.state in USABLE
+
+
+@dataclass(frozen=True, slots=True)
 class PlayerInfo:
     id: str  # "vacuumtube" | "stremio" | "couchside" | "direct" | "immich_viewer" | "browser" | ...
     name: str
@@ -121,6 +147,21 @@ class PlayerInfo:
     media_types: Sequence[str]
     verified_playback: bool = True  # False: it can only open a page (P23 "page opener")
     note: str | None = None  # why it is missing or limited, in plain words
+    # Added 2026-12-23. None: derived from ``installed`` and ``reachable`` (an older adapter).
+    availability: Availability | None = None
+    # Media types whose availability differs (Couchside searches without Music Assistant being
+    # connected here, but plays only with it).
+    per_type: Mapping[str, Availability] = field(default_factory=dict)
+
+    def available(self, media_type: str | None = None) -> Availability:
+        """How usable this player is, for ``media_type`` when one is given."""
+        found = self.per_type.get(media_type) if media_type else None
+        found = found or self.availability
+        if found is not None:
+            return found
+        if not self.installed:
+            return Availability("missing", self.note, "player_missing")
+        return Availability("ready" if self.reachable else "unreachable", self.note)
 
 
 @dataclass(frozen=True, slots=True)
@@ -169,6 +210,12 @@ class OpenResult:
     item_key: str | None = None
     problem: Problem | None = None
     uncertain: bool = False  # the adapter does not know whether the app acted; reconcile, do not resend
+    # Added 2026-12-23. What the adapter observed on the TV: one of SHOWN, or None when it saw
+    # nothing yet (the open was accepted only).
+    shown: str | None = None
+    # Added 2026-12-23. Playback started and the app's own screen is not open yet: the receiver
+    # calls ``AppScreen.show`` next, and again when a person retries. Never another play.
+    show_next: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -199,6 +246,22 @@ class PlayerAdapter(Protocol):
     def subscribe(self, listener: StateListener) -> Callable[[], None]: ...
     async def focus(self) -> ControlResult: ...
     async def close(self) -> None: ...
+
+
+@runtime_checkable
+class AppScreen(Protocol):
+    """Optional extra of a ``PlayerAdapter`` (added 2026-12-23): bring the app's screen for what
+    already plays to the front. UI only: it never starts, repeats or changes playback."""
+
+    async def show(self) -> ControlResult: ...
+
+
+@runtime_checkable
+class LinkLabel(Protocol):
+    """Optional extra of a ``Resolver`` (added 2026-12-23): what a link is, for the log. A fixed
+    service name and kind ("spotify track"), never anything taken from the link."""
+
+    def label(self, url: str) -> str: ...
 
 
 @runtime_checkable

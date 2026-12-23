@@ -2,13 +2,24 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from urllib.parse import quote
 
 import pytest
 from adapters_stubs import FakeMAClient, FakeMusic, StubFetcher, ma_down, page
 
-from couchloom_adapters.resolvers.music import MusicLink, MusicResolver, _isrc, fold, media_from, parse
+from couchloom_adapters.resolvers import music as music_module
+from couchloom_adapters.resolvers.music import (
+    MusicLink,
+    MusicResolver,
+    _isrc,
+    fold,
+    media_from,
+    page_facts,
+    parse,
+)
+from couchloom_adapters.resolvers.page import parse_page
 
 APPLE_SONG = "https://music.apple.com/us/song/violet-hour/1440000001"
 VIOLET = {
@@ -136,7 +147,8 @@ async def test_no_fetcher_and_playlists_never_get_substitutes():
     page_ = page(body='<meta property="og:title" content="Road Songs by June Vale">')
     playlist = "https://music.apple.com/us/playlist/road-songs/pl.road"
     resolver_, client = resolver(handlers, StubFetcher({playlist: page_}))
-    assert not (await resolver_.resolve(playlist, room=None)).candidates
+    [search] = (await resolver_.resolve(playlist, room=None)).candidates
+    assert search.media.type == "music_search" and search.media.ref == {"query": "Road Songs"}
     assert "music/search" not in [n for n, _ in client.commands]
 
 
@@ -158,6 +170,7 @@ async def test_only_exact_recordings_on_working_providers_are_offered():
         candidate("deezer"),  # not set up and not mapped
         candidate("soundcloud", provider_mappings=[{"provider_domain": "spotify"}, "junk"]),
         candidate("spotify", name="Violet Hour (Live)"),
+        candidate("spotify", available=False),
         candidate("spotify", artists=[{"name": "Someone Else"}]),
         candidate("spotify", album={"name": "Other Album"}),
         candidate("spotify", external_ids=[["isrc", "GB0000000000"]]),
@@ -169,10 +182,12 @@ async def test_only_exact_recordings_on_working_providers_are_offered():
     }
     resolver_, client = resolver(handlers, StubFetcher({APPLE_SONG: page(body=APPLE_PAGE)}))
     resolution = await resolver_.resolve(APPLE_SONG, room=None)
-    assert resolution.ambiguous and resolution.problem.alternatives == ("confirmed_match",)
-    assert [c.media.source for c in resolution.candidates] == ["Music Assistant", "Spotify"]
-    assert [c.media.ref["item_id"] for c in resolution.candidates] == ["1440000001", "ok"]
-    assert all(c.notes[0] == "substitute" and "the same song" in c.notes[1] for c in resolution.candidates)
+    first, *others = resolution.candidates  # the search first: it plays nothing, so nothing is asked
+    assert resolution.problem is None and not resolution.ambiguous
+    assert first.media.ref == {"query": "June Vale Violet Hour"} and "not working" in first.notes[0]
+    assert [c.media.source for c in others] == ["Music Assistant", "Spotify"]
+    assert [c.media.ref["item_id"] for c in others] == ["1440000001", "ok"]
+    assert all(c.notes[0] == "substitute" and "the same song" in c.notes[1] for c in others)
     [(_name, args)] = [c for c in client.commands if c[0] == "music/search"]
     assert args["search_query"] == "June Vale Violet Hour" and args["media_types"] == ["track"]
 
@@ -188,7 +203,8 @@ async def test_page_facts_from_other_tags_and_a_failed_search():
     resolver_, _client = resolver(handlers, StubFetcher({link: page(body=album_page)}))
     facts = await resolver_._public_facts(parse(link))
     assert facts == {"title": "Afterglow", "artist": "June Vale", "album": None, "isrc": None}
-    assert not (await resolver_.resolve(link, room=None)).candidates
+    [search] = (await resolver_.resolve(link, room=None)).candidates  # no substitutes, still a search
+    assert search.media.ref == {"query": "June Vale Afterglow"}
     by = (
         '<meta property="og:title" content="Violet Hour by The Band">'
         '<meta name="twitter:audio:artist_name" content="June Vale">'
@@ -207,3 +223,126 @@ async def test_youtube_music_facts_come_from_oembed():
     link = MusicLink("ytmusic", "track", "v1oletH0urX", YT_LINK)
     resolver_, _client = resolver({}, StubFetcher({oembed("v1oletH0urX"): page(status=500)}))
     assert await resolver_._public_facts(link) == {}
+
+
+def tags(**props):
+    return "".join(f'<meta property="{k.replace("__", ":")}" content="{v}">' for k, v in props.items())
+
+
+@pytest.mark.parametrize(
+    ("url", "props", "title", "artist"),
+    [
+        (  # links stand where one expects names
+            "https://open.spotify.com/track/6violet",
+            {
+                "og__title": "Violet Hour",
+                "og__description": "June Vale · Afterglow · Song · 2024",
+                "music__musician": "https://open.spotify.com/artist/7june",
+                "music__album": "https://open.spotify.com/album/2after",
+            },
+            "Violet Hour",
+            "June Vale",
+        ),
+        (
+            "https://open.spotify.com/album/2afterglow",
+            {
+                "og__title": "Listen to Afterglow - Album by June Vale | Spotify",
+                "music__song": "https://open.spotify.com/track/6violet",
+            },
+            "Afterglow",
+            "June Vale",
+        ),
+        ("https://open.spotify.com/artist/7june", {"og__title": "June Vale"}, "June Vale", None),
+        ("https://open.spotify.com/track/6violet", {"og__title": "Spotify"}, None, None),
+        (
+            "https://music.apple.com/us/album/afterglow/144?i=1440000001",
+            {
+                "og__title": "Violet Hour by June Vale on Apple Music",
+                "music__song": "https://music.apple.com/us/song/violet-hour/1440000001",
+            },
+            "Violet Hour",
+            "June Vale",
+        ),
+        (
+            "https://www.deezer.com/us/track/99",
+            {"og__title": "Violet Hour", "og__description": "June Vale - song - 2024"},
+            "Violet Hour",
+            "June Vale",
+        ),
+        ("https://tidal.com/track/42", {"og__title": "June Vale - Violet Hour"}, "Violet Hour", "June Vale"),
+        (
+            "https://music.youtube.com/browse/MPREb_after",
+            {"og__title": "Afterglow", "og__description": "Album • June Vale"},
+            "Afterglow",
+            "June Vale",
+        ),
+        ("https://music.youtube.com/channel/UCjune", {"og__title": "undefined"}, None, None),
+    ],
+)
+def test_what_each_services_page_says(url, props, title, artist):
+    facts = page_facts(parse(url), parse_page(tags(**props).encode(), url))
+    assert (facts["title"], facts["artist"]) == (title, artist)
+
+
+def test_a_cover_picture_is_kept_when_it_is_secure():
+    link = parse(APPLE_SONG)
+    for image, kept in (("https://images.example/v.jpg", True), ("http://images.example/v.jpg", False)):
+        body = tags(og__title="Violet Hour", og__image=image).encode()
+        assert ("image" in page_facts(link, parse_page(body, APPLE_SONG))) is kept
+
+
+async def test_an_artist_link_searches_for_the_artist():
+    link = "https://open.spotify.com/artist/7june"
+    resolver_, client = resolver({}, StubFetcher({link: page(body=tags(og__title="June Vale"))}))
+    [search] = (await resolver_.resolve(link, room=None)).candidates
+    assert search.media.ref == {"query": "June Vale"} and not client.commands
+    assert "artist" in search.notes[0]
+
+
+async def test_music_assistant_not_connected_still_finds_the_song_in_couchside():
+    pages = StubFetcher({APPLE_SONG: page(body=APPLE_PAGE)})
+    music = FakeMusic(configured=False)
+    music.error = ma_down()
+    found = await MusicResolver(music, pages).resolve(APPLE_SONG, room=None)
+    [search] = found.candidates
+    assert search.notes[0] == "Music Assistant is not connected on this TV" and found.problem is None
+
+
+async def test_an_item_this_account_may_not_play_is_never_played():
+    blocked = {**VIOLET, "provider_mappings": [{"provider_domain": "apple_music", "available": False}]}
+    handlers = {"providers": [provider("apple_music")], "music/item_by_uri": blocked}
+    resolver_, _client = resolver(handlers, StubFetcher({APPLE_SONG: page(body=APPLE_PAGE)}))
+    [search] = (await resolver_.resolve(APPLE_SONG, room=None)).candidates
+    assert search.media.type == "music_search" and "does not let this TV" in search.notes[0]
+    resolver_, _client = resolver(handlers)
+    assert (await resolver_.resolve(APPLE_SONG, room=None)).problem.code == "provider_unavailable"
+
+
+async def test_every_wait_is_bounded(monkeypatch):
+    async def never(*_args, **_kwargs):
+        await asyncio.sleep(60)
+
+    for name in ("MA_TIMEOUT", "FACTS_TIMEOUT", "MATCHES_TIMEOUT"):
+        monkeypatch.setattr(music_module, name, 0.02)
+    music = FakeMusic()
+    music.get_client = never
+    slow = MusicResolver(music, StubFetcher({APPLE_SONG: page(body=APPLE_PAGE)}))
+    [search] = (await slow.resolve(APPLE_SONG, room=None)).candidates
+    assert "did not answer in time" in search.notes[0]
+    slow._public_facts = never
+    assert (await slow.resolve(APPLE_SONG, room=None)).problem.code == "provider_unavailable"
+    resolver_, _client = resolver({}, StubFetcher({APPLE_SONG: page(body=APPLE_PAGE)}))
+    resolver_._confirmed_matches = never
+    assert len((await resolver_.resolve(APPLE_SONG, room=None)).candidates) == 1
+
+
+async def test_a_music_video_upload_is_named_like_the_song():
+    title = "June Vale - Violet Hour (Official Video) [4K Remaster]"
+    body = json.dumps({"title": title, "author_name": "June Vale"})
+    resolver_, _client = resolver({}, StubFetcher({oembed("v1oletH0urX"): page(body=body)}))
+    assert await resolver_._public_facts(parse(YT_LINK)) == {"title": "Violet Hour", "artist": "June Vale"}
+
+
+def test_log_labels_say_service_and_kind_only():
+    label = MusicResolver(FakeMusic()).label
+    assert label(YT_LINK) == "YouTube Music track" and label("https://cast.home.example/") == "music link"

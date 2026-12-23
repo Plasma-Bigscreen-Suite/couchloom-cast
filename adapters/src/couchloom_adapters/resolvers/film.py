@@ -1,7 +1,8 @@
 """Films, series and episodes → exact Stremio TV ids.
 
 Known ids first, no lookup needed beyond confirming the title exists:
-``imdb.com/title/tt…`` (also ``m.``), ``stremio:///detail/<movie|series>/<id>[/<video id>]``,
+``imdb.com/title/tt…`` (also ``m.`` and with a language, ``/de/title/…``),
+``stremio:///detail/<movie|series>/<id>[/<video id>]``,
 ``web.stremio.com/#/detail/…`` and ``app.strem.io/#/detail/…``.
 
 Title lookups (TMDB, Trakt and Letterboxd pages carry the title, often the year, in the
@@ -15,6 +16,9 @@ Before a title search, the public page of a TMDB, Trakt or Letterboxd link is re
 ``SafeFetcher``): when it states exactly one IMDb title id (JSON-LD ``sameAs`` or a link to the
 IMDb title page) that id is used, and its JSON-LD/OpenGraph year fills in a year the address
 lacks. A page that cannot be read changes nothing.
+
+A known id never fails for want of the catalog: when its kind is known (from the link, or from the
+IMDb page itself) Stremio TV is asked to open it without a check.
 
 Outcomes: one exact match (same normalised title, year within one when a year is known, same
 kind) → one candidate; several → ``ambiguous`` (T08), never a guess; a match found by title
@@ -40,6 +44,14 @@ IMDB = re.compile(r"tt\d{5,10}")
 STREMIO_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9:._-]{0,255}")
 CINEMETA = "https://v3-cinemeta.strem.io"
 MANUAL = ("manual_search",)
+IMDB_HOSTS = ("imdb.com", "www.imdb.com", "m.imdb.com")
+_LANGUAGE = re.compile(r"[a-z]{2}(-[A-Za-z]{2})?")
+_SERVICES = {
+    "imdb.com": "IMDb",
+    "themoviedb.org": "TMDB",
+    "trakt.tv": "Trakt",
+    "letterboxd.com": "Letterboxd",
+}
 CONFIRM = "confirm"  # Candidate.notes marker: a person must confirm this match (CHANGES 2026-12-23)
 BY_TITLE = "Matched by title only; check it is the right one"
 
@@ -90,7 +102,9 @@ def parse(url: str) -> FilmQuery | None:
         raise ValueError("This Stremio link does not name a title")
     if parts.scheme not in ("http", "https"):
         return None
-    if host in ("imdb.com", "www.imdb.com", "m.imdb.com"):
+    if host in IMDB_HOSTS:
+        if len(seg) >= 2 and _LANGUAGE.fullmatch(seg[0]):
+            seg = seg[1:]
         if len(seg) >= 2 and seg[0] == "title" and IMDB.fullmatch(seg[1]):
             return FilmQuery(None, known_id=seg[1])
         if seg[:1] == ["name"]:
@@ -231,6 +245,11 @@ class FilmResolver:
         except ValueError:
             return True
 
+    def label(self, url: str) -> str:
+        host = (urlsplit(url).hostname or "").lower()
+        service = next((n for h, n in _SERVICES.items() if host == h or host.endswith(f".{h}")), "Stremio")
+        return f"{service} title"
+
     async def resolve(self, url: str, *, room: str | None) -> Resolution:
         try:
             query = parse(url)
@@ -240,7 +259,30 @@ class FilmResolver:
             return Resolution(problem=Problem("invalid_url", "This is not a film or series link"))
         if query.title and query.season is None and urlsplit(url).scheme in ("http", "https"):
             query = await self._from_page(url, query)
-        return await self.lookup(query)
+        found = await self.lookup(query)
+        if found.problem is not None and (urlsplit(url).hostname or "").lower() in IMDB_HOSTS:
+            return await self._imdb_page(url, query, found)
+        return found
+
+    async def _imdb_page(self, url: str, query: FilmQuery, found: Resolution) -> Resolution:
+        """The catalog is away or does not know this id (a new title, an episode): what IMDb's own
+        page says it is, when it can be read. Else the catalog's answer stands."""
+        meta = await read_page(self.catalog.fetcher, url)
+        facts = page_title(meta, _imdb_name) if meta is not None else PageTitle()
+        if facts.season is not None:  # an episode's id opens nothing; its series and numbers do
+            episode = FilmQuery("series", None, None, facts.title, facts.year, facts.season, facts.episode)
+            return await self.lookup(episode)
+        episode_page = meta is not None and any("TVEpisode" in ld_types(o) for o in meta.linked_data)
+        if facts.kind is None or meta is None or episode_page or meta.og_type == "video.episode":
+            return found
+        media = Media(
+            facts.kind,
+            {"imdb_id": query.known_id},
+            title=facts.title,
+            subtitle=str(facts.year) if facts.year else None,
+            source="Stremio TV",
+        )
+        return Resolution(candidates=(Candidate(media, player_ids=("stremio",)),))
 
     async def _from_page(self, url: str, query: FilmQuery) -> FilmQuery:
         """The IMDb id (exactly one) and the year the page itself states, when it can be read."""
@@ -260,7 +302,20 @@ class FilmResolver:
                 return await self._known(query)
             return await self._by_title(query)
         except LookupError as exc:
+            if query.known_id and query.kind and query.season is None:
+                return self._trusted(query, query.kind)
             return Resolution(problem=Problem("provider_unavailable", str(exc), MANUAL))
+
+    @staticmethod
+    def _trusted(q: FilmQuery, kind: str) -> Resolution:
+        """The link's own id and kind, not checked with the catalog."""
+        if q.video_id:
+            ref = {"series_id": q.known_id, "video_id": q.video_id}
+            media = Media("episode", ref, source="Stremio TV")
+        else:
+            key = "imdb_id" if IMDB.fullmatch(q.known_id or "") else "stremio_id"
+            media = Media(kind, {key: q.known_id}, source="Stremio TV")
+        return Resolution(candidates=(Candidate(media, player_ids=("stremio",)),))
 
     async def _known(self, q: FilmQuery) -> Resolution:
         if not STREMIO_ID.fullmatch(q.known_id or "") or (
@@ -271,16 +326,7 @@ class FilmResolver:
         for kind in kinds:
             meta = await self.catalog.meta(kind, q.known_id)
             if meta is None:  # lookups disabled: trust the explicit id
-                if q.video_id:
-                    media = Media(
-                        "episode", {"series_id": q.known_id, "video_id": q.video_id}, source="Stremio TV"
-                    )
-                else:
-                    ref = (
-                        {"imdb_id": q.known_id} if IMDB.fullmatch(q.known_id) else {"stremio_id": q.known_id}
-                    )
-                    media = Media(kind, ref, source="Stremio TV")
-                return Resolution(candidates=(Candidate(media, player_ids=("stremio",)),))
+                return self._trusted(q, kind)
             if not meta:
                 continue
             if q.video_id or q.season is not None:
@@ -353,6 +399,11 @@ class FilmResolver:
                 problem=Problem("no_match", f"Season {q.season} episode {q.episode} was not found", MANUAL)
             )
         return Resolution(candidates=tuple(candidates), ambiguous=len(candidates) > 1)
+
+
+def _imdb_name(text: str) -> str:
+    """IMDb's OpenGraph title reads "Alpine Light (2025) ⭐ 7.9 | Documentary"."""
+    return re.split(r" \(\D*\d{4}| ⭐| \| | - IMDb", text)[0].strip()
 
 
 async def read_page(fetcher: SafeFetcher, url: str) -> PageMeta | None:

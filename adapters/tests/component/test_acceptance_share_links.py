@@ -44,6 +44,20 @@ async def test_an_apple_podcasts_episode_plays_its_public_audio(registry, sites)
     assert "/podcast/ep1.mp3" in sites.media.paths()
 
 
+async def test_an_imdb_short_link_opens_the_title(registry, sites):
+    register(registry)
+    found = await registry.resolver_for("https://imdb.to/3Cr0ss").resolve("https://imdb.to/3Cr0ss", room=None)
+    assert found.candidates[0].media.ref == {"imdb_id": "tt9000002"}
+
+
+async def test_a_spotify_short_link_without_music_assistant_is_a_couchside_search(registry, sites):
+    register(registry)
+    url = "https://spotify.link/s0ngLink"
+    found = await registry.resolver_for(url).resolve(url, room=None)
+    assert found.candidates[0].media.ref == {"query": "June Vale Violet Hour"}
+    assert found.candidates[0].notes[0] == "Music Assistant is not connected on this TV"
+
+
 async def test_a_short_link_is_followed_through_the_guarded_fetcher(registry, sites):
     register(registry)
     found = await registry.resolver_for("https://boxd.it/2a1m").resolve("https://boxd.it/2a1m", room=None)

@@ -73,6 +73,7 @@ VIOLET_SPOTIFY = {
     "provider": "spotify",
     "uri": "spotify://track/6violetHourSp",
 }
+VIOLET_SPOTIFY_LINK = "https://open.spotify.com/track/6violetHourSp?si=share"
 ROOM_PLAYER = "living-room-sendspin"
 KITCHEN_PLAYER = "kitchen-speaker"
 

@@ -32,6 +32,8 @@ WATCH = f"https://www.youtube.com/watch?v={ALPINE}"
         (" 12M14S ", 734.0),
         ("1h2m3s", 3723.0),
         ("2h", 7200.0),
+        ("12:14", 734.0),
+        ("1:02:03", 3723.0),
         ("soon", None),
         ("1x", None),
     ],
@@ -50,6 +52,10 @@ def test_start_times(value, seconds):
         (f"https://www.youtube-nocookie.com/embed/{ALPINE}", ALPINE, None, None, False, False, None),
         (f"https://youtube.com/playlist?list={PLAYLIST}", None, PLAYLIST, None, False, False, None),
         (f"{WATCH}&list={PLAYLIST}&index=4", ALPINE, PLAYLIST, None, False, False, 4),
+        (f"{WATCH}&list=WL&t=5", ALPINE, None, 5.0, False, False, None),  # Watch later is private
+        (f"{WATCH}&list=PL!", ALPINE, None, None, False, False, None),
+        (f"{WATCH}&time_continue=9", ALPINE, None, 9.0, False, False, None),
+        (f"{WATCH}&t=soon#start=8", ALPINE, None, 8.0, False, False, None),
         (f"{WATCH}&list={PLAYLIST}&index=last", ALPINE, PLAYLIST, None, False, False, None),
     ],
 )
@@ -70,7 +76,8 @@ def test_link_forms(url, video, playlist, start, live, short, index):
     [
         "https://www.youtube.com/feed/subscriptions",
         "https://www.youtube.com/watch?v=short",
-        f"https://www.youtube.com/watch?v={ALPINE}&list=PL!",
+        "https://www.youtube.com/playlist?list=PL!",
+        "https://www.youtube.com/playlist?list=WL",
         "https://www.youtube.com/playlist",
         "https://youtu.be/",
     ],
@@ -150,3 +157,16 @@ async def test_unusable_links_are_problems():
     resolver = YouTubeResolver()
     assert (await resolver.resolve("https://www.youtube.com/feed", room=None)).problem.code == "invalid_url"
     assert (await resolver.resolve("https://vimeo.com/1", room=None)).problem.code == "invalid_url"
+
+
+@pytest.mark.parametrize(
+    ("url", "label"),
+    [
+        (WATCH, "YouTube video"),
+        (f"https://www.youtube.com/shorts/{ALPINE}", "YouTube short"),
+        (f"https://www.youtube.com/live/{ALPINE}", "YouTube live"),
+        (f"https://www.youtube.com/playlist?list={PLAYLIST}", "YouTube playlist"),
+    ],
+)
+def test_log_labels_say_the_kind_and_never_the_id(url, label):
+    assert YouTubeResolver().label(url) == label

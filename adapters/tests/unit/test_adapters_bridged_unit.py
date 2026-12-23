@@ -58,6 +58,7 @@ def test_helpers_read_only_sane_values():
         (not_sent("player_unreachable"), "player_unreachable", False),
         (not_sent("content_not_found"), "no_match", False),
         (not_sent("invalid_request"), "unsupported", False),
+        (not_sent("superseded"), "not_ready", False),
     ],
 )
 def test_bridge_failures_become_honest_open_results(error, code, uncertain):
@@ -116,8 +117,19 @@ async def test_a_playlist_opens_without_following_it():
     bridge.replies["open"] = {"delivery": "playlist_selected"}
     request = OpenRequest("c-pl", Media("youtube_playlist", {"playlist_id": "PLharbourLights01"}))
     result = await vt.open(request)
-    assert result.ok and result.item_key is None and vt.expect.done and not vt._tasks
+    assert result.ok and result.status == "ready" and result.item_key == "PLharbourLights01"
+    assert result.shown == "item" and vt.expect.done and not vt._tasks
     assert bridge.requests[0][1]["content_type"] == "playlist"
+    # its videos come and go: it is still the playlist that was cast
+    bridge.push([vt_entry({"state": "idle", "playlist_id": "PLharbourLights01"})])
+    assert vt._state_now() is None  # shown, nothing loaded yet: not an end
+    for video_id in (ALPINE, OTHER):
+        bridge.push([vt_entry(playing(video_id, playlist_id="PLharbourLights01"))])
+        assert vt._state_now().item_key == "PLharbourLights01" and vt._state_now().status == "playing"
+    assert (await vt.control("pause", None, "PLharbourLights01")).ok
+    bridge.push([vt_entry(playing(OTHER))])  # a person moved on to something else
+    assert vt._state_now().item_key == OTHER
+    assert (await vt.control("pause", None, "PLharbourLights01")).problem.code == "wrong_item"
 
 
 async def opened(bridge: StubBridge, start, *, settle=2.0, sample=0.05):
@@ -311,3 +323,46 @@ async def test_stremio_state_and_controls():
     assert (await stremio.control("pause", None, "tt0000001")).problem.code == "wrong_item"
     assert (await stremio.control("seek", 30, "tt9100001")).ok
     assert (await stremio.control("next", None, None)).problem.code == "unsupported"
+
+
+class Clock:
+    now = 100.0
+
+    def __call__(self):
+        return self.now
+
+
+async def test_availability_tells_closed_starting_silent_and_uncontrollable_apart():
+    bridge = StubBridge()
+    vt = VacuumTubeAdapter(bridge)
+    vt.watch.clock = clock = Clock()
+
+    async def state(**entry):
+        bridge.push([vt_entry(**entry)])
+        info = await vt.info()
+        assert info.reachable is info.availability.usable
+        return info.availability.state
+
+    assert await state(running=False, control=False) == "launchable"
+    assert await state(running=True, control=False) == "launchable"  # still starting
+    clock.now += 21
+    assert await state(running=True, control=False) == "unreachable"
+    assert "does not answer" in (await vt.info()).note
+    assert await state(running=True) == "ready"
+    assert await state(running=True, control=False) == "launchable"  # silent again: counted afresh
+    assert await state(running=True, content_types=[]) == "uncontrollable"
+    assert await state(installed=False) == "missing"
+    bridge.push([vt_entry(running=False)])
+    bridge.snapshot["available"] = False
+    assert (await vt.info()).availability.state == "unreachable"
+    bridge.reachable = False
+    down = await vt.info()
+    assert down.availability.state == "unreachable" and "Bridge is not running" in down.note
+
+
+async def test_an_app_that_cannot_be_used_is_refused_with_its_reason():
+    bridge = StubBridge([{"id": "stremio", "installed": True, "content_types": []}])
+    stremio = StremioAdapter(bridge)
+    refused = await stremio.open(OpenRequest("c1", Media("movie", {"imdb_id": "tt9000002"})))
+    assert refused.problem.code == "player_unreachable" and "cannot be controlled" in refused.problem.message
+    assert not bridge.requests

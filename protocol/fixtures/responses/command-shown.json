@@ -1,0 +1,19 @@
+{
+ "_comment": "The app was observed to show a search: nothing plays until a person chooses.",
+ "_schema": "command_result",
+ "value": {
+  "command_id": "6f1f2c3a-0000-4000-8000-000000000001",
+  "status": "ready",
+  "item_id": "i-3f6a1c2b4d5e",
+  "request_id": null,
+  "revision": 418,
+  "detail": {
+   "code": "shown",
+   "message": "Couchside shows a search for this; choose what to play there",
+   "phase": "shown",
+   "player": "couchside",
+   "player_name": "Couchside",
+   "shown": "search"
+  }
+ }
+}

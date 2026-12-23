@@ -55,7 +55,11 @@ class StubBridge:
         self.reachable = True
         self.controls: list[tuple[str, dict]] = []
         self.requests: list[tuple[str, dict]] = []
+        self.closed = False
         self.replies: dict[str, Any] = {}  # command -> result, or a BridgeError to raise
+
+    async def close(self) -> None:
+        self.closed = True
 
     def subscribe(self, listener):
         self.listeners.append(listener)
@@ -91,6 +95,11 @@ class StubBridge:
     async def ws_request(self, command: str, **arguments):
         self.requests.append((command, arguments))
         return self._reply(command)
+
+    async def open_app(self, app, content_type, content_id, *, rid):
+        return await self.ws_request(
+            "open", rid=rid, app=app, content_type=content_type, content_id=content_id
+        )
 
 
 def sent(code: str = "timeout") -> BridgeError:

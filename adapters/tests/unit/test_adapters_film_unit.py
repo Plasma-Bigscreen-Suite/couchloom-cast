@@ -41,6 +41,8 @@ def search(path: str, metas) -> tuple[str, object]:
     ("url", "query"),
     [
         ("stremio:///detail/movie/tt9000002", FilmQuery("movie", known_id="tt9000002")),
+        ("https://www.imdb.com/de/title/tt9000002/?ref_=ext_shr", FilmQuery(None, known_id="tt9000002")),
+        ("https://m.imdb.com/es-es/title/tt9000002/", FilmQuery(None, known_id="tt9000002")),
         (
             "https://app.strem.io/#/detail/series/tt9100001/tt9100001%3A1%3A2",
             FilmQuery("series", known_id="tt9100001", video_id="tt9100001:1:2"),
@@ -100,8 +102,65 @@ async def test_unclaimed_links():
 )
 async def test_a_broken_catalog_is_provider_unavailable(answer, message):
     resolver = FilmResolver(catalog(("/meta/movie/tt9000002.json", answer)))
-    resolution = await resolver.lookup(FilmQuery("movie", known_id="tt9000002"))
+    resolution = await resolver.lookup(FilmQuery(None, known_id="tt9000002"))
     assert resolution.problem.code == "provider_unavailable" and message in resolution.problem.message
+    known = await resolver.lookup(FilmQuery("movie", known_id="tt9000002"))  # id and kind: no need to ask
+    assert known.problem is None and known.candidates[0].media.ref == {"imdb_id": "tt9000002"}
+
+
+def imdb(link_path: str, body: str, *pages) -> FilmResolver:
+    films = catalog(*pages)
+    films.fetcher.pages[f"https://www.imdb.com{link_path}"] = page(body=body)
+    return FilmResolver(films)
+
+
+def ld(data: dict) -> str:
+    return f'<script type="application/ld+json">{json.dumps(data)}</script>'
+
+
+async def test_a_title_the_catalog_does_not_know_is_what_imdb_says_it_is():
+    body = ld({"@type": "TVSeries", "name": "Alpine Light", "datePublished": "2026-11-01"})
+    found = await imdb("/title/tt9900009/", body).resolve("https://www.imdb.com/title/tt9900009/", room=None)
+    [candidate] = found.candidates
+    assert candidate.media.type == "series" and candidate.media.ref == {"imdb_id": "tt9900009"}
+    assert (candidate.media.title, candidate.media.subtitle) == ("Alpine Light", "2026")
+    body = (
+        '<meta property="og:title" content="Alpine Light (TV Movie 2025) ⭐ 7.9 | Documentary">'
+        '<meta property="og:type" content="video.movie">'
+    )
+    found = await imdb("/title/tt9900010/", body).resolve("https://www.imdb.com/title/tt9900010/", room=None)
+    assert found.candidates[0].media.title == "Alpine Light" and found.candidates[0].media.type == "movie"
+
+
+async def test_an_imdb_episode_opens_as_an_episode_of_its_series():
+    episode = {
+        "@type": "TVEpisode",
+        "name": "Low Tide",
+        "episodeNumber": 2,
+        "partOfSeason": {"seasonNumber": 1},
+        "partOfSeries": {"name": "Harbour Lights", "datePublished": "2021"},
+    }
+    pages = (
+        search("/catalog/series/top/search=Harbour%20Lights.json", [SERIES]),
+        meta("/meta/series/tt9100001.json", SERIES),
+    )
+    url = "https://www.imdb.com/title/tt9100102/"
+    found = await imdb("/title/tt9100102/", ld(episode), *pages).resolve(url, room=None)
+    assert found.candidates[0].media.ref["video_id"] == "tt9100001:1:2"
+    del episode["episodeNumber"]  # which one is not said: never the episode's id as if it were a series
+    unknown = await imdb("/title/tt9100102/", ld(episode), *pages).resolve(url, room=None)
+    assert unknown.problem.code == "no_match" and not unknown.candidates
+
+
+async def test_an_imdb_page_that_cannot_be_read_leaves_the_catalogs_answer():
+    found = await FilmResolver(catalog()).resolve("https://www.imdb.com/title/tt9900009/", room=None)
+    assert found.problem.code == "no_match" and found.problem.alternatives == ("manual_search",)
+
+
+def test_log_labels_name_the_service_only():
+    label = FilmResolver(catalog()).label
+    assert label("https://m.imdb.com/title/tt9000002/") == "IMDb title"
+    assert label("stremio:///detail/movie/tt9000002") == "Stremio title"
 
 
 async def test_catalog_answers_that_are_not_objects_mean_unknown():

@@ -113,6 +113,7 @@ class Gateway:
             ("GET", "/commands/{command_id}", self.commands_get),
             ("POST", "/commands/{command_id}/cancel", self.commands_cancel),
             ("POST", "/commands/{command_id}/queue", self.commands_queue),
+            ("POST", "/commands/{command_id}/show", self.commands_show),
             ("GET", "/state", self.state),
             ("GET", "/events", self.events),
             ("GET", "/queue", self.queue_get),
@@ -349,6 +350,9 @@ class Gateway:
 
     async def commands_queue(self, request: web.Request) -> web.StreamResponse:
         return _json(self.receiver.command_to_queue(self.auth(request), request.match_info["command_id"]))
+
+    async def commands_show(self, request: web.Request) -> web.StreamResponse:
+        return _json(self.receiver.command_show(self.auth(request), request.match_info["command_id"]))
 
     # -- state and events ---------------------------------------------------------------------------
 

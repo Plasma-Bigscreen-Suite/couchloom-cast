@@ -85,6 +85,9 @@ class MAClient:
             except (aiohttp.ClientError, OSError, TimeoutError, ValueError, TypeError) as exc:
                 await self._close_quietly()
                 raise MAError("provider_unavailable", "Music Assistant cannot be reached") from exc
+            except asyncio.CancelledError:  # stopped while connecting: leave no open session behind
+                await self._close_quietly()
+                raise
             if not isinstance(info, dict) or "schema_version" not in info:
                 await self._close_quietly()
                 raise MAError("provider_unavailable", "This is not a Music Assistant server")
@@ -184,6 +187,8 @@ class MusicAssistantConnection:
         self.client_factory = client_factory
         self.client: MAClient | None = None
         self._last: ServiceStatus | None = None
+        self._refused = False  # the token was refused: asking again cannot help, only new settings
+        self._speakers: list[dict[str, str]] = []  # from the last test, for choosing this TV's one
 
     def settings(self) -> dict[str, Any] | None:
         try:
@@ -232,6 +237,7 @@ class MusicAssistantConnection:
                     "label": "This room's speaker",
                     "secret": False,
                     "value": data.get("player_id") if data else None,
+                    "choices": list(self._speakers),
                 },
             ],
         }
@@ -239,9 +245,10 @@ class MusicAssistantConnection:
     async def status(self) -> ServiceStatus:
         if self.settings() is None:
             return ServiceStatus(self.id, "Music Assistant", "not_configured")
-        return self._last or ServiceStatus(
-            self.id, "Music Assistant", "connected", "Not tested since start-up"
-        )
+        online = self.client is not None and self.client.connected
+        if self._last is None or not (online or self._refused):
+            return await self.test()  # never "connected" from an earlier time
+        return self._last
 
     async def test(self) -> ServiceStatus:
         data = self.settings()
@@ -251,8 +258,15 @@ class MusicAssistantConnection:
             client = await self.get_client()
             players = await client.command("players/all")
         except MAError as exc:
+            self._refused = exc.code == "sign_in_required"
             self._last = ServiceStatus(self.id, "Music Assistant", "error", str(exc))
             return self._last
+        self._refused = False
+        self._speakers = [
+            {"id": str(p["player_id"]), "name": str(p.get("name") or p["player_id"])}
+            for p in players or []
+            if isinstance(p, dict) and p.get("player_id")
+        ][:64]
         wanted = data.get("player_id")
         found = next((p for p in players or [] if isinstance(p, dict) and p.get("player_id") == wanted), None)
         if wanted and found is None:
@@ -266,6 +280,10 @@ class MusicAssistantConnection:
         return self._last
 
     async def configure(self, values: Mapping[str, str]) -> ServiceStatus:
+        """Tested before it is kept. Without ``url`` only what is given changes (a new speaker)."""
+        kept = self.settings()
+        if "url" not in values and kept:
+            values = {"url": kept["url"], "player_id": kept.get("player_id") or "", **values}
         url = str(values.get("url") or "").strip().rstrip("/")
         token = str(values.get("token") or "").strip()
         player_id = str(values.get("player_id") or "").strip()
@@ -296,10 +314,14 @@ class MusicAssistantConnection:
                 write_private_json(self.path, json.loads(previous))
         return status
 
-    async def disconnect(self) -> ServiceStatus:
+    async def close(self) -> None:
+        """The receiver stops: end the session, keep the settings."""
         if self.client is not None:
             await self.client.close()
             self.client = None
+
+    async def disconnect(self) -> ServiceStatus:
+        await self.close()
         remove(self.path)
         self._last = None
         return ServiceStatus(self.id, "Music Assistant", "not_configured")

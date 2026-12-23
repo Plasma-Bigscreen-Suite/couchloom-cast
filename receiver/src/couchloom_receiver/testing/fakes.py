@@ -19,6 +19,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from couchloom_protocol.media import media_key
 from couchloom_protocol.ports import (
+    Availability,
     Candidate,
     ControlResult,
     Media,
@@ -68,7 +69,14 @@ class FakePlayer:
     verified: bool = True
     installed: bool = True
     reachable: bool = True
+    availability: Availability | None = None  # None: from installed and reachable
+    per_type: dict[str, Availability] = field(default_factory=dict)
     ready_only: bool = False  # Stremio: shows details, playback needs a person
+    accept_only: bool = False  # accepts an open and says nothing about playback
+    shown: str | None = None
+    show_next: bool = False  # Couchside: the music plays first, then its screen is opened
+    show_problem: Problem | None = None
+    shows: int = 0
     open_delay: float = 0.0
     volume: Volume = field(default_factory=lambda: Volume("absolute", 0.36, False, "Living Room TV"))
     fail_next: Problem | None = None
@@ -91,6 +99,8 @@ class FakePlayer:
             tuple(self.media_types),
             verified_playback=self.verified,
             note=None if self.installed else f"{self.name} is not installed",
+            availability=self.availability,
+            per_type=dict(self.per_type),
         )
 
     def _notify(self) -> None:
@@ -137,13 +147,22 @@ class FakePlayer:
             if self.uncertain_acted:
                 self._show(request, key, notify=False)
         else:
-            self._show(request, key)
-            result = OpenResult(ok=True, status="ready" if self.ready_only else "playing", item_key=key)
+            searching = request.media.type == "music_search"
+            if not self.accept_only:
+                self._show(request, key)
+            status = "opening" if self.accept_only else "ready" if self.ready_only or searching else "playing"
+            result = OpenResult(
+                ok=True,
+                status=status,
+                item_key=key,
+                shown="search" if searching else self.shown,
+                show_next=self.show_next and not searching,
+            )
         self.results[request.command_id] = result
         return result
 
     def _show(self, request: OpenRequest, key: str, notify: bool = True) -> None:
-        status = "ready" if self.ready_only else "playing"
+        status = "ready" if self.ready_only or request.media.type == "music_search" else "playing"
         self.current = PlaybackState(
             status=status,
             item_key=key,
@@ -206,6 +225,14 @@ class FakePlayer:
         return None
 
 
+class FakeCouchside(FakePlayer):
+    """Has a screen of its own to open once the music plays (``AppScreen``)."""
+
+    async def show(self) -> ControlResult:
+        self.shows += 1
+        return ControlResult(self.show_problem is None, self.show_problem)
+
+
 def _sign_in_rule(request: OpenRequest) -> Problem | None:
     if request.media.type == "webpage" and "/watch/" in str(request.media.ref.get("url", "")):
         return Problem("sign_in_required", "This page needs a sign-in", ("find_in_stremio", "mirror"))
@@ -218,12 +245,13 @@ def default_players() -> list[FakePlayer]:
     return [
         FakePlayer("vacuumtube", "VacuumTube", ("youtube_video", "youtube_playlist", "youtube_live")),
         FakePlayer("stremio", "Stremio TV", ("movie", "series", "episode"), capabilities=(), ready_only=True),
-        FakePlayer(
+        FakeCouchside(
             "couchside",
             "Couchside",
-            ("music_track", "music_album", "music_playlist"),
+            ("music_track", "music_album", "music_playlist", "music_search"),
             capabilities=("play", "pause", "seek", "stop", "next", "previous", "shuffle", "repeat"),
             volume=Volume("absolute", 0.42, False, "Living Room speaker"),
+            show_next=True,
         ),
         FakePlayer("direct", "Video player", ("file", "stream", "webpage"), fail_rule=_sign_in_rule),
         FakePlayer(
