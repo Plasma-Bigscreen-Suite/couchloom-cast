@@ -343,11 +343,12 @@ def said(conn):
 
 
 async def test_it_proves_to_be_alive_by_taking_a_connection(make, serving):
-    conn = serving(make(ad=FakeAdvertisement(), patience=(0.3, 60.0)))
+    conn = serving(make(ad=FakeAdvertisement()))
     await conn.start()
     await ready(conn)
     conn.advertisement.names.add("Living room")
     await until(lambda: conn.visible and conn.checked_at)
+    conn.patience = (0.3, 60.0)
     first, proc = conn.checked_at, conn.proc
     await until(lambda: conn.checked_at > first)
     await asyncio.sleep(0.5)  # longer than its patience
@@ -359,9 +360,10 @@ async def test_it_proves_to_be_alive_by_taking_a_connection(make, serving):
 
 
 async def test_one_that_hangs_is_started_again(make, serving):
-    conn = serving(make(patience=(0.3, 60.0), answer_timeout=0.05))
+    conn = serving(make(answer_timeout=0.05))
     await conn.start()
     await until(lambda: conn.checked_at)
+    conn.patience = (0.3, 60.0)
     (conn.folder / "hang").touch()  # it runs and its port is open, but nobody answers
     proc = conn.proc
     health = await until(lambda: (h := conn.airplay_state().health).restarts and h)
@@ -381,22 +383,24 @@ async def test_one_that_never_gets_ready_is_started_again(make, monkeypatch):
 
 
 async def test_one_that_lost_its_name_is_started_again(make, serving):
-    conn = serving(make(ad=FakeAdvertisement(), patience=(60.0, 0.3)))
+    conn = serving(make(ad=FakeAdvertisement()))
     await conn.start()
     await ready(conn)
     conn.advertisement.names.add("Living room")
     await until(lambda: conn.visible)
+    conn.patience = (60.0, 0.3)
     conn.advertisement.names.clear()  # Avahi was started again: it forgot what UxPlay registered
     await until(lambda: conn.airplay_state().health.restarts == 1)
     assert conn.airplay_state().health.last_exit_reason == "not_visible"
 
 
 async def test_a_phone_is_never_cut_off_by_a_look_that_fails(make):
-    conn = make(patience=(0.2, 0.2))  # nothing answers and nothing is announced
+    conn = make()
     await conn.configure({"enabled": True})
     await ready(conn)
     say(conn, *CONNECT, MIRROR)
     await until(lambda: conn.airplay_state().session)
+    conn.patience = (0.2, 0.2)  # nothing answers and nothing is announced
     proc = conn.proc
     await asyncio.sleep(0.8)
     assert conn.proc is proc and conn.airplay_state().session and conn.health.restarts == 0
@@ -405,9 +409,10 @@ async def test_a_phone_is_never_cut_off_by_a_look_that_fails(make):
 
 
 async def test_a_phone_that_comes_during_the_look_is_not_cut_off(make, monkeypatch):
-    conn = make(patience=(0.0, 0.0))
+    conn = make(patience=(60.0, 60.0))  # it may take its time to get ready
 
     async def meanwhile():
+        conn.patience = (0.0, 0.0)  # this look finds it useless
         conn.output.clients.add("27")
         return False
 
