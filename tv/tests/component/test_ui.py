@@ -263,6 +263,74 @@ def test_incoming_cast_play_now(run):
     assert not app.surface.isVisible()  # hidden at once, until the receiver moves on
 
 
+def test_a_phone_that_cannot_wait_is_allowed_or_not(run):
+    """AirPlay and a mirrored screen have no place in the queue; nothing happens unless allowed."""
+    app = decision(run, "airplay-request")
+    request = app.model.snapshot["requests"][0]
+    assert app.focus_name() == "declineButton"
+    assert not app.find("queueButton", app.surface).isVisible()
+    assert app.find("incomingTitle", app.surface).property("text") == "Allow AirPlay?"
+    note = app.find("incomingNote", app.surface)
+    assert note.isVisible() and note.property("text") == request["note"]
+    allow = app.find("playNowButton", app.surface)
+    assert allow.property("text") == "Allow"
+    app.press("left")
+    assert app.focus_name() == "playNowButton"
+    app.press("ok")
+    sent = app.sent("request.decide")[-1]
+    assert (sent["request_id"], sent["decision"]) == (request["request_id"], "play_now")
+
+
+def test_ok_on_a_phone_that_cannot_wait_declines(run):
+    app = decision(run, "airplay-request")
+    app.press("ok")
+    assert app.sent("request.decide")[-1]["decision"] == "decline"
+
+
+def test_a_request_without_a_note_shows_none(run):
+    app = decision(run, "guest-request")
+    assert not app.find("incomingNote", app.surface).isVisible()
+
+
+def test_after_a_cast_ends_is_a_setting(run):
+    app = run("household-owner", "T16")
+    row = app.find("castAfter")
+    assert row.property("currentIndex") == 0  # keep paused, unless somebody chose otherwise
+    row.activated.emit(1)
+    pump(0.2)
+    sent = app.sent("settings.set")[-1]
+    assert (sent["key"], sent["value"]) == ("cast.after", "resume")
+
+
+@pytest.mark.parametrize(
+    ("reason", "words"),
+    [
+        ("awaiting_person", "pick a source"),
+        ("stopped", "choose Play now"),
+        ("tv_in_use", "something else is playing"),
+        ("player_unavailable", "isn’t available"),
+    ],
+)
+def test_the_queue_says_why_it_waits(run, tmp_path, reason, words):
+    from couchloom_cast_tv.fixture import load_fixture
+
+    snapshot = load_fixture("household-owner")
+    snapshot["queue"]["paused_reason"] = reason
+    path = tmp_path / "paused.json"
+    path.write_text(json.dumps(snapshot))
+    app = run(str(path), "T07")
+    label = app.find("queuePaused")
+    assert label.isVisible() and words in label.property("text")
+    app.press("ok", settle=0.6)  # the first item's menu
+    start = next(i for i in app.items() if i.objectName() == "startQueue")
+    if reason not in ("stopped", "tv_in_use"):
+        assert not start.isVisible() and app.focus_name() != "startQueue"
+        return
+    assert app.focus_name() == "startQueue"
+    app.press("ok")
+    assert app.sent("queue.skip")
+
+
 def test_pairing_request_back_declines(run):
     app = decision(run, "pairing-pending")
     pairing_id = app.model.snapshot["pairing"]["requests"][0]["pairing_id"]

@@ -19,6 +19,7 @@ REPLACE = {
     "text_input": "text_input",
     "update": "update",
     "browser": "browser",
+    "sound": "sound",
 }
 # Events whose `data` is an object holding the new value under the same key.
 WRAPPED = {
