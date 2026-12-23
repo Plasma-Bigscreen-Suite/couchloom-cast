@@ -9,6 +9,7 @@ from dataclasses import replace
 
 import pytest
 from couchloom_protocol import schemas
+from couchloom_protocol.fixtures import fixture_dir, load_fixture
 from couchloom_protocol.ports import (
     AirPlayHealth,
     AirPlayReceiver,
@@ -473,3 +474,24 @@ async def test_the_log_is_read_over_the_connection(tv):
     log = tv.airplay.log()
     schemas.validate("airplay_log", log)
     assert log["lines"] == [{"at": "2026-12-23T04:26:40Z", "text": "UxPlay 1.73.7 started"}]
+
+
+async def test_a_sample_household_can_say_how_airplay_does(paths):
+    """What the TV app's tests start the receiver with (``--fixture``)."""
+    household = load_fixture("household-owner")
+    sample = fixture_dir() / "responses" / "airplay-health.json"
+    health = json.loads(sample.read_text(encoding="utf-8"))["value"]
+    household["receiver"]["airplay"]["health"] = health
+    rx, _ = make_receiver(paths)
+    await rx.start()
+    try:
+        rx.load_fixture(household)
+        view = rx.airplay.view()
+        assert view["running"] and view["reachable"]
+        assert view["health"] == {**health, "checked_at": None}  # nothing looks after a sample
+        household["receiver"]["airplay"]["health"] = {**health, "running_since": None, "last_exit": None}
+        rx.load_fixture(household)
+        view = rx.airplay.view()
+        assert not view["running"] and view["health"]["last_exit"] is None
+    finally:
+        await rx.stop()
