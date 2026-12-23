@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 PACKAGING = Path(__file__).resolve().parents[1]
-for folder in ("doctor", "checks", "flatpak"):
+for folder in ("doctor", "checks", "flatpak", "update"):
     if str(PACKAGING / folder) not in sys.path:
         sys.path.insert(0, str(PACKAGING / folder))
 
@@ -89,7 +89,7 @@ def home(tmp_path, monkeypatch):
         "#!/bin/sh\n"
         f'echo "$*" >> "{log}"\n'
         'case "$*" in *is-active*) echo "${STUB_ACTIVE:-inactive}"; exit 3 ;; '
-        '*is-enabled*) echo "${STUB_ENABLED:-disabled}"; exit 1 ;; esac\n'
+        '*is-enabled*) echo "${STUB_ENABLED:-disabled}"; [ "${STUB_ENABLED:-}" = enabled ]; exit ;; esac\n'
     )
     script.chmod(script.stat().st_mode | stat.S_IEXEC)
     monkeypatch.setenv("PATH", f"{stubs}:{os.environ['PATH']}")

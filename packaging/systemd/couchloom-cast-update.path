@@ -1,0 +1,15 @@
+# Starts the updater when the TV app's Update now leaves a request in the folder the receiver
+# shares with the host: the per-user install's data folder, or the Flatpak's own (the receiver
+# inside the sandbox writes there without any permission to reach the host). The updater removes
+# the request when it starts, so it runs once for each press.
+[Unit]
+Description=Couchloom Cast: update when the TV app asks
+Documentation=https://github.com/Plasma-Bigscreen-Suite/couchloom-cast#updates
+
+[Path]
+PathExists=%h/.local/share/couchloom-cast/update/request
+PathExists=%h/.var/app/io.github.plasmabigscreensuite.CouchloomCast/data/couchloom-cast/update/request
+Unit=couchloom-cast-update.service
+
+[Install]
+WantedBy=paths.target

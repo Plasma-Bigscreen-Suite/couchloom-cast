@@ -17,6 +17,7 @@ REPLACE = {
     "photos": "photos",
     "mirror": "mirror",
     "text_input": "text_input",
+    "update": "update",
 }
 # Events whose `data` is an object holding the new value under the same key.
 WRAPPED = {"surface": "surface", "match": "match", "recovery": "recovery", "devices": "devices"}

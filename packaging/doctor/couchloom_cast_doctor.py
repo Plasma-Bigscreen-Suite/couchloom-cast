@@ -171,6 +171,53 @@ def check_service(kind: str = NATIVE, places: Places | None = None) -> list[Find
     return found
 
 
+def check_updates(kind: str = NATIVE, places: Places | None = None) -> list[Finding]:
+    """The updater (README "Updates"): its units on the host, the TV's setting and its last run."""
+    places = places or Places.from_env(kind=kind)
+    found: list[Finding] = []
+    if kind != SANDBOX:  # systemd is the host's
+        timer = systemctl("is-enabled", "couchloom-cast-update.timer")
+        path = systemctl("is-enabled", "couchloom-cast-update.path")
+        if timer == "enabled":
+            found.append(Finding("ok", "Nightly updates are on (couchloom-cast-update.timer)"))
+        elif timer != "unavailable":
+            found.append(
+                Finding(
+                    "warn",
+                    f"Nightly updates are off ({timer})",
+                    "Turn them on: systemctl --user enable --now couchloom-cast-update.timer",
+                )
+            )
+        if path not in ("enabled", "unavailable"):
+            found.append(
+                Finding(
+                    "warn",
+                    "Update now on the TV will not start the updater",
+                    "systemctl --user enable --now couchloom-cast-update.path",
+                )
+            )
+    if read_json(places.config / "settings.json").get("update.auto") is False:
+        found.append(Finding("ok", "Automatic updates are off in TV preferences; Update now still works"))
+    state = read_json(places.data / "update" / "state.json")
+    last = state.get("last") if isinstance(state.get("last"), dict) else None
+    if not state:
+        found.append(
+            Finding("warn", "The updater has not run on this TV", "Install again with get.sh to set it up")
+        )
+    elif last and last.get("outcome") == "failed":
+        found.append(
+            Finding(
+                "warn",
+                f"The last update failed: {last.get('detail') or last.get('reason')}",
+                "journalctl --user -u couchloom-cast-update -n 50; update now: couchloom-cast-update --now",
+            )
+        )
+    else:
+        outcome = (last or {}).get("outcome", "not checked yet").replace("_", " ")
+        found.append(Finding("ok", f"Version {state.get('version') or '?'}; last update check: {outcome}"))
+    return found
+
+
 def listening(host: str, port: int, timeout: float = 2.0) -> bool:
     try:
         with socket.create_connection((host, port), timeout=timeout):
@@ -374,6 +421,7 @@ def run(argv: list[str] | None = None) -> int:
         *check_browser(places, args.offline),
         *check_ui_module(kind=kind),
         *check_players(kind),
+        *check_updates(kind, places),
     ]
     if args.json:
         print(json.dumps([f.__dict__ for f in findings], indent=2))

@@ -13,6 +13,9 @@ brief), `protocol/CONTRACT.md` (the shared contract), `protocol/CHANGES.md` and 
 - No secrets, tokens, signed URLs, private thumbnails or temporary paths in logs, fixtures, history or Home Assistant.
 - Tests never use the real session bus, display, home directory or services of the machine they run on.
 - Seconds on every wire and Python interface; the TV app converts to milliseconds once.
+- The updater (`packaging/update`) runs on the host, also for the Flatpak, with the host's python3:
+  standard library only. Its only outbound requests go to this repository's GitHub releases, and
+  the Flatpak gains no permission for it (`packaging/flatpak/README.md`, Updates).
 
 ## CI rules (shared CI, shreyasajj/ci)
 
@@ -55,5 +58,5 @@ missing tool (`dbus-daemon`, mpv, `couchloom-castd`) fails the run instead of sk
 `protocol/` contract and types · `receiver/` the daemon · `tv/` the Bigscreen app ·
 `web/` Safari/guest app · `shortcuts/` Apple Shortcut · `adapters/` app adapters and resolvers ·
 `media/` direct player, transfers, Immich, mirroring, AirPlay · `integrations/` Remote, Home
-Assistant, Glance · `packaging/` (`packaging/flatpak/` the Flatpak) · `tests/e2e/` the acceptance scenarios (integration) ·
+Assistant, Glance · `packaging/` (`packaging/flatpak/` the Flatpak, `packaging/update/` the host updater) · `tests/e2e/` the acceptance scenarios (integration) ·
 `design/` the supplied references · `docs/`.

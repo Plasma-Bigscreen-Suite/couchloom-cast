@@ -64,7 +64,7 @@ at the pin: `KeyNavigationGroup`, `EnterKeyHandler` and `BackHandler` included.
 | T13 Connections | `ConnectionsPane.qml` | `ContextDrawer`, `ContextDrawerHeader`, `BusyIndicator`, `ButtonDelegate` | — |
 | T14 Default players | `PlayersPane.qml` | `ComboBoxDelegate`, `BusyIndicator` | — |
 | T15 Phone permissions | `PermissionsPane.qml` | `ComboBoxDelegate`, `SwitchDelegate`, `PlaceholderMessage` | permission rows |
-| T16 TV preferences | `PreferencesPane.qml` | `ButtonDelegate`, `SwitchDelegate`, `ComboBoxDelegate` | TextDialog |
+| T16 TV preferences | `PreferencesPane.qml` | `ButtonDelegate`, `SwitchDelegate`, `ComboBoxDelegate` | TextDialog, ConfirmDialog (Update now while something plays) |
 | T17 Pairing request | `PairingRequestView.qml` | `Dialog`, `DialogButtonBox`, `Label` | surface window, a custom modal scrim |
 | T18 Couchside hand-off | `CouchsidePage.qml` | `Page`, `ProgressBar`, Kirigami `ImageColors`, `PlaceholderMessage` | artwork-derived colour (falls back to mint below 4.5:1 contrast) |
 | T19 AirPlay guide | `AirPlayPage.qml` | `Page`, `KeyNavigationGroup`, `Label` | AirPlayGlyph |

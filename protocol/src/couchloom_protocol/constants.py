@@ -40,6 +40,10 @@ __all__ = [
     "SURFACES",
     "TERMINAL_STATUSES",
     "TRANSFER_STATES",
+    "UPDATE_BUSY",
+    "UPDATE_OUTCOMES",
+    "UPDATE_PHASES",
+    "UPDATE_REASONS",
     "VOLUME_ACTIONS",
     "VOLUME_MODES",
     "format_code",
@@ -101,6 +105,7 @@ EVENTS = (
     "recovery",
     "devices",
     "history",
+    "update",  # added 2026-12-23: the host updater's progress (CONTRACT section 12)
     # a revision this viewer may not see; it keeps revisions gap-free per viewer
     "revision",
 )
@@ -143,12 +148,33 @@ SETTINGS_DEFAULTS = {
     "browser.origin": None,
     "setup.done": False,
     "shortcut.url": None,  # added 2026-12-21: the owner's iCloud link to the signed Shortcut
+    "update.auto": True,  # added 2026-12-23: the nightly update (CONTRACT section 12)
 }
 SHORTCUT_URL_PATTERN = r"https://www\.icloud\.com/shortcuts/[0-9a-f]{32}"
 SETTINGS_CHOICES = {
     "guest.decision": ("ask", "queue_only", "block"),
     "artwork.colors": ("artwork", "theme"),
 }
+
+# Updates (CONTRACT section 12, added 2026-12-23). What the host's updater is doing ("requested"
+# is the receiver's own: asked, not started yet), how its last run ended and why.
+UPDATE_PHASES = ("idle", "requested", "checking", "waiting", "downloading", "installing", "restarting")
+UPDATE_OUTCOMES = ("updated", "up_to_date", "skipped", "failed")
+UPDATE_REASONS = (
+    "busy",  # something was playing, mirroring or receiving a file
+    "auto_off",  # automatic updates are off (a night run only)
+    "offline",  # GitHub could not be reached
+    "rate_limited",  # GitHub asked to come back later
+    "no_release",  # no published release, or one with an unexpected tag
+    "no_package",  # the release has no file for this install (or this machine's architecture)
+    "checksum",  # a downloaded file did not match its checksum
+    "install_failed",  # flatpak or install.sh failed
+    "unknown_version",  # the installed version could not be read (a development install)
+    "not_started",  # the updater did not pick up a request within a minute
+    "interrupted",  # the updater stopped in the middle (it was stopped or the TV turned off)
+)
+# Why the receiver counts as busy: an update would interrupt it.
+UPDATE_BUSY = ("playing", "mirroring", "transfer")
 
 SESSION_COOKIE = "__Host-couchloom"
 CSRF_HEADER = "X-Couchloom-CSRF"

@@ -281,4 +281,8 @@ class UiServer:
             "identity.renew": sync(lambda s, d: r.identity_renew()),
             "identity.rotate": sync(lambda s, d: r.identity_rotate()),
             "info": sync(lambda s, d: r.info()),
+            "update.request": sync(
+                lambda s, d: r.update_request(_arg(d, "force", bool) if "force" in d else False)
+            ),
+            "update.status": sync(lambda s, d: r.update_status()),
         }

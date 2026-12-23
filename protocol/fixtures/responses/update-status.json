@@ -1,0 +1,26 @@
+{
+ "_comment": "update.status on the local UI socket, asked by the updater before it installs: something is playing.",
+ "_schema": "update_status",
+ "value": {
+  "busy": "playing",
+  "update": {
+   "available": true,
+   "version": "0.3.2",
+   "install": "user",
+   "phase": "checking",
+   "phase_at": "2026-12-22T03:40:01Z",
+   "latest": "0.4.0",
+   "checked_at": "2026-12-22T03:40:02Z",
+   "requested_at": null,
+   "last": {
+    "outcome": "up_to_date",
+    "reason": null,
+    "detail": null,
+    "from": "0.3.2",
+    "to": null,
+    "trigger": "timer",
+    "at": "2026-12-21T03:22:40Z"
+   }
+  }
+ }
+}
