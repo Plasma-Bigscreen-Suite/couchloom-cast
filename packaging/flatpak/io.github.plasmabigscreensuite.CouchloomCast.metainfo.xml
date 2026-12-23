@@ -18,8 +18,12 @@
       <li>Pair Android phones with a code, and iPhones and guests through the browser</li>
       <li>Ask before interrupting what is playing, or add it to a shared queue</li>
       <li>Videos, music, photo albums, files and screen mirroring</li>
+      <li>AirPlay from an iPhone, iPad or Mac: the screen, music and YouTube videos</li>
       <li>Everything stays on the home network</li>
     </ul>
+    <p>
+      AirPlay is received by UxPlay, a separate program included under the GPL-3.0-or-later.
+    </p>
     <p>
       The receiver runs in the background; set it up once with the command in the project's
       Flatpak instructions so it starts with the TV.

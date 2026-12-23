@@ -35,6 +35,12 @@ finish-args:
   - --talk-name=org.bigscreen.Remote
   # Glance: the toasts for new requests.
   - --talk-name=org.bigscreen.Glance
+  # AirPlay: UxPlay announces the TV through the host's avahi-daemon, and the receiver looks there
+  # whether the name is out. The only system bus name; the sandbox cannot answer mDNS for AirPlay
+  # by itself, because UxPlay registers through Avahi's DNS-SD library.
+  - --system-talk-name=org.freedesktop.Avahi
+  # The screen stays on while an iPhone mirrors or plays (Inhibit and UnInhibit).
+  - --talk-name=org.freedesktop.ScreenSaver
   # The bridge's token, read-only: one folder of the host's config, never written.
   - --filesystem=xdg-config/bigscreen-bridge:ro
   # The person's colour scheme (a high-contrast theme wins over the app's colours).
