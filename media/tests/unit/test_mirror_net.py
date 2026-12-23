@@ -47,7 +47,7 @@ def test_lan_rules(host, lan):
 
 def test_the_tv_offers_home_addresses_of_real_interfaces_only():
     everything = [
-        ("eno1", "192.168.30.43"),
+        ("eno1", "192.168.0.43"),
         ("eno1", "2001:db8::43"),
         ("eno1", "fd12::43"),
         ("docker0", "172.17.0.1"),
@@ -55,7 +55,7 @@ def test_the_tv_offers_home_addresses_of_real_interfaces_only():
         ("wg0", "10.8.0.2"),
         ("tailscale0", "100.64.0.7"),
     ]
-    assert lan_addresses(everything) == ["192.168.30.43", "fd12::43"]
+    assert lan_addresses(everything) == ["192.168.0.43", "fd12::43"]
     # Inside a container the only home address may be on such an interface: better than none.
     assert lan_addresses([("veth1", "10.0.2.100"), ("veth1", "2001:db8::1")]) == ["10.0.2.100"]
     assert lan_addresses([("eno1", "2001:db8::43")]) == []
@@ -68,10 +68,10 @@ def test_interface_addresses_leave_out_scoped_ipv6(monkeypatch):
         return SimpleNamespace(ip=value)
 
     adapter = SimpleNamespace(
-        nice_name="eno1", ips=[ip("192.168.30.43"), ip(("fe80::1", 0, 2)), ip(("fd12::43", 0, 0))]
+        nice_name="eno1", ips=[ip("192.168.0.43"), ip(("fe80::1", 0, 2)), ip(("fd12::43", 0, 0))]
     )
     monkeypatch.setattr(ifaddr, "get_adapters", lambda: [adapter])
-    assert interface_addresses() == [("eno1", "192.168.30.43"), ("eno1", "fd12::43")]
+    assert interface_addresses() == [("eno1", "192.168.0.43"), ("eno1", "fd12::43")]
 
 
 def test_a_port_range_is_checked():
