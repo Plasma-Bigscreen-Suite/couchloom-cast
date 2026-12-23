@@ -263,7 +263,7 @@ jobs:
   # flatpak-builder's state (downloads and every module's build cache) is kept between runs, keyed
   # on the manifest and the lock: the heavy modules (mpv and its libraries, layer-shell-qt, KDE
   # Bigscreen UI) come before the Python dependencies and the app, so a change to the app's own
-  # files rebuilds only the last module. Caches saved on main are the ones pull requests restore.
+  # files rebuilds only the last module.
   flatpak:
     needs: version
     # The version job is skipped outside main; this job runs anyway (and also when it failed: then
@@ -289,8 +289,12 @@ jobs:
           # makes the local repository the bundle tests commit a newer version of the app into.
           apt-packages: flatpak flatpak-builder elfutils librsvg2-common appstream desktop-file-utils dbus-daemon ostree
           install: pip install -r requirements-test.txt
+      # Restored everywhere, saved by pushes to main only: pull requests see main's caches but not
+      # each other's, and each saved state is ~400 MB of the repository's 10 GB, so copies saved
+      # by pull requests would only push main's out.
       - name: Restore flatpak-builder's cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/flatpak-work/state
           key: flatpak-${{ hashFiles('packaging/flatpak/*.yml', 'packaging/flatpak/requirements.txt') }}
@@ -312,6 +316,12 @@ jobs:
           fi
           # build.sh prints the bundle's path last.
           echo "bundle=$(tail -n 1 "$RUNNER_TEMP/flatpak-build.log")" >> "$GITHUB_OUTPUT"
+      - name: Save flatpak-builder's cache
+        if: github.event_name == 'push' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/flatpak-work/state
+          key: flatpak-${{ hashFiles('packaging/flatpak/*.yml', 'packaging/flatpak/requirements.txt') }}
       - name: Integration tests
         uses: shreyasajj/ci/actions/test-level@latest
         env:
