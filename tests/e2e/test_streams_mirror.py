@@ -188,3 +188,26 @@ async def test_a_phones_screen_is_mirrored_turned_measured_and_ended(mirroring_w
             assert line in log, line
     finally:
         await phone.close()
+
+
+async def test_an_older_phone_mirrors_as_before(mirroring_world, tv_screen):
+    """The app of before sound: the one key it knows, a video-only offer, no stats asked for."""
+    world = mirroring_world
+    phone = MirroringPhone(await paired(world))
+    try:
+        started = await phone.start()
+        assert started["ice"] == [] and started["audio"] is False
+        await world.until(lambda: phone.blocks and phone.blocks[-1]["state"] == "live")
+        assert phone.blocks[-1]["audio"] == "off"  # not "unavailable": it never asked
+        await world.until(lambda: screen.pictures(tv_screen)[-1]["frames"] >= 5)
+    finally:
+        await phone.close()
+
+
+async def test_a_later_phone_may_name_a_profile_this_tv_does_not_know(mirroring_world, tv_screen):
+    phone = MirroringPhone(await paired(mirroring_world))
+    try:
+        await phone.start(profile="a later profile")
+        await mirroring_world.until(lambda: phone.blocks and phone.blocks[-1]["state"] == "live")
+    finally:
+        await phone.close()
