@@ -251,7 +251,7 @@ jobs:
   # installation and run it: couchloom-castd --version, the Python imports and plugins, the QML
   # modules offscreen, the receiver in fixture mode answering on its socket and over HTTP, the TV
   # app offscreen, the doctor inside and on the host, the bundled mpv playing a file, the updater
-  # installing a newer commit, and appstreamcli and desktop-file-validate on the installed files.
+  # updating an older commit to this bundle, and appstreamcli and desktop-file-validate on the installed files.
   # Under CI a missing tool fails.
   #
   # On a push to main that makes a release, the version comes first (the version job needs nothing
@@ -261,9 +261,12 @@ jobs:
   # a released commit build couchloom-cast-dev-x86_64.flatpak and upload nothing.
   #
   # flatpak-builder's state (downloads and every module's build cache) is kept between runs, keyed
-  # on the manifest and the lock: the heavy modules (mpv and its libraries, layer-shell-qt, KDE
+  # on what decides whether its modules can be reused: the manifest, the lock, and Flathub's commits
+  # of the SDK, runtime and base app (a new one rebuilds every module, so main then saves a new
+  # state). The heavy modules (mpv and its libraries, layer-shell-qt, KDE
   # Bigscreen UI) come before the Python dependencies and the app, so a change to the app's own
-  # files rebuilds only the last module.
+  # files rebuilds only the last module. No change skips this job: nearly every folder ends up in
+  # the bundle, and the job takes no longer than the tv job that runs beside it.
   flatpak:
     needs: version
     # The version job is skipped outside main; this job runs anyway (and also when it failed: then
@@ -289,6 +292,13 @@ jobs:
           # makes the local repository the bundle tests commit a newer version of the app into.
           apt-packages: flatpak flatpak-builder elfutils librsvg2-common appstream desktop-file-utils dbus-daemon ostree
           install: pip install -r requirements-test.txt
+      - name: Flathub's runtime commits
+        id: runtimes
+        shell: bash
+        run: |
+          set -euo pipefail
+          sh packaging/flatpak/build.sh --runtime-commits | tee "$RUNNER_TEMP/runtimes"
+          echo "hash=$(sha256sum "$RUNNER_TEMP/runtimes" | cut -c1-16)" >> "$GITHUB_OUTPUT"
       # Restored everywhere, saved by pushes to main only: pull requests see main's caches but not
       # each other's, and each saved state is ~400 MB of the repository's 10 GB, so copies saved
       # by pull requests would only push main's out.
@@ -297,8 +307,10 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/flatpak-work/state
-          key: flatpak-${{ hashFiles('packaging/flatpak/*.yml', 'packaging/flatpak/requirements.txt') }}
-          restore-keys: flatpak-
+          key: flatpak-${{ steps.runtimes.outputs.hash }}-${{ hashFiles('packaging/flatpak/*.yml', 'packaging/flatpak/requirements.txt') }}
+          restore-keys: |
+            flatpak-${{ steps.runtimes.outputs.hash }}-
+            flatpak-
       - name: Build
         id: build
         env:
@@ -321,7 +333,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/flatpak-work/state
-          key: flatpak-${{ hashFiles('packaging/flatpak/*.yml', 'packaging/flatpak/requirements.txt') }}
+          key: ${{ steps.cache.outputs.cache-primary-key }}
       - name: Integration tests
         uses: shreyasajj/ci/actions/test-level@latest
         env:
