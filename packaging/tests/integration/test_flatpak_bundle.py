@@ -600,7 +600,13 @@ def test_stopping_restarting_and_updating_the_service_replaces_the_receiver(serv
 
         # The update, with the updater's own steps: they are 0.3.0's, so a TV on 0.3.0 gets here.
         places = dataclasses.replace(up.Places.for_kind(up.FLATPAK), units=service.units)
-        up.install(places, "9.9.9", next_release(installed))
+
+        def runner(command: list[str]) -> subprocess.CompletedProcess:
+            done = up.run_quiet(command)
+            assert done.returncode == 0, (command, done.stdout, done.stderr)
+            return done
+
+        up.install(places, "9.9.9", next_release(installed), runner)
         assert (service.units / SERVICE).read_text() == (PACKAGING / "flatpak" / SERVICE).read_text()
         service.systemctl("restart", SERVICE)
         updated = service.listening()
