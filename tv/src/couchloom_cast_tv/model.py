@@ -81,6 +81,7 @@ COMMANDS = {
     "tv.rename",
     "hello",
     "info",
+    "update.request",  # added 2026-12-23 (CONTRACT section 12)
     "art.get",  # an older receiver without it answers "Unknown command": placeholders then
 }
 # Other Bigscreen apps the TV app hands over to (T18 Open Couchside, T20 Find in Stremio).

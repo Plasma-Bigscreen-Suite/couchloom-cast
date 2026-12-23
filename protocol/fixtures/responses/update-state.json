@@ -1,0 +1,22 @@
+{
+ "_comment": "What the host's updater wrote into <state dir>/update/state.json after a night run that installed 0.4.0.",
+ "_schema": "update_state",
+ "value": {
+  "phase": "idle",
+  "phase_at": "2026-12-22T03:41:12Z",
+  "version": "0.4.0",
+  "install": "flatpak",
+  "latest": "0.4.0",
+  "checked_at": "2026-12-22T03:40:02Z",
+  "started_at": "2026-12-22T03:40:01Z",
+  "last": {
+   "outcome": "updated",
+   "reason": null,
+   "detail": null,
+   "from": "0.3.2",
+   "to": "0.4.0",
+   "trigger": "timer",
+   "at": "2026-12-22T03:41:12Z"
+  }
+ }
+}

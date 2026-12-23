@@ -149,7 +149,8 @@ WALKS = [
     ("household-owner", "T13", ["down", "down", "right", "down", "down", "left", "down"]),
     ("household-owner", "T14", ["right", "down", "down", "down"]),
     ("household-owner", "T15", ["down", "down", "right", "down", "down", "down"]),
-    ("household-owner", "T16", ["down", "down", "down", "right", "down", "down", "down", "down"]),
+    # every row of TV preferences, down to Automatic updates and Update now at the bottom
+    ("household-owner", "T16", ["down", "down", "down", "right", *["down"] * 8, "up", "left"]),
     ("pairing-offer", "T03", ["down", "right", "left", "up"]),
     ("guest-access", "T04", ["right", "left", "down"]),
     ("music", "T18", ["right", "right", "left"]),
@@ -477,3 +478,137 @@ def test_pictures_at_720p_1080p_and_4k(tmp_path, width, height, scale):
 
     image = QImage(str(out))
     assert (image.width(), image.height()) == (width, height)
+
+
+# -- T16 updates: version, last check, Automatic updates and Update now ------------------------------
+
+
+def update_rows(app):
+    pane_rows = {name: app.find(name) for name in ("autoUpdate", "updateNow")}
+    assert all(pane_rows.values()), "the update rows are missing from TV preferences"
+    return pane_rows["autoUpdate"], pane_rows["updateNow"]
+
+
+def focus_update_now(app):
+    _, row = update_rows(app)
+    row.forceActiveFocus()
+    pump(0.3)
+    assert app.focus_name() == "updateNow"
+    return row
+
+
+def test_the_update_rows_show_the_version_and_the_last_check(run):
+    app = run("update-idle", "T16")
+    auto, row = update_rows(app)
+    assert auto.property("checked") is True and auto.property("enabled") is True
+    assert row.property("text") == "Update now" and row.property("enabled") is True
+    description = row.property("description")
+    assert description.startswith("Version 0.1.0 · Failed: GitHub could not be reached")
+    assert row.property("value") == ""
+    up_to_date = run("household-owner", "T16")
+    assert "Up to date" in update_rows(up_to_date)[1].property("description")
+
+
+def test_update_now_with_nothing_playing_asks_the_receiver_at_once(run):
+    app = run("update-idle", "T16")
+    focus_update_now(app)
+    app.press("ok", settle=0.5)
+    assert [m.get("force") for m in app.sent("update.request")] == [False]
+    assert app.focus_name() == "updateNow"  # no question was needed
+
+
+def test_update_now_while_something_plays_asks_first(run):
+    app = run("household-owner", "T16")  # Alpine Light is playing
+    focus_update_now(app)
+    app.press("ok", settle=0.6)
+    assert app.focus_name() == "keepButton" and not app.sent("update.request")
+    app.press("back", settle=0.6)
+    assert app.focus_name() == "updateNow" and not app.sent("update.request")
+    app.press("ok", settle=0.6)
+    app.press("left", settle=0.3)
+    assert app.focus_name() == "confirmButton"
+    app.press("ok", settle=0.6)
+    assert [m.get("force") for m in app.sent("update.request")] == [True]
+    assert app.focus_name() == "updateNow"
+
+
+def test_a_running_update_shows_its_step_and_cannot_be_started_twice(run):
+    app = run("update-running", "T16")
+    row = focus_update_now(app)
+    assert row.property("value") == "Downloading…" and row.property("chevron") is False
+    app.press("ok", settle=0.4)
+    assert not app.sent("update.request")
+
+
+def test_without_an_updater_the_rows_say_so(run):
+    app = run("update-unavailable", "T16")
+    auto, row = update_rows(app)
+    assert row.property("enabled") is False and auto.property("enabled") is False
+    assert auto.property("checked") is False
+    assert row.property("description") == "Version 0.1.0 · Updates are not set up on this TV"
+
+
+def test_turning_automatic_updates_off_is_a_setting(run):
+    app = run("update-idle", "T16")
+    auto, _ = update_rows(app)
+    auto.forceActiveFocus()
+    pump(0.3)
+    app.press("ok", settle=0.4)
+    assert app.sent("settings.set")[-1] == {
+        **app.sent("settings.set")[-1],
+        "key": "update.auto",
+        "value": False,
+    }
+
+
+def test_the_last_result_is_worded_for_every_outcome(run):
+    app = run("update-idle", "T16")
+    pane = app.find("preferencesPane")
+    from PySide6.QtCore import Q_ARG, Q_RETURN_ARG, QMetaObject
+
+    def worded(last):
+        out = QMetaObject.invokeMethod(pane, "resultText", Q_RETURN_ARG("QString"), Q_ARG("QVariant", last))
+        return out
+
+    at = "2026-12-21T03:12:40Z"
+    assert worded(None) == "Not checked yet"
+    assert worded({"outcome": "updated", "to": "0.2.0", "at": at}).startswith("Updated to 0.2.0 · ")
+    assert worded({"outcome": "skipped", "reason": "busy", "at": at}).startswith(
+        "Skipped: something was playing"
+    )
+    assert worded({"outcome": "skipped", "reason": "auto_off", "at": at}).startswith("Skipped: automatic")
+    for reason, text in (
+        ("checksum", "the download did not match its checksum"),
+        ("not_started", "the updater did not start"),
+        ("interrupted", "it was interrupted"),
+        ("something new", "something went wrong"),
+    ):
+        assert f"Failed: {text}" in worded({"outcome": "failed", "reason": reason, "at": at})
+
+
+def test_the_preferences_picture_with_the_update_rows(tmp_path):
+    """T16 scrolled down to the update rows, rendered as the 1080p screenshots are."""
+    out = tmp_path / "T16-updates.png"
+    keys = ",".join(["down", "down", "down", "right", *["down"] * 8])
+    screens = tmp_path / "screens.json"
+    screen = {"name": "tv", "x": 0, "y": 0, "width": 1920, "height": 1080, "logicalDpi": 96, "dpr": 1}
+    screens.write_text(json.dumps({"screens": [screen]}))
+    env = dict(
+        os.environ,
+        QT_QPA_PLATFORM=f"offscreen:configfile={screens}",
+        QT_SCALE_FACTOR="1.5",
+        COUCHLOOM_CAST_TEST="1",
+    )
+    code = subprocess.call(
+        [sys.executable, str(TV / "tools" / "shoot.py"), "--one", "T16", "update-idle", str(out), keys],
+        env=env,
+        timeout=120,
+    )
+    assert code == 0
+    from PySide6.QtGui import QImage
+
+    image = QImage(str(out))
+    assert (image.width(), image.height()) == (1920, 1080)
+    # the pane is drawn (not a blank frame): its area has more than one colour
+    colours = {image.pixel(x, y) for x in range(800, 1800, 50) for y in range(400, 1000, 50)}
+    assert len(colours) > 3

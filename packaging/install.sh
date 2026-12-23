@@ -4,13 +4,19 @@
 #   install.sh --package DIR    install the wheels of a release (what get.sh unpacked)
 #   install.sh --source DIR     install from a checkout (development)
 #   install.sh --flatpak FILE   install the release's Flatpak bundle (get.sh --flatpak)
-#   options: --version V   --no-start (do not enable or start the service)
+#   options: --version V   --no-start (do not enable or start the services)
+#            --no-auto-update (no nightly update; Update now on the TV still works)
 #            --skip-python (layout, units, desktop entry and checks only; for tests)
 #
 # Folders: ~/.local/share/couchloom-cast/releases/<version> (virtual environment), "current" link,
 # ~/.local/bin/couchloom-cast (TV app) and couchloom-castd, the user unit couchloom-castd.service,
 # the desktop entry and icon. Settings, pairings and history stay in ~/.config/couchloom-cast and
 # ~/.local/share/couchloom-cast/*.db and are never touched here.
+#
+# Updates (both installs, README "Updates"): ~/.local/bin/couchloom-cast-update and the user units
+# couchloom-cast-update.service, .timer (every night) and .path (the TV app's Update now). The
+# timer is enabled unless --no-auto-update, or unless it was turned off before (a reinstall keeps
+# it off).
 #
 # The Flatpak (--flatpak, packaging/flatpak/README.md): `flatpak install --user` of the bundle
 # (Flathub is added for its runtime), the user unit couchloom-castd.service that runs
@@ -24,6 +30,7 @@ source_dir=""
 bundle=""
 version=""
 start=1
+auto_update=1
 python_install=1
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -32,8 +39,9 @@ while [ $# -gt 0 ]; do
     --flatpak) bundle=$2; shift 2 ;;
     --version) version=$2; shift 2 ;;
     --no-start) start=0; shift ;;
+    --no-auto-update) auto_update=0; shift ;;
     --skip-python) python_install=0; shift ;;
-    -h | --help) sed -n '2,20p' "$0"; exit 0 ;;
+    -h | --help) sed -n '2,27p' "$0"; exit 0 ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
     esac
 done
@@ -41,6 +49,26 @@ done
 if [ "$(id -u)" = 0 ]; then
     echo "Run this as the television's user, not as root." >&2
     exit 1
+fi
+
+# The updater's units: enabled when the services are started. The timer stays off when asked, or
+# when it was off before this (re)install; the path unit (Update now) is always on.
+enable_updates() {
+    command -v systemctl >/dev/null 2>&1 || return 0
+    if [ "$auto_update" = 1 ] && [ "$timer_was_off" = 0 ]; then
+        systemctl --user enable --now couchloom-cast-update.timer ||
+            echo "Warning: the nightly update could not be turned on." >&2
+    else
+        systemctl --user disable --now couchloom-cast-update.timer 2>/dev/null || true
+        echo "Nightly updates are off. Turn them on: systemctl --user enable --now couchloom-cast-update.timer"
+    fi
+    systemctl --user enable --now couchloom-cast-update.path ||
+        echo "Warning: Update now on the TV will not work (couchloom-cast-update.path did not start)." >&2
+}
+timer_was_off=0
+if [ -f "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/couchloom-cast-update.timer" ] &&
+    command -v systemctl >/dev/null 2>&1 && ! systemctl --user -q is-enabled couchloom-cast-update.timer 2>/dev/null; then
+    timer_was_off=1
 fi
 
 if [ -n "$bundle" ]; then
@@ -66,7 +94,7 @@ if [ -n "$bundle" ]; then
         mkdir -p "$var/data/couchloom-cast"
         for item in "$data/couchloom-cast"/* "$data/couchloom-cast"/.[!.]*; do
             [ -e "$item" ] || continue
-            case "${item##*/}" in releases | current) continue ;; esac  # the per-user program
+            case "${item##*/}" in releases | current | update) continue ;; esac  # the per-user program
             cp -Rp "$item" "$var/data/couchloom-cast/"
         done
     fi
@@ -76,11 +104,34 @@ if [ -n "$bundle" ]; then
         { rm -f "$units/couchloom-castd.service.new"; echo "The Flatpak has no service file." >&2; exit 1; }
     chmod 0644 "$units/couchloom-castd.service.new"
     mv "$units/couchloom-castd.service.new" "$units/couchloom-castd.service"
+    # The updater and its units, as this Flatpak carries them. They run on the host with its
+    # python3 (flatpak install and restarting the receiver cannot be done from inside the sandbox).
+    updates=1
+    mkdir -p "$HOME/.local/bin"
+    for name in couchloom-cast-update.service couchloom-cast-update.timer couchloom-cast-update.path couchloom-cast-update; do
+        case "$name" in *.*) dest=$units/$name; mode=0644 ;; *) dest=$HOME/.local/bin/$name; mode=0755 ;; esac
+        if flatpak run --command=cat "$app_id" "/app/share/couchloom-cast/$name" > "$dest.new" 2>/dev/null && [ -s "$dest.new" ]; then
+            chmod "$mode" "$dest.new"
+            mv "$dest.new" "$dest"
+        else
+            rm -f "$dest.new"
+            updates=0
+        fi
+    done
+    if ! command -v python3 >/dev/null 2>&1; then
+        echo "Warning: automatic updates need python3 on the TV; update with get.sh --flatpak instead." >&2
+        updates=0
+    elif [ "$updates" = 0 ]; then
+        echo "Warning: this Flatpak carries no updater; update with get.sh --flatpak instead." >&2
+    else
+        "$HOME/.local/bin/couchloom-cast-update" --init || echo "Warning: the updater could not read the installed version." >&2
+    fi
     if [ "$start" = 1 ] && command -v systemctl >/dev/null 2>&1; then
         systemctl --user daemon-reload || echo "Warning: systemctl --user is not available." >&2
         systemctl --user enable --now couchloom-castd.service ||
             echo "Warning: couchloom-castd did not start; run: flatpak run --command=couchloom-cast-doctor $app_id" >&2
         systemctl --user restart couchloom-castd.service 2>/dev/null || true
+        [ "$updates" = 0 ] || enable_updates
     fi
     echo "Couchloom Cast's Flatpak is installed. Open Couchloom Cast on the TV to pair a phone."
     exit 0
@@ -143,9 +194,13 @@ exec "$share/current/bin/python" -m couchloom_cast_tv "\$@"
 EOF
 ln -sfn "$share/current/bin/couchloom-castd" "$bin/couchloom-castd"
 install -m 0755 "$here/doctor/couchloom_cast_doctor.py" "$bin/couchloom-cast-doctor"
+install -m 0755 "$here/update/couchloom_cast_update.py" "$bin/couchloom-cast-update"
 chmod 0755 "$bin/couchloom-cast"
 
 install -m 0644 "$here/systemd/couchloom-castd.service" "$units/couchloom-castd.service"
+for unit in couchloom-cast-update.service couchloom-cast-update.timer couchloom-cast-update.path; do
+    install -m 0644 "$here/systemd/$unit" "$units/$unit"
+done
 install -m 0644 "$here/desktop/couchloom-cast.desktop" "$data/applications/couchloom-cast.desktop"
 icon=$root/tv/src/couchloom_cast_tv/data/couchloom-cast.svg
 if [ -f "$icon" ]; then
@@ -172,6 +227,13 @@ if [ "$start" = 1 ] && command -v systemctl >/dev/null 2>&1; then
     systemctl --user enable --now couchloom-castd.service ||
         warn "couchloom-castd did not start; run: couchloom-cast-doctor"
     systemctl --user restart couchloom-castd.service 2>/dev/null || true
+    enable_updates
+fi
+# The updater's state.json, which the TV shows, starts with the installed version.
+if command -v python3 >/dev/null 2>&1; then
+    "$bin/couchloom-cast-update" --init || warn "the updater could not read the installed version."
+else
+    warn "automatic updates need python3; update with get.sh instead."
 fi
 
 # Older releases: keep the current one and the one before it.
