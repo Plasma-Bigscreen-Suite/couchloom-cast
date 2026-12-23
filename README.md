@@ -87,6 +87,29 @@ browser access until you give the TV an HTTPS name ([web/docs/DEPLOY.md](web/doc
   an Apple device, or AirPlay where `uxplay` is installed.
 - **Guests**: scan the guest QR; nothing to install.
 
+## Share links from a phone
+
+On Android, share a link from any app (IMDb, Netflix, Spotify, YouTube, a podcast app, a web
+page) and choose **Cast to TV**, or the TV itself in the share sheet's top row. With quick share
+on (the default) and only one TV (or a default TV for sharing), a link that resolves to one clear
+result is sent at once and the phone shows "Sent to Living Room TV" with Undo and Change; when
+there is anything to choose, the full preview opens instead. Details: the Android repository's
+README. On the TV the receiver resolves the link only through public pages and catalogs:
+
+| Shared link | On the TV |
+|---|---|
+| IMDb title (`imdb.com`, `m.imdb.com`), Stremio, TMDB, Trakt, Letterboxd (`boxd.it` too) | The title's page in Stremio TV (IMDb id stated by the page when there is one; a match by title alone is confirmed first). IMDb person pages: "not a film or series" |
+| Netflix, Disney+, Prime Video, Apple TV, Max, Hulu, JustWatch, Rotten Tomatoes | The same title in Stremio TV, matched from the page's public title and year ("Stremio TV · matched from a Netflix link"); several or no exact matches become a choice, with the page in the TV's browser as the last one. There is no Netflix/Disney+/Prime app on the TV |
+| Spotify (`open.spotify.com`, `spotify.link`, `spotify:` URIs rewritten by the phone), Apple Music, Tidal, Deezer, YouTube Music | Music Assistant, played through Couchside, when Music Assistant is connected and has that service; otherwise `provider_unavailable` and, where public facts allow, the exact same song from another of its services as a choice |
+| Spotify podcast episodes and shows | Not played through Spotify: the same episode from the show's public feed, as a choice |
+| Apple Podcasts, Pocket Casts, Overcast, an RSS feed | The episode's public audio in the video player; a show offers its latest episodes |
+| YouTube (`youtu.be`, `/watch`, `/shorts`, `/live`) | VacuumTube |
+| Twitch, Vimeo | A public stream the page declares in the video player, else the page (Vimeo's own player) in the TV's browser, playback not verified |
+| Any other page or media address | Direct media in the video player; a page in the TV's browser |
+
+The full table of tested share payloads is `protocol/fixtures/share/payloads.json`; both apps test
+against it.
+
 ## Develop and test
 
 Python 3.12, one workspace:

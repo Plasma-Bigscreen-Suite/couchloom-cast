@@ -1,0 +1,41 @@
+{
+ "_comment": "POST /api/v1/resolve: a shared Netflix title page mapped to the one exact Stremio TV title (same title, year and type). Quick share sends it at once.",
+ "_schema": "resolved",
+ "value": {
+  "preview_id": "pv-5a1c0e2f9d7b4c3a8e61",
+  "candidates": [
+   {
+    "media": {
+     "type": "movie",
+     "ref": {
+      "imdb_id": "tt9900001"
+     },
+     "title": "Alpine Light",
+     "subtitle": "2025 · Documentary",
+     "source": "Stremio TV · matched from a Netflix link",
+     "artwork": null,
+     "duration": 2707.0,
+     "live": false
+    },
+    "start_time": null,
+    "start_time_source": null,
+    "players": [
+     {
+      "id": "stremio",
+      "name": "Stremio TV",
+      "verified": true,
+      "default": true,
+      "note": null
+     }
+    ],
+    "actions": [
+     "play_now",
+     "queue"
+    ],
+    "notes": []
+   }
+  ],
+  "ambiguous": false,
+  "problem": null
+ }
+}

@@ -24,7 +24,17 @@ def test_plugins_register_everything(tmp_path):
         "direct",
         "browser",
     }
-    assert [r.id for _p, r in registry.resolvers] == ["immich", "music", "youtube", "film", "web"]
+    assert [r.id for _p, r in registry.resolvers] == [
+        "short_link",
+        "immich",
+        "music",
+        "podcast",
+        "video_sites",
+        "youtube",
+        "streaming",
+        "film",
+        "web",
+    ]
     assert set(registry.connections) == {"immich", "music_assistant", "airplay"}
     shared = plugin.services(registry)
     assert registry.photo_source is shared.photos and registry.transfer_store is shared.transfers

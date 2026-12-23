@@ -78,6 +78,11 @@ Every route checks the role and permission on the receiver. Errors use
 `POST /api/v1/resolve` `{"input":{"kind":"url","url"}|{"kind":"immich","album_id"?,"asset_ids":[…],"start_index"?,"live"?}|{"kind":"transfer","transfer_id"}|{"kind":"mirror"}|{"kind":"history","history_id"}}`
 → `{"preview_id","candidates":[{"media":Media,"start_time":734.0|null,"start_time_source":"link"|null,"players":[{"id","name","verified":bool,"default":bool,"note"?}],"actions":["play_now"|"ask"|"queue"],"notes":[…]}],"ambiguous":bool,"problem":{"code","message","alternatives":[…]}|null}`.
 Resolving never starts playback and never changes the TV. `problem.code`: `sign_in_required`, `drm`, `unsupported_media`, `expired`, `invalid_url`, `blocked_address`, `no_match`, `provider_unavailable`, `player_missing`.
+`ambiguous: true` means a person chooses (on the phone or on the TV, T08), even with one candidate: a
+match found only by title, or a substitute from another service. A `problem` may come with
+candidates: they are the real choices left (for example similar catalog titles to confirm and the
+page in the TV's browser), offered only for a person to pick with `candidate`. Shared links and
+what each one resolves to: `fixtures/share/payloads.json` (added 2026-12-23).
 
 `POST /api/v1/commands`
 `{"command_id": uuid (client-made, stable across retries), "tv_id", "preview_id", "candidate": 0, "action": "play_now"|"ask"|"queue", "player": id|null, "start_time": seconds|null, "remember_player": bool, "private": bool}`
@@ -177,7 +182,9 @@ fixture in `fixtures/responses/` (`{"_comment","_schema","value"}`; `value` vali
   null in version 1. Changes arrive as the event `text_input` with the same object.
   `POST /api/v1/remote/text` still answers `409 conflict` when nothing is focused.
 - **Responses** (bodies are the object itself; schema names in brackets):
-  `POST /api/v1/resolve` [`resolved`] as in section 5, fixture `resolve.json`;
+  `POST /api/v1/resolve` [`resolved`] as in section 5, fixtures `resolve.json`, `resolve-matched.json`
+  (one exact title, sent at once by quick share), `resolve-unconfirmed.json` (one match to confirm)
+  and `resolve-choices.json` (a problem with the choices left);
   `GET /api/v1/immich/albums` [`immich_albums`] `{"albums":[{"id","title","count"}]}`;
   `GET /api/v1/immich/albums/{id}` [`immich_album`] `{"album":{"id","title","count"},"items":[{"asset_id","kind":"photo"|"video","duration","thumb","location"}]}`
   (`thumb` is a receiver `/api/v1/art/…` path); both need `private_albums`.
