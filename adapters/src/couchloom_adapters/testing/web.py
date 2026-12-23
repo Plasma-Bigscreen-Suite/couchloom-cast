@@ -190,12 +190,11 @@ def sites_app(recorder: Recorder) -> web.Application:
 
     async def meta(req: web.Request) -> web.Response:
         kind, item = req.match_info["kind"], req.match_info["id"]
-        for m in fx.CROSSING:
-            if kind == "movie" and m["id"] == item:
+        known = [*fx.CROSSING, *fx.NOT_FILMS] if kind == "movie" else [fx.SERIES, fx.SERIES_STUBBED]
+        for m in known:
+            if m["id"] == item:
                 return web.json_response({"meta": m})
-        if kind == "series" and item == fx.SERIES["id"]:
-            return web.json_response({"meta": fx.SERIES})
-        return web.json_response({"meta": None}, status=404)
+        return web.json_response({})  # the live one answers 200 with nothing in it
 
     async def oembed(req: web.Request) -> web.Response:
         url = req.query.get("url", "")
