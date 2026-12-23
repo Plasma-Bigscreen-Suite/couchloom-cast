@@ -2792,7 +2792,7 @@ class Receiver:
                         {
                             "type": "mirror_signal",
                             "mirror_id": mirror_id,
-                            **{k: v for k, v in message.items() if k in ("sdp", "candidate")},
+                            **{k: v for k, v in message.items() if k in ("sdp", "candidate", "problem")},
                         }
                     )
 
@@ -2819,12 +2819,21 @@ class Receiver:
             raise ApiError("not_found", "No such mirroring session")
         receiver = self.registry.mirror_receiver
         if receiver is not None:
-            await asyncio.wait_for(
-                receiver.signal(
-                    message["mirror_id"], {k: v for k, v in message.items() if k in ("sdp", "candidate")}
-                ),
-                CALL_TIMEOUT,
-            )
+            try:
+                await asyncio.wait_for(
+                    receiver.signal(
+                        message["mirror_id"], {k: v for k, v in message.items() if k in ("sdp", "candidate")}
+                    ),
+                    CALL_TIMEOUT,
+                )
+            except TimeoutError:
+                # Reported to the phone on its socket; the socket itself stays open.
+                LOG.warning(
+                    "Mirroring %s: a signal took longer than %.0f s", message["mirror_id"], CALL_TIMEOUT
+                )
+                raise ApiError(
+                    "unavailable", "The TV took too long to handle the phone's video link"
+                ) from None
 
     async def mirror_stop(self, p: Principal, mirror_id: str | None = None) -> dict[str, Any]:
         p.require_role("owner", "device")
