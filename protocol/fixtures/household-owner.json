@@ -264,6 +264,7 @@
   "tv.name": "Living Room TV",
   "cec.wake_and_switch": true,
   "guest.decision": "ask",
+  "cast.after": "keep_paused",
   "history.enabled": true,
   "artwork.colors": "artwork",
   "airplay.enabled": true,

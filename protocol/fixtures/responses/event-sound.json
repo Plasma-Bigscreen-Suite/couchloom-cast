@@ -1,0 +1,16 @@
+{
+ "_comment": "A cast took the sound output, and the film did not let go of it in time.",
+ "_schema": "event",
+ "value": {
+  "type": "event",
+  "revision": 31,
+  "event": "sound",
+  "data": {
+   "output": "busy",
+   "apps": [
+    "Stremio TV"
+   ],
+   "message": "Stremio TV did not let go of the TV’s sound in time. The cast may be silent until it does."
+  }
+ }
+}

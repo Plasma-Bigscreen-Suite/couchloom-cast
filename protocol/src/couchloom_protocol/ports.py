@@ -249,6 +249,15 @@ class PlayerAdapter(Protocol):
 
 
 @runtime_checkable
+class OwnSound(Protocol):
+    """Optional extra of a ``PlayerAdapter`` (added 2026-12-23): the receiver runs this player itself,
+    so nothing else frees the sound output for it. The TV's other apps take the screen, and with it
+    the sound, from the app before them."""
+
+    makes_sound: bool
+
+
+@runtime_checkable
 class AppScreen(Protocol):
     """Optional extra of a ``PlayerAdapter`` (added 2026-12-23): bring the app's screen for what
     already plays to the front. UI only: it never starts, repeats or changes playback."""
@@ -477,6 +486,30 @@ class SurfaceCoordinator(Protocol):
 
 
 @dataclass(frozen=True, slots=True)
+class SoundHold:
+    """What ``SoundOutput.take`` got (added 2026-12-23)."""
+
+    hold_id: str  # the bridge's interruption
+    output: str  # one of SOUND_OUTPUTS: free, busy (still held after the wait) or unknown
+    apps: tuple[str, ...] = ()  # the apps that did not say they let go, by name
+    options: bool = True  # False: a bridge from before `End` could say whether anything resumes
+    left_paused: bool = False  # what it paused was paused again by command: nothing resumes it
+
+
+@runtime_checkable
+class SoundOutput(Protocol):
+    """The TV's sound output, which one app may have to itself (added 2026-12-23, CONTRACT section 15).
+
+    The receiver awaits ``take`` before a cast opens sound, and calls ``release`` with what it got
+    after that cast's own output is closed. ``resume``: whether what was paused may go on; the value at
+    ``take`` holds when the receiver crashes. None from ``take``: there is no bridge to ask."""
+
+    async def playing(self) -> Sequence[str]: ...  # names of the apps that play now, films first
+    async def take(self, *, resume: bool) -> SoundHold | None: ...
+    async def release(self, hold: SoundHold, *, resume: bool) -> None: ...
+
+
+@dataclass(frozen=True, slots=True)
 class ServiceStatus:
     id: str  # immich | music_assistant | home_assistant | airplay
     name: str
@@ -536,6 +569,9 @@ class AirPlayState:
     pin: str | None = None  # to show on the TV now
     session: AirPlaySession | None = None
     health: AirPlayHealth | None = None  # added 2026-12-23
+    # added 2026-12-23: the name of a phone that is let in (past the PIN or password). It is there
+    # before anything is shown or heard, so a phone that has to ask can be stopped in time.
+    device: str | None = None
 
 
 @runtime_checkable
@@ -595,3 +631,5 @@ class Registry(Protocol):
     def set_fetcher(self, fetcher: SafeFetcher) -> None: ...
     # Optional (added 2026-12-21); the receiver offers it, plugins check with getattr first.
     def set_surface_coordinator(self, coordinator: SurfaceCoordinator) -> None: ...
+    # Optional (added 2026-12-23), the same way.
+    def set_sound_output(self, output: SoundOutput) -> None: ...
