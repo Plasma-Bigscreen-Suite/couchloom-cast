@@ -3,23 +3,29 @@
 Additive changes to `CONTRACT.md` and `ports.py`, newest first. One line each: date, who, what, why.
 Read this before relying on anything not in the base contract.
 
-### 2026-12-23 `feat/mirror-receiver` (all additive; CONTRACT section 10, "Mirroring with sound")
+### 2026-12-23: mirroring with sound, and casts that open in the right app
 
-- `GET /info` gains `capabilities.mirror {audio, video_codecs, stats}` or `null`; other parts add their own keys to `capabilities`. Why: older receivers refuse unknown keys, so a phone must know before it sends any.
+All additive; the protocol stays 1. An absent field or key means an older receiver, and a 404 from a
+new route does too. CONTRACT section 5 ("Routing and progress"), 8 and 10 ("Mirroring with sound").
+
+- `GET /info` gains `capabilities`: `mirror {audio, video_codecs, stats}` (`null`: this TV cannot mirror), `command_progress: true` and `player_availability: true`. Why: older receivers refuse unknown keys in a request, so a phone must know before it sends any.
+
+**Mirroring**
+
 - `POST /mirror` accepts `audio` and `profile`, answers `audio` [`mirror_started`]; snapshot `mirror.audio` `off|playing|unavailable`; `MirrorState.audio` in `ports.py` uses the same words (was `none|unsupported`, never on the wire).
 - Snapshot `mirror.stalled` (bool; `MirrorState.stalled`): nothing at all from the phone for 3 s; the session ends after 10. Why: the TV holds the input while it mirrors, and a vanished phone was only noticed after half a minute.
 - `GET /mirror/{mirror_id}/stats` and the UI socket's `mirror.stats {mirror_id}` [`mirror_stats`]. Why: tell a phone that sends little from a TV that shows late.
+- Fixtures `responses/mirror-started.json`, `mirror-stats.json`, `mirror-stats-connecting.json`, and a new folder `fixtures/requests/` with the two bodies of `POST /mirror` a phone may send (`mirror-start.json` to an older receiver, `mirror-start-sound.json`).
 - `MirrorReceiver.start` gains keywords `audio`, `profile`; new optional port `MirrorDetails` (`capabilities()`, `stats()`).
 - `mirror_signal_out.problem` may also end a live mirror (`internal`: the TV's window failed twice); its shape is unchanged.
 
-### 2026-12-23 `feat/native-routing`
+**Routing and progress**
 
 - receiver, adapters: **player availability.** `players[]` of a preview and `GET /api/v1/players` gain `availability` (`ready`, `launchable`, `unreachable`, `uncontrollable`, `missing`); `default` is true only for `ready` and `launchable` (before, an app that did not answer could be the default). Ports: `Availability`, `PlayerInfo.availability`, `.per_type`, `.available()`; an adapter that sets none is read from `installed` and `reachable` as before. A command without `player` when none is usable is `unavailable` with `problem`; adding to the queue still waits for an `unreachable` app. Why: a phone sent films to an app that could not open them.
 - receiver, adapters: **command progress.** `detail` gains `phase`, `shown` and `partial`, and is stated on every transition (`playing` and `ready` had null before); `POST /api/v1/commands/{id}/show` and UI command `commands.show`. Ports: `OpenResult.shown`, `.show_next`, optional `AppScreen.show`. Why: "Music is playing, but Couchside could not be opened." was never told. The answer of `show` is the command as `GET /commands/{id}` gives it, with a newer `revision`, and a `command` event follows.
 - receiver: `detail.player` is always one of the `players[]` listed for the sent candidate, unless a person at the TV chose another match; `detail.player_name` (new) names it either way.
-- media, adapters: the Music Assistant connection's `player_id` field gains `choices [{"id","name"}]` (the speakers Music Assistant knows) after a successful test, and `connections.configure` without `url` changes only the values given. New command `couchloom-cast-connect` (a client of the UI socket) connects it from a terminal on the TV.
+- media, adapters: the Music Assistant connection's `player_id` field gains `choices [{"id","name"}]` (the speakers Music Assistant knows) after a successful test, and `connections.configure` without `url` changes only the values given. CONTRACT section 8 now names the argument of `connections.*` as the receiver always read it (`connection`, not `id`). New command `couchloom-cast-connect` (a client of the UI socket) connects it from a terminal on the TV.
 - receiver, adapters: **`music_search`** media type, `ref {"query"}`. Fixtures `responses/resolve-music-search.json`, `resolve-uncontrollable.json`, `command-opening.json`, `command-shown.json`, `command-partial.json`; `players.json`, `info.json`, `resolve-matched.json` extended.
-- receiver: `info.capabilities {"command_progress": true, "player_availability": true}`; an absent key means an older receiver.
 - receiver, adapters: optional `Resolver.label(url)` (service and kind, for the log only).
 
 ### Earlier entries

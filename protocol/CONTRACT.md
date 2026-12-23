@@ -115,13 +115,16 @@ Routing and progress (added 2026-12-23, `info.capabilities.player_availability` 
   the app was observed to show (`item`, `search`, `now_playing`, `app`), and `partial`
   `{"code":"ui_not_opened","message","retry":"show"}` when the music plays and the app's screen did not
   open. `player` is one of the `players[]` listed for the candidate, unless a person at the TV chose
-  another match; `player_name` names it either way. `opening` is acceptance, not success. An app that accepts an item and never confirms it gets
-  `ready` when it was seen to show it, else `opening` with code `uncertain`, after a minute.
+  another match; `player_name` names it either way. `opening` is acceptance, not success. An app that
+  accepts an item and never confirms it gets `ready` when it was seen to show it, else `opening` with
+  code `uncertain`, after a minute.
 - `POST /api/v1/commands/{command_id}/show` opens the app's screen again for what is on the TV now and
   answers like `GET /api/v1/commands/{command_id}`. It never plays anything. `conflict` when the
-  command is no longer on the TV.
+  command is no longer on the TV. On the UI socket: `commands.show {command_id}`.
 - `music_search` `{"query"}`: a music link Music Assistant cannot play exactly. It opens a search in
   Couchside and plays nothing; exact recordings found on other services may follow as more candidates.
+- Fixtures `responses/command-opening.json`, `command-shown.json`, `command-partial.json`,
+  `resolve-music-search.json`, `resolve-uncontrollable.json`.
 
 ## 6. Snapshot and events
 
@@ -171,10 +174,15 @@ the owner snapshot on connect and then the same events plus owner-only ones
 `pairing.offer`, `pairing.cancel`, `pairing.decide {pairing_id, allow}`, `guest.open`,
 `guest.extend`, `guest.end`, `request.decide {request_id, decision: "play_now"|"queue"|"decline"}`,
 `match.choose {command_id, candidate}`/`match.cancel`, `queue.*`, `control.*`, `photos.*`,
-`mirror.stop`, `recovery.choose`, `settings.get`, `settings.set {key, value}`,
+`mirror.stop`, `mirror.stats {mirror_id}`, `commands.show {command_id}`, `recovery.choose`, `settings.get`, `settings.set {key, value}`,
 `devices.list`, `devices.set_permission`, `devices.revoke`, `connections.list`,
-`connections.test {id}`, `connections.configure`, `connections.disconnect`, `players.list`,
+`connections.test {connection}`, `connections.configure {connection, values}`,
+`connections.disconnect {connection}`, `players.list`,
 `players.set_default`, `players.reset`, `history.*`, `tv.rename`.
+
+An entry of `connections.list` has `fields.fields[]` to fill in. Since 2026-12-23 a field may have
+`choices [{"id","name"}]` (Music Assistant's speakers, after a successful test), and `values` may hold
+only the ones to change.
 
 `surface` events tell the TV app which decision surface to raise over another app
 (`incoming_cast` T05, `pairing_request` T17, `match` T08, `recovery` T20, `mirror` T12). The
@@ -230,9 +238,10 @@ fixture in `fixtures/responses/` (`{"_comment","_schema","value"}`; `value` vali
   `mirror` block (`connecting` → `live` → gone). When the TV ends a mirror that never showed a
   picture it first sends `{"type":"mirror_signal","mirror_id","problem":{"code","message"}}`
   (`timeout` with what was missing: no offer, no network route, no secure link or no picture;
-  `unsupported_media` for an unusable offer), so the phone can show the reason. Without WebRTC support or a video player on the TV,
-  `POST /api/v1/mirror` answers `503 unavailable` with a plain message. A `problem` can also end a
-  mirror that was live: `internal` when the TV's window failed twice.
+  `unsupported_media` for an unusable offer), so the phone can show the reason. Without WebRTC
+  support or a video player on the TV, `POST /api/v1/mirror` answers `503 unavailable` with a plain
+  message. A `problem` can also end a mirror that was live: `internal` when the TV's window failed
+  twice.
 - **Mirroring with sound, and its numbers** (added 2026-12-23). `/info`'s `capabilities.mirror`
   `{audio, video_codecs[], stats}` says what this TV can do; `null`, or no `capabilities`, means an
   older receiver or a TV that cannot mirror. **Only then** may a phone send `audio` and `profile` in
@@ -255,7 +264,8 @@ fixture in `fixtures/responses/` (`{"_comment","_schema","value"}`; `value` vali
   `stalled` in the `mirror` block is true while nothing at all has come from the phone for 3 seconds (not
   while its screen stands still: a phone that is there is always heard); after 10 the session ends.
   `silent` in the stats is that time in seconds.
-  Fixtures `responses/mirror-started.json`, `responses/mirror-stats.json`.
+  Fixtures `responses/mirror-started.json`, `mirror-stats.json`, `mirror-stats-connecting.json`,
+  `requests/mirror-start.json`, `requests/mirror-start-sound.json`.
 - **History for phones.** Device snapshots never carry `history`; phones read
   `GET /api/v1/history` (only their own rows; the `history` permission is required). The `history`
   event `{"changed":true}` goes to the TV only. Fixture `snapshot-device.json` is a phone's view.

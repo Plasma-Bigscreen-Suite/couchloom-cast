@@ -1,0 +1,9 @@
+{
+ "_comment": "POST /api/v1/mirror to a receiver whose /info has capabilities.mirror, asking for the phone's sound.",
+ "_schema": "mirror_start",
+ "value": {
+  "command_id": "0123456789abcdef",
+  "audio": true,
+  "profile": "balanced"
+ }
+}

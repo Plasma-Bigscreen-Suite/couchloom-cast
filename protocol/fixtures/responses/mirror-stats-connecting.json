@@ -1,0 +1,33 @@
+{
+ "_comment": "The same just after POST /mirror, before the phone's offer: what cannot be measured yet is null.",
+ "_schema": "mirror_stats",
+ "value": {
+  "connection": "new",
+  "since": 0.2,
+  "silent": null,
+  "video": {
+   "codec": null,
+   "decoder": "software",
+   "width": null,
+   "height": null,
+   "received_fps": 0.0,
+   "decoded_fps": 0.0,
+   "presented_fps": 0.0,
+   "bitrate": 0,
+   "packets_lost": null,
+   "jitter": null,
+   "dropped": 0,
+   "pending": 0,
+   "longest_stall": 0.0,
+   "renderer": {
+    "backpressure": false,
+    "restarts": 0
+   }
+  },
+  "audio": {
+   "state": "off",
+   "codec": null,
+   "drift": null
+  }
+ }
+}

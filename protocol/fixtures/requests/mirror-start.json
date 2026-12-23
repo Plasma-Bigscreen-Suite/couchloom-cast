@@ -1,0 +1,7 @@
+{
+ "_comment": "POST /api/v1/mirror to a receiver whose /info has no capabilities.mirror: exactly this one key, older receivers refuse any other.",
+ "_schema": "mirror_start",
+ "value": {
+  "command_id": "0123456789abcdef"
+ }
+}
