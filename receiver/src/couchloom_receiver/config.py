@@ -177,6 +177,7 @@ class Settings:
         self.path = path
         stored = read_json(path, {})
         self.values: dict[str, Any] = dict(SETTINGS_DEFAULTS)
+        self.stored = set(stored) if isinstance(stored, dict) else set()  # what a person or start chose
         if defaults:
             self.values.update(defaults)
         if isinstance(stored, dict):

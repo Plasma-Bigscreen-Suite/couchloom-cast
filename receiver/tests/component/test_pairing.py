@@ -28,7 +28,12 @@ async def test_fresh_install_defaults(rx):
     assert snap["settings"]["history.enabled"] is False
     assert snap["settings"]["airplay.enabled"] is False
     assert snap["settings"]["browser.origin"] is None
-    assert snap["receiver"]["airplay"] == {"enabled": False, "reachable": False, "name": "Living Room TV"}
+    assert snap["receiver"]["airplay"] == {
+        "enabled": False,
+        "reachable": False,
+        "name": "Living Room TV",
+        "access": "pin",
+    }
     assert snap["devices"] == [] and snap["queue"]["items"] == [] and snap["now_playing"] is None
     assert snap["guest"]["invite"] is None and snap["pairing"]["offer"] is None and snap["history"] == []
     info = rx.info()

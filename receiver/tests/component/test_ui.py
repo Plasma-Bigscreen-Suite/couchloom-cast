@@ -210,6 +210,9 @@ async def test_match_recovery_photos_and_mirror(rx, ui):
     started = await rx.mirror_start(alex, {"command_id": uuid.uuid4().hex})
     await ui.ok("test.mirror_live", mirror_id=started["mirror_id"])
     assert rx.mirror["state"] == "live"
+    rx.airplay._show_pin("0420")
+    await ui.ok("airplay.close_pin", pin_id=rx.airplay.pin["pin_id"])
+    assert rx.airplay.pin is None
     await ui.ok("mirror.stop")
     assert (await ui.call("mirror.stop"))["error"]["code"] == "not_found"
 

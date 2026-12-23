@@ -52,6 +52,7 @@ from couchloom_protocol.ports import (
 )
 
 from . import __version__
+from .airplay import AirPlay
 from .art import ArtRegistry
 from .config import Paths, ReceiverConfig, Settings
 from .db import Store
@@ -83,7 +84,7 @@ LOG = logging.getLogger(__name__)
 HIDE = object()
 OPEN_TIMEOUT = 30.0
 CALL_TIMEOUT = 5.0
-SURFACE_ORDER = ("pairing_request", "incoming_cast", "match", "recovery", "mirror")
+SURFACE_ORDER = ("pairing_request", "airplay_pin", "incoming_cast", "match", "recovery", "mirror")
 RECOVERABLE = (
     "sign_in_required",
     "drm",
@@ -179,6 +180,7 @@ class Receiver:
             extend_minutes=self.config.guest_extend_minutes,
             idle_minutes=self.config.guest_idle_minutes,
         )
+        self.airplay = AirPlay(self)
         self.sweep_interval = sweep_interval
         self.text_poll = 1.0  # seconds between "is a text field focused on the TV?" checks
         self.text_focused = False
@@ -251,6 +253,7 @@ class Receiver:
                 if removed:
                     LOG.info("Removed %d leftover transfer file(s)", removed)
         self._restore()
+        await self.airplay.start()
         self.state = "ready"
         if self.registry.publishers:
             # Publishers diff each snapshot against the one before and never announce what their
@@ -282,6 +285,7 @@ class Receiver:
                 await asyncio.wait_for(coordinator.close_all(), SURFACE_GUARD_TIMEOUT)
             except Exception as error:
                 LOG.warning("Ending surface guards failed: %s", type(error).__name__)
+        await self.airplay.close()
         if self.mirror is not None:
             with contextlib.suppress(Exception):
                 await self._stop_mirror()
@@ -343,7 +347,9 @@ class Receiver:
                 self._set_status(cmd, "expired", {"code": "expired", "message": "The receiver restarted"})
         for cmd in self.store.commands_with_status(*ACTIVE_STATUSES):
             item = cmd["item"]
-            if (previous and previous.get("item_id") == item["item_id"]) or cmd.get("opened"):
+            if item["player"]["id"] == self.airplay.id:
+                self._set_status(cmd, "ended", {"code": "ended", "message": "The receiver restarted"})
+            elif (previous and previous.get("item_id") == item["item_id"]) or cmd.get("opened"):
                 # never resend: ask the player what it shows
                 self.uncertain[item["item_id"]] = item
                 self._spawn(self._reconcile(item, after_restart=True))
@@ -406,12 +412,10 @@ class Receiver:
         }
 
     def _view_receiver(self, viewer: Principal) -> dict[str, Any]:
-        airplay_on = bool(self.settings["airplay.enabled"])
-        reachable = airplay_on and self.connection_states.get("airplay") == "connected"
         out = {
             "state": self.state,
             "browser_origin": self.settings["browser.origin"],
-            "airplay": {"enabled": airplay_on, "reachable": reachable, "name": self.settings["tv.name"]},
+            "airplay": self.airplay.view(),
             "cec": dict(self.room),
         }
         if viewer.role == "guest":
@@ -463,6 +467,7 @@ class Receiver:
             "surface": self._top_surface(),
             "match": self._match_wire(),
             "recovery": self.recovery,
+            "airplay_pin": self.airplay.pin_wire(),
             "devices": self.devices_list(),
             "settings": self.settings.all(),
             "history": self._history_rows(None)[:50] if self.settings["history.enabled"] else [],
@@ -721,13 +726,10 @@ class Receiver:
         }
 
     def _airplay_status(self) -> dict[str, Any]:
-        enabled = bool(self.settings["airplay.enabled"])
-        reachable = enabled and self.connection_states.get("airplay") == "connected"
-        return {
-            "enabled": enabled,
-            "reachable": reachable,
-            "name": self.settings["tv.name"] if enabled else None,
-        }
+        """What anyone may ask before signing in: nothing about who uses it."""
+        view = self.airplay.view()
+        view["name"] = view["name"] if view["enabled"] else None
+        return {k: v for k, v in view.items() if k not in ("password_set", "active")}
 
     def session_info(self, p: Principal) -> dict[str, Any]:
         out: dict[str, Any] = {
@@ -1208,6 +1210,8 @@ class Receiver:
             ref = validate_ref(media["type"], media["ref"])
         except MediaError:
             return Resolution(problem=Problem("expired", "This item can no longer be opened"))
+        if ref.get("provider") == self.airplay.id:
+            return Resolution(problem=Problem("unsupported", "Play this again from the iPhone with AirPlay"))
         return Resolution(
             candidates=[
                 self._candidate(
@@ -1926,6 +1930,9 @@ class Receiver:
 
     def _interrupt(self, previous: dict[str, Any], new: dict[str, Any]) -> None:
         """The new item takes the screen; the interrupted one goes back to the front of the queue."""
+        if previous is self.airplay.item:
+            self.airplay.interrupted()  # nobody but the phone can start it again
+            return
         player = self.registry.players.get(previous["player"]["id"])
         if player is not None and previous["player"]["id"] != new["player"]["id"]:
             self._spawn(self._quiet(player.control("pause", None, previous.get("item_key"))))
@@ -1957,6 +1964,10 @@ class Receiver:
         cmd["item"] = requeued
         cmd["opened"] = False
         self._set_status(cmd, "queued", requeued["detail"])
+
+    def _player(self, item: dict[str, Any]) -> Any:
+        """What controls ``item``: its player, or the AirPlay session it stands for."""
+        return self.airplay if item is self.airplay.item else self.registry.players.get(item["player"]["id"])
 
     def _optional(self, port: Any, method: str, *args: Any) -> None:
         """Call an optional port method (sync or async) if the plugin provides it; never raises."""
@@ -2194,7 +2205,7 @@ class Receiver:
         if current is None and not self._trusted(p):
             raise ApiError("forbidden", "Only a trusted phone can start the queue")
         if current is not None:
-            player = self.registry.players.get(current["player"]["id"])
+            player = self._player(current)
             if player is not None:
                 await self._quiet(player.control("stop", None, current.get("item_key")))
             if self.now is current:
@@ -2272,7 +2283,7 @@ class Receiver:
                 raise ApiError("invalid_request", "Seeking needs a number of seconds")
             if action == "seek" and value < 0:
                 raise ApiError("invalid_request", "Seeking needs a positive number of seconds")
-        player = self.registry.players.get(current["player"]["id"])
+        player = self._player(current)
         if player is None:
             raise ApiError("unavailable", "The player is gone")
         try:
@@ -2845,6 +2856,9 @@ class Receiver:
         p.require_role("owner", "device")
         if self.mirror is None or (mirror_id and self.mirror["mirror_id"] != mirror_id):
             raise ApiError("not_found", "No such mirroring session")
+        if self.mirror["kind"] == "airplay":  # like Stop on what plays: its phone is not paired
+            self.airplay.stop()
+            return {"ok": True}
         if not (p.is_owner or self.mirror["sender_key"] == p.key):
             raise ApiError("forbidden", "Only the sender or the TV can stop mirroring")
         await self._stop_mirror()
@@ -3046,21 +3060,21 @@ class Receiver:
         values = self.settings.all()
         self._emit("settings", lambda v: values, owner_only=True)
 
-    async def settings_set(self, key: str, value: Any) -> dict[str, Any]:
+    async def settings_set(self, key: str, value: Any, *, force: bool = False) -> dict[str, Any]:
+        """``force``: change how AirPlay works although a phone is connected (it is disconnected)."""
+        airplay = key in ("airplay.enabled", "airplay.access")
+        if airplay and self.settings.check(key, value) != self.settings[key]:
+            self.airplay.check_change(force)
         checked = self.settings.set(key, value)
         self._emit_settings()
-        if key in ("browser.origin", "airplay.enabled", "tv.name"):
+        if key in ("browser.origin", "tv.name"):
             self._emit("receiver", self._view_receiver)
         if key == "tv.name" and self.on_identity_changed:
             self.on_identity_changed()  # re-advertise the new name over mDNS
-        if key == "airplay.enabled" and "airplay" in self.registry.connections:
-            connection = self.registry.connections["airplay"]
-            with contextlib.suppress(Exception):
-                status = await asyncio.wait_for(
-                    connection.configure({"enabled": "true" if checked else "false"}), CALL_TIMEOUT
-                )
-                self.connection_states["airplay"] = status.state
-                self._emit("receiver", self._view_receiver)
+        if key == "tv.name":
+            self.airplay.renamed()
+        if airplay:
+            await self.airplay.apply()
         if key == "history.enabled" and not checked:
             self.fixture_history = None
         return {"key": key, "value": checked}
@@ -3092,7 +3106,9 @@ class Receiver:
             raise ApiError("not_found", "Unknown connection")
         return connection
 
-    async def connection_call(self, cid: Any, action: str, values: Any = None) -> dict[str, Any]:
+    async def connection_call(
+        self, cid: Any, action: str, values: Any = None, *, force: bool = False
+    ) -> dict[str, Any]:
         connection = self._connection(cid)
         if action == "test":
             status = await asyncio.wait_for(connection.test(), 20.0)
@@ -3101,7 +3117,12 @@ class Receiver:
                 isinstance(k, str) and isinstance(v, str) for k, v in values.items()
             ):
                 raise ApiError("invalid_request", "values must map names to strings")
-            status = await asyncio.wait_for(connection.configure(values), 20.0)
+            if cid == self.airplay.id:
+                status = await self.airplay.configure(values, force)
+            else:
+                status = await asyncio.wait_for(connection.configure(values), 20.0)
+        elif cid == self.airplay.id:
+            status = await self.airplay.configure({"enabled": "false"}, force)
         else:
             status = await asyncio.wait_for(connection.disconnect(), 20.0)
         self.connection_states[cid] = status.state
@@ -3130,6 +3151,7 @@ class Receiver:
             )
         if self.match is not None and self.match["expires"] <= now:
             self._finish_match("expired")
+        self.airplay.sweep(now)
         for request in self.pairing.sweep():
             self._pair_finished(request)
         had_offer = self.pairing.offer is not None
@@ -3178,6 +3200,8 @@ class Receiver:
         cached = self.art.cached(opaque)
         if cached is not None:
             return cached
+        if entry.kind == "airplay":
+            raise ApiError("not_found", "This cover is no longer here")  # only ever kept in memory
         if entry.kind == "fixture":
             path = self.art.fixture_path(entry.value)
             if path is None:
