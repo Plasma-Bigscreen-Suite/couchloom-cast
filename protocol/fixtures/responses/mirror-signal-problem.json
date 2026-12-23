@@ -1,0 +1,12 @@
+{
+ "_comment": "Receiver → phone on the events socket when the TV ends a mirror that never showed a picture: the reason, sent just before the mirror block goes away.",
+ "_schema": "mirror_signal_out",
+ "value": {
+  "type": "mirror_signal",
+  "mirror_id": "m-00b3ebf912d94eee9481",
+  "problem": {
+   "code": "timeout",
+   "message": "The phone and the TV could not reach each other on this network"
+  }
+ }
+}

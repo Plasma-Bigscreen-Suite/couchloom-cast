@@ -5,8 +5,18 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
+import sys
+from pathlib import Path
 
-from couchloom_media.mirror import MpvY4MSink, NullSink, WebRTCMirrorReceiver, aiortc_available, lan_address
+from couchloom_media.mirror import (
+    NO_OFFER,
+    MpvY4MSink,
+    NullSink,
+    WebRTCMirrorReceiver,
+    aiortc_available,
+    lan_address,
+)
 
 
 async def connect_phone(receiver: WebRTCMirrorReceiver, mirror_id: str, track, need, *, audio=False):
@@ -48,8 +58,16 @@ async def until_state(receiver: WebRTCMirrorReceiver, check, timeout: float = 20
             await changed.wait()
 
 
-async def test_phone_screen_reaches_the_sink(need):
+def privacy_findings(text: str) -> list:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "packaging" / "checks"))
+    import privacy
+
+    return privacy.scan_text(text, "log")
+
+
+async def test_phone_screen_reaches_the_sink(need, caplog):
     need(aiortc_available(), "aiortc is not installed")
+    caplog.set_level(logging.INFO)
     from aiortc import VideoStreamTrack
 
     sink = NullSink()
@@ -73,7 +91,12 @@ async def test_phone_screen_reaches_the_sink(need):
         "candidate:7 1 udp 2130706431 192.168.1.77 50000 typ host",
     ]:
         await receiver.signal("m1", {"candidate": {"candidate": text, "sdpMid": "0", "sdpMLineIndex": 0}})
+    # Neither a media id nor an index: aiortc refuses it, and it is not counted as usable.
+    await receiver.signal(
+        "m1", {"candidate": {"candidate": "candidate:8 1 udp 2130706431 192.168.1.78 5 typ host"}}
+    )
     await receiver.signal("m1", {"candidate": {"candidate": 7}})
+    await receiver.signal("m1", {"candidate": None})  # the end of the phone's candidates
     await receiver.signal("m1", {"sdp": {"type": "offer", "sdp": offer}})  # a second offer is ignored
     await receiver.signal("m1", {"sdp": {"type": "offer", "sdp": "x" * 70000}})
     assert answers.empty() and receiver.state("m1").state == "live"
@@ -81,6 +104,23 @@ async def test_phone_screen_reaches_the_sink(need):
     await phone.close()
     await until_state(receiver, lambda: receiver.state("m1") is None)
     assert states[-1].state == "ended" and states[-1].problem is None
+    # The journal tells the story of the session, without one address in it.
+    log = caplog.text
+    for expected in (
+        "Mirror m1: waiting for the phone's offer",
+        "Mirror m1: offer with video codecs VP8",
+        "Mirror m1: answer with video codecs VP8",
+        "Mirror m1: ICE completed",
+        "Mirror m1: DTLS connected",
+        "Mirror m1: connection connected",
+        "Mirror m1: first frame after",
+        "Mirror m1: a phone candidate was refused (ValueError)",
+        "Mirror m1: phone sent 1 usable candidate(s), 1 not on the home network",
+        "Mirror m1 ended after",
+    ):
+        assert expected in log, expected
+    assert "aioice" not in log and "aiortc" not in log  # they log addresses
+    assert not privacy_findings(log)
 
 
 async def test_connected_but_no_picture_is_a_failure(need):
@@ -188,3 +228,74 @@ async def test_y4m_sink_survives_a_dead_or_stuck_window(tmp_path, stub_binary, n
     child = stuck.proc
     await stuck.close()
     assert child.returncode == -9 and stuck.proc is None
+
+
+async def test_a_phone_that_cannot_be_reached_is_told_why(need, caplog):
+    need(aiortc_available(), "aiortc is not installed")
+    from aiortc import RTCConfiguration, RTCPeerConnection, VideoStreamTrack
+
+    caplog.set_level(logging.INFO)
+    sent: list[dict] = []
+
+    async def send(message: dict) -> None:
+        sent.append(message)
+
+    receiver = WebRTCMirrorReceiver(connect_timeout=3)
+    states = []
+    receiver.subscribe(states.append)
+    assert (await receiver.start("m1", send)).ok
+    phone = RTCPeerConnection(RTCConfiguration(iceServers=[]))
+    phone.addTrack(VideoStreamTrack())
+    await phone.setLocalDescription(await phone.createOffer())
+    offer = phone.localDescription.sdp
+    await phone.close()  # the phone never takes the answer: nothing answers the TV's checks
+    await receiver.signal("m1", {"sdp": {"type": "offer", "sdp": offer}})
+    await until_state(receiver, lambda: receiver.state("m1") is None, 10)
+    assert sent[0]["sdp"]["type"] == "answer"
+    problem = {
+        "code": "timeout",
+        "message": "The phone and the TV could not reach each other on this network",
+    }
+    assert sent[-1] == {"type": "mirror_signal", "mirror_id": "m1", "problem": problem}
+    assert states[-1].state == "failed" and states[-1].problem.message == problem["message"]
+    assert "Mirror m1 failed (timeout): The phone and the TV could not reach" in caplog.text
+    assert not privacy_findings(caplog.text)
+    # A phone that is gone before the reason can be sent: the session still closes.
+
+    async def broken(_message: dict) -> None:
+        raise ConnectionError
+
+    assert (await receiver.start("m2", broken)).ok
+    await receiver._fail("m2", NO_OFFER)
+    assert receiver.state("m2") is None and states[-1].problem is NO_OFFER
+    await receiver._fail("m2", NO_OFFER)  # already gone: nothing happens
+
+
+async def test_a_turned_phone_changes_the_picture_size(need, caplog):
+    """Rotation mid-stream: the frames change size, the state and the journal follow."""
+    need(aiortc_available(), "aiortc is not installed")
+    from aiortc import VideoStreamTrack
+
+    class Turning(VideoStreamTrack):
+        def __init__(self) -> None:
+            super().__init__()
+            self.count = 0
+
+        async def recv(self):
+            pts, time_base = await self.next_timestamp()
+            self.count += 1
+            portrait = self.count > 15
+            picture = frame(360, 640) if portrait else frame(640, 360)
+            picture.pts, picture.time_base = pts, time_base
+            return picture
+
+    caplog.set_level(logging.INFO)
+    sink = NullSink()
+    receiver = WebRTCMirrorReceiver(lambda: sink, connect_timeout=20)
+    phone, _reply, _answers, _offer = await connect_phone(receiver, "m1", Turning(), need)
+    await until_state(receiver, lambda: receiver.state("m1").height == 640)
+    assert sink.sizes == [(640, 360), (360, 640)]
+    assert "Mirror m1: first frame after" in caplog.text and "640x360" in caplog.text
+    assert "Mirror m1: picture now 360x640" in caplog.text
+    await phone.close()
+    await until_state(receiver, lambda: receiver.state("m1") is None)
