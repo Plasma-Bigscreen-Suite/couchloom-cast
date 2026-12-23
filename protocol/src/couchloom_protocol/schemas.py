@@ -290,7 +290,7 @@ PERMISSIONS = Obj(
         "history": Bool(),
     },
 )
-# How the AirPlay receiver does (CONTRACT section 13, added 2026-12-23): optional in `info.airplay` and
+# How the AirPlay receiver does (CONTRACT section 14, added 2026-12-23): optional in `info.airplay` and
 # `receiver.airplay`.
 AIRPLAY_FIELDS = {
     "available": Bool(),

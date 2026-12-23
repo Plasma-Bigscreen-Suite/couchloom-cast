@@ -99,7 +99,7 @@ install, under the TV's name. With the per-user install, install the distributio
 | The screen, with sound | Control Center, **Screen Mirroring**, then the TV |
 | Music and other sound | AirPlay in the music app; title, artist and cover show on the TV and phones |
 | Videos | AirPlay in the **YouTube** app. It is the only app whose videos UxPlay supports. Netflix, Disney+, Apple TV and other protected apps cannot send theirs, and mirror as a black picture |
-| Links | not through AirPlay: use the Shortcut or the web app (**Browser address** in TV preferences) |
+| Links | not through AirPlay: use the Shortcut or the web app, which need the browser address in Settings |
 
 **Who can use it**: on the TV, Settings, Connections, **AirPlay receiver**: Off, Anyone on this
 network, **PIN shown on the TV** (the default: once for each new device) or Password. The PIN keeps

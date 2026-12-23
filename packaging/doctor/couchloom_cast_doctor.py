@@ -151,7 +151,7 @@ def ui_snapshot(sock: Path, timeout: float = 5.0) -> dict:
     return data if isinstance(data, dict) else {}
 
 
-# Why AirPlay does not work (`receiver.airplay.reason`, protocol/CONTRACT.md section 13): what to do.
+# Why AirPlay does not work (`receiver.airplay.reason`, protocol/CONTRACT.md section 14): what to do.
 AIRPLAY_ADVICE = {
     "codecs": "Install GStreamer's libav plugins (gst-libav, or gstreamer1.0-libav)",
     "password_missing": "Set a password: TV settings, Connections, AirPlay receiver",

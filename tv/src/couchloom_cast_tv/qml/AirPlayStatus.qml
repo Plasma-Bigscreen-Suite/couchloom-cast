@@ -1,7 +1,7 @@
 import QtQuick
 
 // What AirPlay does on this TV, in words, from the receiver's `receiver.airplay` (CONTRACT
-// section 13): used by the Connections settings (T13) and the AirPlay guide (T19), so both say the
+// section 14): used by the Connections settings (T13) and the AirPlay guide (T19), so both say the
 // same. A receiver older than AirPlay's own state reports only `enabled` and `reachable`.
 QtObject {
     readonly property var airplay: (cast.snapshot.receiver || {}).airplay || {}

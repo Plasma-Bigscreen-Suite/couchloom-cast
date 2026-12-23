@@ -159,7 +159,7 @@ only YouTube works.
 a reinstall that deleted the data forgot them.
 
 **Sharing a link from an iPhone** is not AirPlay: use the Shortcut or the web app, which need the
-**Browser address** in TV preferences.
+browser address in Settings.
 
 ## Unavailable optional services
 

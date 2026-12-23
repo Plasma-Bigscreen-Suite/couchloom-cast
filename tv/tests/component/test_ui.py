@@ -755,7 +755,7 @@ def test_the_airplay_guide_says_what_it_carries_and_who_may_use_it(run):
     said = {n: app.find(f"airplay_{n}").property("text") for n in ("mirror", "music", "video", "links")}
     assert "Screen Mirroring" in said["mirror"] and "Living Room TV" in said["mirror"]
     assert "YouTube" in said["video"] and "Netflix" in said["video"]
-    assert "Browser address" in said["links"]  # the setting's own name in TV preferences
+    assert "browser address in Settings" in said["links"]
     state, access = app.find("airplayAvailability"), app.find("airplayAccessLine")
     assert state.property("text") == "Available on this Wi-Fi network"
     for name, words in (("pin", "PIN"), ("anyone", "Anyone"), ("password", "password")):

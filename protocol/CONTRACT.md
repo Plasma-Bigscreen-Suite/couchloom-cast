@@ -112,7 +112,7 @@ sessions show as `{"private": true}` to everyone else). See `protocol/fixtures/*
 ```jsonc
 {"type":"snapshot","protocol":1,"session_id":"…","revision":412,
  "tv":{"id","name","version"},
- "receiver":{"state":"ready"|"starting"|"degraded","browser_origin":…,"airplay":{"enabled":false,"reachable":false,"name":…, … section 13},"cec":{"connected":bool,"tv_power":"on"|"standby"|"unknown","active_source":bool}},
+ "receiver":{"state":"ready"|"starting"|"degraded","browser_origin":…,"airplay":{"enabled":false,"reachable":false,"name":…, … section 14},"cec":{"connected":bool,"tv_power":"on"|"standby"|"unknown","active_source":bool}},
  "now_playing": null | {"item_id","command_id","status","media":Media,"player":{"id","name"},"sender":{"id","name","role"},
      "position":734.0,"position_at":"…Z","duration":2707.0,"rate":1.0,"capabilities":["play","pause","seek","stop","next","previous","captions","shuffle","repeat"],
      "volume":{"mode":"absolute"|"step"|"none","level":0.36|null,"muted":false,"target":"Living Room speaker"},"detail":…},
@@ -163,13 +163,13 @@ previous app's focus through the bridge when the surface closes.
 
 Settings keys (per TV): `tv.name`, `cec.wake_and_switch` (false), `guest.decision`
 (`ask`|`queue_only`|`block`), `history.enabled` (false), `artwork.colors` (`artwork`|`theme`),
-`airplay.enabled` (false; the Flatpak starts with it on, section 13), `airplay.access`
+`airplay.enabled` (false; the Flatpak starts with it on, section 14), `airplay.access`
 (`anyone`|`pin`|`password`, default `pin`), `browser.origin` (null), `setup.done` (false).
 
 ## 9. Fresh install
 
 Private access, public invites, history and AirPlay are off (the Flatpak, which brings its AirPlay
-program, starts with AirPlay on and a PIN for every new device: section 13); no devices; no queue; `setup.done`
+program, starts with AirPlay on and a PIN for every new device: section 14); no devices; no queue; `setup.done`
 false so the TV app opens T01. Sample titles, rooms, codes and pictures exist only in
 `protocol/fixtures/` and are loaded only with `couchloom-castd --fixture <name>` (refused
 unless `COUCHLOOM_CAST_TEST=1`).
@@ -229,7 +229,7 @@ fixture in `fixtures/responses/` (`{"_comment","_schema","value"}`; `value` vali
   `artwork` (always null in version 1: this answer needs no sign-in, so it never shows what is
   playing), `android_apk` (`{"version","sha256","size","url","signer_sha256"?,"min_android"?,"package"?}`
   with `url` = `/downloads/<file>.apk` on the browser origin, or null when the TV offers no APK)
-  and `airplay` (`{"enabled","reachable","name"}`; `name` is null while AirPlay is off; more in section 13).
+  and `airplay` (`{"enabled","reachable","name"}`; `name` is null while AirPlay is off; more in section 14).
   Fixture `responses/info.json`.
 - **Web app.** The browser listener serves the web app (`web/src`, installed under
   `share/couchloom-cast/web`) at `/` once `browser.origin` is set; before that every path answers
@@ -299,7 +299,7 @@ and when the TV asks (`couchloom-cast-update.path`). The receiver never installs
 - **Setting.** `update.auto` (true): the nightly run is skipped (`auto_off`) when false. Update now
   works either way.
 
-## 13. AirPlay (2026-12-23)
+## 14. AirPlay (2026-12-23)
 
 The receiver runs UxPlay, an AirPlay receiver, as a program of its own and watches it. The Flatpak
 brings it; the per-user install uses the distribution's `uxplay` when there is one. AirPlay carries

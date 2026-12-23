@@ -110,7 +110,7 @@ EVENTS = (
     "devices",
     "history",
     "update",  # added 2026-12-23: the host updater's progress (CONTRACT section 12)
-    "airplay_pin",  # added 2026-12-23: the PIN an iPhone asks for (CONTRACT section 13)
+    "airplay_pin",  # added 2026-12-23: the PIN an iPhone asks for (CONTRACT section 14)
     # a revision this viewer may not see; it keeps revisions gap-free per viewer
     "revision",
 )
@@ -150,14 +150,14 @@ SETTINGS_DEFAULTS = {
     "history.enabled": False,
     "artwork.colors": "artwork",
     "airplay.enabled": False,
-    "airplay.access": "pin",  # added 2026-12-23: who may use AirPlay (CONTRACT section 13)
+    "airplay.access": "pin",  # added 2026-12-23: who may use AirPlay (CONTRACT section 14)
     "browser.origin": None,
     "setup.done": False,
     "shortcut.url": None,  # added 2026-12-21: the owner's iCloud link to the signed Shortcut
     "update.auto": True,  # added 2026-12-23: the nightly update (CONTRACT section 12)
 }
 SHORTCUT_URL_PATTERN = r"https://www\.icloud\.com/shortcuts/[0-9a-f]{32}"
-# AirPlay (CONTRACT section 13, added 2026-12-23).
+# AirPlay (CONTRACT section 14, added 2026-12-23).
 AIRPLAY_ACCESS = ("anyone", "pin", "password")
 AIRPLAY_KINDS = ("screen", "audio", "video")
 # Printable ASCII without spaces, quotes or backslashes, and not starting with a dash (UxPlay's rules).

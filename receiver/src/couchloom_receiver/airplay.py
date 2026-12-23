@@ -1,4 +1,4 @@
-"""AirPlay in the receiver (CONTRACT section 13): the access setting, the PIN on the TV, and an
+"""AirPlay in the receiver (CONTRACT section 14): the access setting, the PIN on the TV, and an
 iPhone's session as part of what plays.
 
 The ``airplay`` connection (``media/``) runs the AirPlay program and reports an ``AirPlayState``.

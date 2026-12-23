@@ -47,7 +47,7 @@ BigscreenUI.Page {
                 { name: "video", icon: "media-playback-start-symbolic",
                   text: i18n("Play a video: tap AirPlay in the YouTube app. Netflix and other protected apps cannot send theirs.") },
                 { name: "links", icon: "internet-services-symbolic",
-                  text: i18n("Share a link: use the Shortcut or the web app. Set “Browser address” in TV preferences first.") }
+                  text: i18n("Share a link: use the Shortcut or the web app. They need the browser address in Settings.") }
             ]
             delegate: InfoLine {
                 required property var modelData
