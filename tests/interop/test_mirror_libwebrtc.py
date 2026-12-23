@@ -264,7 +264,12 @@ async def test_landscape_phone_screen_reaches_the_tv_and_follows_rotation(world,
         log = world.log()
         assert "connection connected" in phone.notes
         # The journal says enough to diagnose the next failure (the harness checks it has no address).
-        for line in ("offer with video codecs", "answer with video codecs", "ICE completed", "DTLS connected"):
+        for line in (
+            "offer with video codecs",
+            "answer with video codecs",
+            "ICE completed",
+            "DTLS connected",
+        ):
             assert line in log, line
         assert "first frame after" in log and "picture now" in log
         await phone.client.delete(f"/mirror/{phone.mirror_id}")
