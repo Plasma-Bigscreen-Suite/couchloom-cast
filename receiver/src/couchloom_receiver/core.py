@@ -25,6 +25,7 @@ from couchloom_protocol import schemas
 from couchloom_protocol.constants import (
     ACTIVE_STATUSES,
     CAPABILITIES,
+    DEVICE_SETTINGS,
     PROTOCOL,
     RECOVERY_ALTERNATIVES,
     STATUSES,
@@ -54,6 +55,7 @@ from couchloom_protocol.ports import (
 from . import __version__
 from .airplay import AirPlay
 from .art import ArtRegistry
+from .browser_access import BrowserAccess
 from .config import Paths, ReceiverConfig, Settings
 from .db import Store
 from .fetcher import SafeFetcher
@@ -162,7 +164,18 @@ class Receiver:
         self.webapp = WebApp.from_config(self.config)
         self.identity = Identity(paths.state_dir)
         self.secret = self._load_secret()
-        self.settings = Settings(paths.config_dir / "settings.json")
+        self.settings = Settings(
+            paths.config_dir / "settings.json", allow_ip_origin=self.config.browser_allow_ip_origin
+        )
+        self.browser = BrowserAccess(
+            self.settings,
+            self.identity,
+            self.clock,
+            paths.state_dir,
+            loopback_port=self.config.browser_port,
+            lan_port=self.config.browser_lan_port,
+        )
+        self.browser.changed = self._emit_browser
         self.updates = Updates(paths.state_dir / "update", __version__, self.clock)
         self.update_poll = 2.0  # seconds between looks at the updater's state.json
         self.registry = registry or Registry(
@@ -270,6 +283,7 @@ class Receiver:
         if self.state == "stopped":
             return  # idempotent: a second stop has nothing left to do
         self.state = "stopped"
+        await self.browser.close()
         for unsubscribe in self._unsubscribe:
             with contextlib.suppress(Exception):
                 unsubscribe()
@@ -472,6 +486,7 @@ class Receiver:
             "settings": self.settings.all(),
             "history": self._history_rows(None)[:50] if self.settings["history.enabled"] else [],
             "update": self.updates.view(),
+            "browser": self.browser.view(),
         }
 
     def subscribe(self, principal: Principal, kind: str) -> tuple[Subscriber, dict[str, Any]]:
@@ -3060,13 +3075,46 @@ class Receiver:
         values = self.settings.all()
         self._emit("settings", lambda v: values, owner_only=True)
 
+    # ================================================================================================
+    # browser access (CONTRACT section 13): the owner's HTTPS address; see browser_access.py
+    # ================================================================================================
+
+    def _emit_browser(self) -> None:
+        view = self.browser.view()
+        self._emit("browser", lambda v: view, owner_only=True)
+
+    async def _browser_changed(self) -> None:
+        """``browser.origin`` or the proxy's place changed: nothing let in the old way stays."""
+        self.browser.forget_result()
+        for sub in [s for s in self.subscribers if s.principal.transport == "browser"]:
+            sub.close("shutdown")  # the web app connects again if the address still works for it
+        if self.settings["browser.origin"] is None and self.guests.current() is not None:
+            self.guest_end()
+        await self.browser.apply()
+        self._emit_browser()
+
+    async def browser_off(self) -> dict[str, Any]:
+        """Turn off: no address, no LAN port, and a new secret if it is ever set up again."""
+        await self.settings_set("browser.origin", None)
+        await self.settings_set("browser.proxy_address", None)
+        self.browser.forget_secret()
+        return self.browser.view()
+
+    def device_settings(self) -> dict[str, Any]:
+        return {"settings": {key: self.settings[key] for key in DEVICE_SETTINGS}}
+
     async def settings_set(self, key: str, value: Any, *, force: bool = False) -> dict[str, Any]:
         """``force``: change how AirPlay works although a phone is connected (it is disconnected)."""
+        before = self.settings.get(key)
         airplay = key in ("airplay.enabled", "airplay.access")
-        if airplay and self.settings.check(key, value) != self.settings[key]:
+        if airplay and self.settings.check(key, value) != before:
             self.airplay.check_change(force)
         checked = self.settings.set(key, value)
         self._emit_settings()
+        if key in ("browser.origin", "browser.proxy_address") and checked != before:
+            await self._browser_changed()
+        elif key == "shortcut.url":
+            self._emit_browser()  # it carries the link for the TV's iPhone screen
         if key in ("browser.origin", "tv.name"):
             self._emit("receiver", self._view_receiver)
         if key == "tv.name" and self.on_identity_changed:

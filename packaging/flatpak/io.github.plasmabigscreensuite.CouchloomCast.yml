@@ -14,7 +14,7 @@ base-version: '6.11'
 command: couchloom-cast
 finish-args:
   # Phones (TLS on 8771, all interfaces), the browser upstream (127.0.0.1:8772 behind the owner's
-  # proxy), mDNS (_couchloom-cast._tcp), Bigscreen Bridge's loopback WebSocket, Music Assistant,
+  # proxy; TLS on 8773 only when the owner names a proxy on another computer), mDNS (_couchloom-cast._tcp), Bigscreen Bridge's loopback WebSocket, Music Assistant,
   # Immich, Home Assistant and the media the direct player streams. Listeners need the host's
   # network namespace; there is no narrower network permission.
   - --share=network

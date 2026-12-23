@@ -83,7 +83,7 @@ Uncommitted, each in a worktree beside the existing checkout, branch `feat/couch
 | The decision surfaces over a real full-screen app; focus returning to that app; mpv lined up with the player chrome (T06, T12) | The live session |
 | CEC wake, HDMI input selection, step-only volume; Home Assistant with the changed bridge and integration | The television and Home Assistant. Steps: `tests/e2e/MATRIX.md`. |
 | mDNS discovery on the LAN (every test ran with it off) | The LAN and a phone |
-| Browser access through a real Caddy or nginx with a real certificate, and renewal | Caddy installed on the TV box (it is not there today) and an owned host name |
+| Browser access with a certificate from a public CA, its renewal, and an iPhone (the generated Caddy and nginx texts were run with real proxies in containers and test certificates) | An owned host name and a reverse proxy (the TV box has none today) |
 | Android on a device: Sharesheet, discovery, QR scanning, lock-screen controls, MediaProjection consent, TalkBack, GrapheneOS | A phone. About 45 checks in `docs/DEVICE-CHECKS.md` in `couchloom-cast-android`. |
 | Mirroring from a real phone (WebRTC has only run in loopback; Android may hide local addresses behind `.local` names) | A phone and the TV |
 | iPhone: camera pairing, the signed Shortcut, Home Screen web app, VoiceOver | An iPhone. 26 checks in `web/docs/DEVICE-CHECKS.md`. |

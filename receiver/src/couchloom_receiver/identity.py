@@ -7,6 +7,7 @@ pin: phones paired natively must then pair again explicitly.
 
 from __future__ import annotations
 
+import base64
 import datetime as dt
 import hashlib
 import ssl
@@ -20,6 +21,7 @@ from cryptography.x509.oid import NameOID
 from .util import b64url, new_uuid, read_json, write_json_private, write_private
 
 VALIDITY_DAYS = 3650
+IDENTITY_HOST = "couchloom-cast.local"  # the certificate's name; a verifying proxy asks for it
 
 
 class Identity:
@@ -65,9 +67,7 @@ class Identity:
             .serial_number(x509.random_serial_number())
             .not_valid_before(now - dt.timedelta(minutes=5))
             .not_valid_after(now + dt.timedelta(days=VALIDITY_DAYS))
-            .add_extension(
-                x509.SubjectAlternativeName([x509.DNSName("couchloom-cast.local")]), critical=False
-            )
+            .add_extension(x509.SubjectAlternativeName([x509.DNSName(IDENTITY_HOST)]), critical=False)
             .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
             .sign(self._key, hashes.SHA256())
         )
@@ -86,6 +86,15 @@ class Identity:
             serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
         )
         return b64url(hashlib.sha256(spki).digest())
+
+    @property
+    def certificate_pem(self) -> str:
+        return self._cert.public_bytes(serialization.Encoding.PEM).decode()
+
+    @property
+    def certificate_b64(self) -> str:
+        """The certificate (DER) in base64, one line: what Caddy's ``trust_der`` takes."""
+        return base64.b64encode(self._cert.public_bytes(serialization.Encoding.DER)).decode()
 
     @property
     def not_after(self) -> dt.datetime:

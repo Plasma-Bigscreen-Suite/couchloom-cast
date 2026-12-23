@@ -4,14 +4,15 @@ import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 import org.kde.bigscreen.ui as BigscreenUI
 
-// T13–T16 Settings: the categories on the left (selection follows focus), the chosen one's rows
+// T13–T16 and T23 Settings: the categories on the left (selection follows focus), the chosen one's rows
 // in a panel on the right. Right or OK enters the panel; Left or Back returns to the categories.
 BigscreenUI.Page {
     id: page
     objectName: "settingsPage"
-    readonly property string screenId: ["T13", "T14", "T15", "T16"][current]
+    readonly property string screenId: ["T13", "T14", "T15", "T16", "T23"][current]
     readonly property real inset: 148 - leftPadding
     property int current: 0
+    readonly property int browserAccess: 4     // the category App.openBrowserAccess() opens
 
     background: SectionBackground {}
 
@@ -54,7 +55,8 @@ BigscreenUI.Page {
                 { text: i18n("Connections"), icon: Theme.icon("plug") },
                 { text: i18n("Default players"), icon: "window-symbolic" },
                 { text: i18n("Phone permissions"), icon: "smartphone-symbolic" },
-                { text: i18n("TV preferences"), icon: "configure-symbolic" }
+                { text: i18n("TV preferences"), icon: "configure-symbolic" },
+                { text: i18n("Browser access"), icon: "internet-services-symbolic" }
             ]
             delegate: CastRow {
                 id: category
@@ -92,7 +94,7 @@ BigscreenUI.Page {
         y: 198
         width: page.availableWidth - x - 60
         height: Math.min(475, page.height - y - 46)
-        sourceComponent: [connections, players, permissions, preferences][page.current]
+        sourceComponent: [connections, players, permissions, preferences, browser][page.current]
         onLoaded: item.categories = Qt.binding(() => categoryRepeater.itemAt(page.current))
     }
 
@@ -100,4 +102,5 @@ BigscreenUI.Page {
     Component { id: players; PlayersPane {} }
     Component { id: permissions; PermissionsPane {} }
     Component { id: preferences; PreferencesPane {} }
+    Component { id: browser; BrowserPane {} }
 }

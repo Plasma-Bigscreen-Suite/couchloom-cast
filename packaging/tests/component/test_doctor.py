@@ -76,6 +76,117 @@ def test_browser_access_and_certificate_renewal(places, monkeypatch):
     assert doctor.check_browser(places, offline=False)[0].level == "fail"
 
 
+class FakeSocket:
+    """``ui.sock`` that greets with a snapshot and answers each connection with fixed lines."""
+
+    def __init__(self, places, *lines):
+        places.runtime.mkdir(parents=True, exist_ok=True)
+        self.path = places.runtime / "ui.sock"
+        self.path.unlink(missing_ok=True)
+        self.asked = []
+        self.lines = [json.dumps(x).encode() if isinstance(x, dict) else x for x in lines]
+        self.listener = socket.socket(socket.AF_UNIX)
+        self.listener.bind(str(self.path))
+        self.listener.listen()
+        self.thread = threading.Thread(target=self._serve, daemon=True)
+        self.thread.start()
+
+    def _serve(self):
+        client, _ = self.listener.accept()
+        with client:
+            client.sendall(b'{"type": "snapshot"}\n')
+            self.asked.append(json.loads(client.makefile("rb").readline()))
+            client.sendall(b"".join(line + b"\n" for line in self.lines))
+
+    def close(self):
+        self.thread.join(5)
+        self.listener.close()
+
+
+def outcome(ok, *steps):
+    block = {"checking": False, "last": {"ok": ok, "steps": list(steps)}}
+    return (
+        {"id": 1, "ok": True, "result": {"checking": True}},
+        {"type": "event", "event": "browser", "data": {"checking": True, "last": None}},
+        {"type": "event", "event": "browser", "data": block},
+    )
+
+
+def test_the_browser_test_is_the_receivers_own(places):
+    origin = "https://cast.home.example"
+    places.config.mkdir(parents=True)
+    (places.config / "settings.json").write_text(json.dumps({"browser.origin": origin}))
+    receiver = FakeSocket(places, *outcome(True, {"id": "name", "state": "pass"}))
+    [works] = doctor.check_browser(places, offline=False)
+    receiver.close()
+    assert receiver.asked == [{"id": 1, "command": "browser.test"}]
+    assert works.level == "ok" and works.what.startswith(f"{origin} reaches this TV")
+
+    receiver = FakeSocket(
+        places,
+        *outcome(
+            False,
+            {"id": "certificate", "state": "warn", "reason": "cert_expiring", "detail": "9"},
+            {"id": "websocket", "state": "fail", "reason": "websocket_blocked", "detail": None},
+            {"id": "page", "state": "fail", "reason": "something_new"},
+        ),
+    )
+    found = doctor.check_browser(places, offline=False)
+    receiver.close()
+    assert levels(found) == [
+        ("warn", f"{origin}: the certificate should have been renewed by now (9)"),
+        ("fail", f"{origin}: WebSockets do not get through"),
+        ("fail", f"{origin}: it does not work"),
+    ]
+    assert "Upgrade" in found[1].advice
+
+
+def test_every_reason_of_the_test_has_words():
+    from couchloom_protocol.constants import BROWSER_REASONS
+
+    assert set(BROWSER_REASONS) - {"listener"} == set(doctor.BROWSER_PROBLEMS)  # check_ports has that one
+
+
+def test_a_receiver_that_cannot_test_leaves_the_certificate(places, monkeypatch):
+    places.config.mkdir(parents=True)
+    (places.config / "settings.json").write_text(json.dumps({"browser.origin": "https://cast.home.example"}))
+    monkeypatch.setattr(doctor, "remote_cert", lambda host, port=443: None)
+    refused = {"id": 1, "ok": False, "error": {"code": "not_found"}}
+    for answer in (refused, b"not json"):
+        receiver = FakeSocket(places, answer)
+        assert "valid certificate" in doctor.check_browser(places, offline=False)[0].what
+        receiver.close()
+
+
+def test_the_port_for_a_proxy_on_another_machine(places):
+    places.config.mkdir(parents=True)
+    (places.config / "settings.json").write_text(
+        json.dumps({"browser.origin": "https://cast.home.example", "browser.proxy_address": "192.168.1.5"})
+    )
+    with socket.socket() as lan:
+        lan.bind(("127.0.0.1", 0))
+        lan.listen()
+        port = lan.getsockname()[1]
+        (places.config / "receiver.json").write_text(json.dumps({"browser_lan_port": port}))
+        found = levels(doctor.check_ports(places, 1, 1))
+        assert (
+            "ok",
+            f"Only the reverse proxy at 192.168.1.5 may connect from the network: port {port}",
+        ) in found
+    found = levels(doctor.check_ports(places, 1, 1))
+    assert ("fail", f"Nothing listens on port {port} (the reverse proxy at 192.168.1.5)") in found
+
+
+def test_printing_the_proxys_configuration(places, capsys):
+    assert doctor.run(["--proxy-config", "caddy"]) == 1
+    assert capsys.readouterr().err.startswith("Start the receiver")
+    text = "cast.home.example {\n}\n"
+    receiver = FakeSocket(places, {"id": 1, "ok": True, "result": {"proxy": "caddy", "text": text}})
+    assert doctor.run(["--proxy-config", "caddy"]) == 0
+    receiver.close()
+    assert receiver.asked[0]["proxy"] == "caddy" and capsys.readouterr().out == text
+
+
 def test_the_ui_module_is_a_warning_only(home):
     [finding] = doctor.check_ui_module({"HOME": str(home), "XDG_DATA_HOME": str(home / "data")})
     if finding.level == "warn":

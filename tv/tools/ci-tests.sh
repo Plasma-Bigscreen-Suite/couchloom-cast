@@ -57,31 +57,33 @@ if [ "$level" != component ]; then
     exit 0
 fi
 
-# What each process runs, one per line: "N test-id" for the UI tests, "N file" for the others.
+# What each process runs, one per line: a test id for the UI tests, a file for the others.
 sh tools/tv-run.sh python3 -m pytest -p no:cacheprovider --collect-only -q \
     tests/component/test_ui.py > "$data/collected"
 grep '::' "$data/collected" > "$data/targets"
 find tests/component -name 'test_*.py' ! -name test_ui.py | sort >> "$data/targets"
-cat -n "$data/targets" > "$data/numbered"
 mkdir "$data/parts"
 part=$data/parts/$(basename "$COVERAGE_FILE")
 export results data part
 # shellcheck disable=SC2016 # expanded by the inner shell
 run_one='
     set -eu
-    n=$1 target=$2 log=$data/$1.log status=0
+    n=$1 log=$data/$1.log status=0
+    target=$(sed -n "${n}p" "$data/targets")
     COVERAGE_FILE="$part.$n" sh tools/tv-run.sh python3 -m pytest \
         -p no:cacheprovider -q -ra --junitxml="$results/tv-component-$n.xml" \
         --cov=src --cov-branch --cov-report= "$target" > "$log" 2>&1 || status=$?
     # A log goes out whole, so parallel runs do not mix their lines; a passed one is only named.
     if [ "$status" = 0 ]; then
-        echo "ok $target: $(grep -E "^[0-9]+ (passed|skipped)" "$log")"
+        printf "%s\n" "ok $target: $(grep -E "^[0-9]+ (passed|skipped)" "$log")"
     else
         printf "%s\n" "FAILED (exit $status) $target" "$(cat "$log")"
         exit 1
     fi'
 status=0
-xargs -P "${CI_TESTS_JOBS:-4}" -L 1 sh -c "$run_one" run_one < "$data/numbered" || status=$?
+# xargs passes line numbers, not the ids: it would split an id at its spaces and drop its backslashes.
+awk '{ print NR }' "$data/targets" |
+    xargs -P "${CI_TESTS_JOBS:-4}" -n 1 sh -c "$run_one" run_one || status=$?
 python3 -m coverage combine -q "$data/parts"
 python3 -m coverage report --show-missing --skip-covered
 python3 -m coverage xml -q -o "$coverage_dir/tv-component-coverage.xml"

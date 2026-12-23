@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import os
 import re
 import tempfile
@@ -13,6 +14,7 @@ from urllib.parse import urlsplit
 from couchloom_protocol.constants import SETTINGS_CHOICES, SETTINGS_DEFAULTS, SHORTCUT_URL_PATTERN
 from couchloom_protocol.sandbox import shared_runtime
 
+from .fetcher import CGNAT
 from .util import ApiError, private_dir, read_json, write_json_private
 
 APP = "couchloom-cast"
@@ -52,6 +54,10 @@ class ReceiverConfig:
     native_port: int = 8771
     browser_host: str = "127.0.0.1"
     browser_port: int = 8772
+    # TLS for a reverse proxy on another machine; opened only while browser.proxy_address is set
+    browser_lan_port: int = 8773
+    # Accept https://<private address> as browser.origin (a private CA on your own phones)
+    browser_allow_ip_origin: bool = False
     ui_socket: str | None = None  # default: <runtime>/ui.sock
     mdns: bool = True
     tv_app_command: list[str] = field(default_factory=lambda: ["couchloom-cast"])
@@ -150,31 +156,77 @@ def default_web_root() -> Path | None:
     return None
 
 
-def check_origin(value: Any) -> str | None:
-    """A browser origin is ``https://host[:port]`` exactly, or None."""
+_LABEL = re.compile(r"(?!-)[a-z0-9-]{1,63}(?<!-)")
+
+
+def check_origin(value: Any, allow_ip: bool = False) -> str | None:
+    """A browser origin is ``https://name[:port]``, normalised as browsers write it (lower case, no
+    final slash, no ``:443``, international names in their ASCII form), or None.
+
+    A private address is refused unless ``browser_allow_ip_origin`` is on: no public certificate
+    exists for one, so phones would refuse it."""
     if value is None:
         return None
-    if not isinstance(value, str) or len(value) > 255:
-        raise ApiError("invalid_request", "browser.origin must be an https origin")
-    parts = urlsplit(value)
+    problem = ApiError("invalid_request", "The browser address must look like https://cast.example.org")
+    if not isinstance(value, str) or len(value) > 255 or not value.isprintable():
+        raise problem
+    try:
+        parts = urlsplit(value.strip())
+        port = parts.port
+        host = (parts.hostname or "").rstrip(".")
+    except ValueError as error:
+        raise problem from error
+    if parts.scheme != "https" or not host or parts.path not in ("", "/") or port == 0:
+        raise problem
+    if parts.query or parts.fragment or parts.username is not None or parts.password is not None:
+        raise problem
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        try:
+            name = host.encode("idna").decode("ascii").lower()
+        except UnicodeError as error:
+            raise problem from error
+        labels = name.split(".")
+        # one label ("localhost", "tv") or a numeric ending can never be a name with a certificate
+        if len(labels) < 2 or labels[-1].isdigit() or not all(_LABEL.fullmatch(x) for x in labels):
+            raise problem from None
+    else:
+        if not address.is_global and not allow_ip:
+            raise ApiError("invalid_request", "Use a name such as https://cast.example.org, not an address")
+        name = f"[{address}]" if address.version == 6 else str(address)
+    return f"https://{name}" + (f":{port}" if port not in (None, 443) else "")
+
+
+def check_proxy_address(value: Any) -> str | None:
+    """The one address the owner's reverse proxy connects from: on the home network (or a private
+    mesh such as Tailscale's 100.64.0.0/10), never this TV, never the internet. None: on this TV."""
+    if value is None:
+        return None
+    try:
+        address = ipaddress.ip_address(value.strip() if isinstance(value, str) else "")
+    except ValueError as error:
+        raise ApiError("invalid_request", "The proxy's address must look like 192.168.1.5") from error
+    address = getattr(address, "ipv4_mapped", None) or address
+    mesh = address.version == 4 and address in CGNAT
     if (
-        parts.scheme != "https"
-        or not parts.hostname
-        or parts.path not in ("",)
-        or parts.query
-        or parts.fragment
-        or parts.username
-        or parts.password
+        not (address.is_private or mesh)
+        or address.is_loopback
+        or address.is_link_local
+        or address.is_unspecified
+        or address.is_reserved
+        or address.is_multicast
     ):
-        raise ApiError("invalid_request", "browser.origin must look like https://cast.example.org")
-    return value.lower()
+        raise ApiError("invalid_request", "The proxy's address must be on your home network")
+    return str(address)
 
 
 class Settings:
     """Per-TV preferences (CONTRACT §8), persisted in ``settings.json``."""
 
-    def __init__(self, path: Path, defaults: dict[str, Any] | None = None):
+    def __init__(self, path: Path, defaults: dict[str, Any] | None = None, *, allow_ip_origin: bool = False):
         self.path = path
+        self.allow_ip_origin = allow_ip_origin
         stored = read_json(path, {})
         self.values: dict[str, Any] = dict(SETTINGS_DEFAULTS)
         self.stored = set(stored) if isinstance(stored, dict) else set()  # what a person or start chose
@@ -199,8 +251,7 @@ class Settings:
     def player_defaults(self) -> dict[str, str]:
         return {k.split(".", 2)[2]: v for k, v in self.values.items() if k.startswith("players.default.")}
 
-    @staticmethod
-    def check(key: str, value: Any) -> Any:
+    def check(self, key: str, value: Any) -> Any:
         if key.startswith("players.default."):
             if value is not None and (not isinstance(value, str) or not 0 < len(value) <= 64):
                 raise ApiError("invalid_request", "A player id is required")
@@ -216,7 +267,9 @@ class Settings:
                 raise ApiError("invalid_request", "A room name of 1-64 characters is required")
             return value.strip()
         if key == "browser.origin":
-            return check_origin(value)
+            return check_origin(value, self.allow_ip_origin)
+        if key == "browser.proxy_address":
+            return check_proxy_address(value)
         if key == "shortcut.url":
             if value is not None and (
                 not isinstance(value, str) or not re.fullmatch(SHORTCUT_URL_PATTERN, value)

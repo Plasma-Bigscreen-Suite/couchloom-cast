@@ -1,0 +1,21 @@
+{
+  "_comment": "Sample data for TV app screenshots and tests only. A test of browser access is under way.",
+  "extends": "update-idle",
+  "browser": {
+    "state": "set_up",
+    "reason": null,
+    "origin": "https://cast.home.example",
+    "checking": true,
+    "upstream": {
+      "place": "lan",
+      "url": "https://192.168.1.40:8773",
+      "proxy_address": "192.168.1.5",
+      "listening": true
+    },
+    "phone": {
+      "setup_url": "https://cast.home.example/setup/iphone",
+      "shortcut_url": "https://www.icloud.com/shortcuts/0123456789abcdef0123456789abcdef"
+    },
+    "last": null
+  }
+}

@@ -1,0 +1,76 @@
+{
+  "_comment": "Sample data for TV app screenshots and tests only. The last test of browser access found two problems.",
+  "extends": "update-idle",
+  "browser": {
+    "state": "problem",
+    "reason": "host_header",
+    "origin": "https://cast.home.example",
+    "checking": false,
+    "upstream": {
+      "place": "lan",
+      "url": "https://192.168.1.40:8773",
+      "proxy_address": "192.168.1.5",
+      "listening": true
+    },
+    "phone": {
+      "setup_url": "https://cast.home.example/setup/iphone",
+      "shortcut_url": "https://www.icloud.com/shortcuts/0123456789abcdef0123456789abcdef"
+    },
+    "last": {
+      "at": "2026-12-23T19:02:10Z",
+      "origin": "https://cast.home.example",
+      "ok": false,
+      "reason": "host_header",
+      "steps": [
+        {
+          "id": "name",
+          "state": "pass",
+          "reason": null,
+          "detail": "192.168.1.5"
+        },
+        {
+          "id": "connection",
+          "state": "pass",
+          "reason": null,
+          "detail": "192.168.1.5:443"
+        },
+        {
+          "id": "certificate",
+          "state": "warn",
+          "reason": "cert_expiring",
+          "detail": "9"
+        },
+        {
+          "id": "receiver",
+          "state": "pass",
+          "reason": null,
+          "detail": null
+        },
+        {
+          "id": "headers",
+          "state": "fail",
+          "reason": "host_header",
+          "detail": "192.168.1.40:8773"
+        },
+        {
+          "id": "cookies",
+          "state": "pass",
+          "reason": null,
+          "detail": null
+        },
+        {
+          "id": "websocket",
+          "state": "fail",
+          "reason": "websocket_blocked",
+          "detail": null
+        },
+        {
+          "id": "page",
+          "state": "pass",
+          "reason": null,
+          "detail": null
+        }
+      ]
+    }
+  }
+}

@@ -13,12 +13,17 @@ __all__ = [
     "AIRPLAY_KINDS",
     "AIRPLAY_PASSWORD_PATTERN",
     "AIRPLAY_REASONS",
+    "BROWSER_REASONS",
+    "BROWSER_STATES",
+    "BROWSER_STEPS",
+    "BROWSER_STEP_STATES",
     "CAPABILITIES",
     "CODE_ALPHABET",
     "CODE_LENGTH",
     "CONTROL_ACTIONS",
     "CSRF_HEADER",
     "DEFAULT_PERMISSIONS",
+    "DEVICE_SETTINGS",
     "ERROR_CODES",
     "ERROR_HTTP_STATUS",
     "EVENTS",
@@ -31,6 +36,8 @@ __all__ = [
     "PLATFORMS",
     "PROBLEM_CODES",
     "PROTOCOL",
+    "PROXY_HEADER",
+    "PROXY_KINDS",
     "QUEUE_PAUSED_REASONS",
     "RECOVERY_ALTERNATIVES",
     "REMOTE_KEYS",
@@ -58,7 +65,8 @@ ROLES = ("owner", "device", "guest")
 SENDER_ROLES = (*ROLES, "integration")  # added 2026-12-21: Home Assistant through the UI socket
 PLATFORMS = ("android", "ios", "web")
 
-PERMISSIONS = ("interrupt", "wake", "remote", "private_albums", "history")
+# "configure" added 2026-12-23: this phone may set up browser access (CONTRACT section 13)
+PERMISSIONS = ("interrupt", "wake", "remote", "private_albums", "history", "configure")
 INTERRUPT_RULES = ("play_now", "ask", "queue_only", "block")
 DEFAULT_PERMISSIONS = {
     "interrupt": "ask",  # new devices start at ask
@@ -66,6 +74,7 @@ DEFAULT_PERMISSIONS = {
     "remote": True,
     "private_albums": False,
     "history": True,
+    "configure": False,
 }
 
 ACTIONS = ("play_now", "ask", "queue")
@@ -111,6 +120,7 @@ EVENTS = (
     "history",
     "update",  # added 2026-12-23: the host updater's progress (CONTRACT section 12)
     "airplay_pin",  # added 2026-12-23: the PIN an iPhone asks for (CONTRACT section 14)
+    "browser",  # added 2026-12-23: browser access and its test (CONTRACT section 13)
     # a revision this viewer may not see; it keeps revisions gap-free per viewer
     "revision",
 )
@@ -155,7 +165,12 @@ SETTINGS_DEFAULTS = {
     "setup.done": False,
     "shortcut.url": None,  # added 2026-12-21: the owner's iCloud link to the signed Shortcut
     "update.auto": True,  # added 2026-12-23: the nightly update (CONTRACT section 12)
+    # added 2026-12-23: the reverse proxy's address when it runs on another machine; null: on this TV
+    # (CONTRACT section 13)
+    "browser.proxy_address": None,
 }
+# What a phone with the "configure" permission may read and change (GET and PUT /api/v1/settings).
+DEVICE_SETTINGS = ("browser.origin", "browser.proxy_address", "shortcut.url")
 SHORTCUT_URL_PATTERN = r"https://www\.icloud\.com/shortcuts/[0-9a-f]{32}"
 # AirPlay (CONTRACT section 14, added 2026-12-23).
 AIRPLAY_ACCESS = ("anyone", "pin", "password")
@@ -198,6 +213,39 @@ UPDATE_REASONS = (
 )
 # Why the receiver counts as busy: an update would interrupt it.
 UPDATE_BUSY = ("playing", "mirroring", "transfer")
+
+# Browser access (CONTRACT section 13, added 2026-12-23).
+BROWSER_STATES = ("off", "set_up", "problem")  # "set_up": see `last` for whether it was tested
+BROWSER_STEPS = ("name", "connection", "certificate", "receiver", "headers", "cookies", "websocket", "page")
+BROWSER_STEP_STATES = ("pass", "warn", "fail", "skipped")
+BROWSER_REASONS = (
+    "dns",  # the name does not resolve on the TV's network
+    "dns_unusable",  # it resolves to an address phones cannot use (loopback, link-local)
+    "unreachable",  # nothing answers at the address and port
+    "tls",  # something answers, but not with TLS
+    "cert_untrusted",  # self-signed, or from an authority this TV does not know
+    "cert_expired",
+    "cert_name",  # the certificate is for another name
+    "cert_expiring",  # a warning: renewal should have run by now
+    "no_answer",  # the connection opened and then nothing usable came back
+    "proxy_unreachable",  # the proxy answers 502, 503 or 504: it cannot reach the TV
+    "proxy_address",  # the proxy came from another address than `browser.proxy_address`
+    "proxy_secret",  # the proxy did not send this TV's X-Couchloom-Proxy header
+    "redirect",  # the address sends browsers somewhere else
+    "blocked",  # the proxy refuses or asks for its own sign-in
+    "other_site",  # another site, or another TV, answers there
+    "host_header",  # the proxy does not pass the browser's host
+    "origin_header",  # the proxy changes or drops Origin
+    "forwarded_for",  # a warning: no X-Forwarded-For, so every phone looks like the proxy
+    "cookie_dropped",
+    "cookie_changed",  # Secure, HttpOnly, SameSite=Strict, Path=/ or "no Domain" was lost
+    "websocket_blocked",
+    "page_missing",  # the web app is not served at /
+    "page_headers",  # the proxy removes the page's security headers
+    "listener",  # the port for the proxy could not be opened on this TV
+)
+PROXY_KINDS = ("caddy", "nginx")  # the configurations browser.config writes
+PROXY_HEADER = "X-Couchloom-Proxy"  # carries the shared secret to the LAN upstream
 
 SESSION_COOKIE = "__Host-couchloom"
 CSRF_HEADER = "X-Couchloom-CSRF"

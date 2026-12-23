@@ -5,7 +5,7 @@ import org.kde.kirigami as Kirigami
 import org.kde.bigscreen.ui as BigscreenUI
 
 // T15 Phone permissions: what one trusted phone may do on this TV. When it is busy (play now,
-// ask, queue only, not at all), waking the TV, the remote and private albums are the receiver's
+// ask, queue only, not at all), waking the TV, the remote, private albums and setting up browser access are the receiver's
 // permissions for that device (whether it shows in history is the phone's private session switch); Remove access revokes the pairing after a question.
 SettingsPane {
     id: pane
@@ -72,6 +72,16 @@ SettingsPane {
         text: i18n("Browse private albums")
         checked: !!pane.perms.private_albums
         onToggled: pane.setPermission("private_albums", checked)
+    }
+    CastSwitchRow {
+        objectName: "permConfigure"
+        Layout.fillWidth: true
+        Layout.preferredHeight: 64
+        visible: !!pane.device
+        iconName: "internet-services-symbolic"
+        text: i18n("Set up browser access")
+        checked: !!pane.perms.configure
+        onToggled: pane.setPermission("configure", checked)
     }
     CastRow {
         id: removeRow

@@ -44,6 +44,10 @@ Fixtures named without a folder are looked up in `tests/fixtures/` first, then i
 | – | AirPlay PIN | `AirPlayPinView.qml` | `airplay-pin` | the PIN, Back puts it away |
 | T21 | Phones | `DevicesPage.qml` | `household-owner` | `test_every_screen_opens` |
 | T22 | Cast history | `HistoryPage.qml` | `household-owner` (also `history-off`) | confirm dialog Back keeps history |
+| T23 | Browser access | `BrowserPane.qml` | `browser-ready` (also `browser-off`, `browser-untested`, `browser-problem`) | D-pad walk; address, proxy's place, Turn off asks first; the 1080p picture; real receiver commands |
+| T24 | Proxy configuration | `BrowserProxyPage.qml` | `browser-ready` + `responses.json` | D-pad walk (the text scrolls first), Caddy and nginx, the code holds the whole text |
+| T25 | Test of browser access | `BrowserTestPage.qml` | `browser-problem` (also `browser-testing`) | D-pad walk; every step and reason has words; the 1080p picture |
+| T26 | Set up an iPhone | `BrowserPhonePage.qml` | `browser-ready` | both codes, and without a Shortcut link |
 
 States with a way forward:
 
@@ -54,7 +58,8 @@ States with a way forward:
 | Empty TV | `empty` | Pair a phone |
 | History off | `history-off` | Open TV preferences |
 | Guest invite ended | `guest-expired` | New invite |
-| No browser address | `guest-no-origin` | Open TV preferences |
+| No browser address | `guest-no-origin` | Open Browser access |
+| Browser access has a problem | `browser-problem` | The reason with what to change; Test |
 | No phones (T15, T21) | `empty` | Pair a phone |
 | Nothing playing (T06) | `household-owner` without now playing | Back to Home |
 | Live item (no seeking) | `direct-live` | A toast explains it |
@@ -95,6 +100,11 @@ States with a way forward:
   ("Version 0.1.0 · Up to date · 3:31 AM") and whose value is the step under way. Update now while
   something plays asks first (the same question dialog as removing a phone). Both rows are
   dimmed when the TV has no updater (a development install).
+- **T23–T26 Browser access (not in the reference).** The fifth Settings category, built from the
+  existing rows, dialogs and QR panel. Other screens open it with `App.openBrowserAccess()` (T04 without
+  an address, and the Browser access row in T16); use that name rather than a category number. The
+  receiver sends reason codes; `BrowserText.qml` holds their words. T24 cuts lines after 76
+  characters (the certificate); its code has the whole text.
 - **T18.** The background tone and the accent come from the album art (Kirigami `ImageColors`).
   They are not the reference's hand-picked colours. The accent turns to mint when it would fall
   below 4.5:1 contrast. "Open Couchside" appears only when Couchside is installed.

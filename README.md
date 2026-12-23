@@ -8,7 +8,7 @@ is put down. Everything stays on the home network.
 |---|---|---|
 | Receiver | [receiver/](receiver/README.md) | `couchloom-castd`, a per-user service: TV identity, pairing, guests, permissions, the queue, history, the phone and browser gateway. It keeps a cast alive when the TV view closes. |
 | Contract | [protocol/](protocol/README.md) | [CONTRACT.md](protocol/CONTRACT.md), the ports the plugins implement, schemas and fixtures. |
-| TV app | [tv/](tv/README.md) | `couchloom-cast`, a KDE Bigscreen UI application (screens T01–T20). |
+| TV app | [tv/](tv/README.md) | `couchloom-cast`, a KDE Bigscreen UI application (screens T01–T26). |
 | Android | [couchloom-cast-android](https://github.com/Plasma-Bigscreen-Suite/couchloom-cast-android) | Kotlin and Compose app in its own repository; no Google Play services; works on GrapheneOS. |
 | Browser | [web/](web/README.md) | Safari web app and guest page, served by the receiver behind your own HTTPS name. |
 | Apple Shortcut | [shortcuts/](shortcuts/README.md) | `Cast to Couchloom` for the iPhone Share Sheet. |
@@ -45,6 +45,14 @@ sh packaging/uninstall.sh --flatpak     # or: --flatpak --purge to delete settin
 The installer also sets up the background service on the host (a systemd user unit that runs
 `flatpak run --command=couchloom-castd io.github.plasmabigscreensuite.CouchloomCast`). Permissions, manual steps and what differs from
 the per-user install: [packaging/flatpak/README.md](packaging/flatpak/README.md).
+
+### iPhones and guests
+
+Android phones work right after pairing. iPhones and guests use the web app, and Safari only runs it on
+an HTTPS address with a trusted certificate. You need a domain name and a reverse proxy (Caddy, nginx
+or one you already run, on the TV or on another computer). Then, on the TV, **Settings → Browser
+access** takes the address, writes the proxy's configuration, tests every step and shows the codes that
+set up an iPhone. Step by step: [web/docs/DEPLOY.md](web/docs/DEPLOY.md).
 
 ### Updates
 

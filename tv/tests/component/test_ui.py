@@ -155,6 +155,11 @@ WALKS = [
     ("household-owner", "T15", ["down", "down", "right", "down", "down", "down"]),
     # every row of TV preferences, down to Automatic updates and Update now at the bottom
     ("household-owner", "T16", ["down", "down", "down", "right", *["down"] * 8, "up", "left"]),
+    # every row of Browser access, down to Turn off
+    ("browser-ready", "T23", [*["down"] * 5, "up", "left", "up", "down", "right"]),
+    # the configuration scrolls before the focus leaves it
+    ("browser-ready", "T24", ["up", "up", "down", "down", "right", "right", "left"]),
+    ("browser-problem", "T25", ["right", "left", "down"]),
     ("pairing-offer", "T03", ["down", "right", "left", "up"]),
     ("guest-access", "T04", ["right", "left", "down"]),
     ("music", "T18", ["right", "right", "left"]),
@@ -445,7 +450,7 @@ def test_progress_lines_show_a_knob_at_the_position(run):
 
 @pytest.mark.parametrize("screen, fixture", SCREENS.items(), ids=list(SCREENS))
 def test_every_screen_opens(run, screen, fixture):
-    """T01-T20 (and T21, T22) each open with something focused."""
+    """T01-T26 each open with something focused."""
     app = run(fixture, None if screen in ("T05", "T08", "T12", "T17", "T20") else screen)
     assert app.focus() is not None, f"{screen}: nothing focused"
 
@@ -824,3 +829,263 @@ def test_a_video_from_an_app_is_named_as_one(run):
     )
     pump(0.3)
     assert app.find("stopMirroring", app.surface).property("text") == "Stop video"
+
+
+# -- T23-T26 Browser access: the address, the proxy, the test and the iPhone's first steps ---------------
+
+
+def push_browser(app, **changes) -> None:
+    """The receiver's `browser` event with some of the block changed."""
+    snapshot = app.model.snapshot
+    app.backend.message.emit(
+        {
+            "type": "event",
+            "event": "browser",
+            "revision": snapshot["revision"] + 1,
+            "data": {**snapshot["browser"], **changes},
+        }
+    )
+    pump(0.4)
+
+
+def type_text(app, text: str) -> None:
+    """Replace the text of the open one-line dialog."""
+    field = app.focus()
+    assert app.focus_name() == "dialogField"
+    field.setProperty("text", text)
+    pump(0.1)
+
+
+def last_setting(app) -> tuple:
+    message = app.sent("settings.set")[-1]
+    return message["key"], message["value"]
+
+
+def test_browser_access_off_offers_only_the_address_and_the_proxy(run):
+    app = run("browser-off", "T23")
+    assert app.find("browserPane").property("subtitle").startswith("Off · ")
+    assert app.find("browserAddress").property("value") == "Not set"
+    assert app.find("proxyPlace").property("value") == "This TV"
+    for name in ("proxyConfig", "browserTest", "browserPhone", "browserOff"):
+        assert app.find(name).property("enabled") is False, name
+
+
+@pytest.mark.parametrize(
+    "fixture, subtitle, result",
+    [
+        ("browser-untested", "Set up", "Not tested yet"),
+        ("browser-ready", "Set up", "Every step passed · "),
+        ("browser-problem", "Problem · The proxy must pass on the Host header.", "Found a problem · "),
+    ],
+)
+def test_browser_access_says_its_state_and_the_last_test(run, fixture, subtitle, result):
+    app = run(fixture, "T23")
+    assert app.find("browserPane").property("subtitle") == subtitle
+    assert app.find("browserTest").property("description").startswith(result)
+
+
+def test_the_address_is_typed_on_the_tv_and_the_receiver_checks_it(run):
+    app = run("browser-off", "T23")
+    press_on(app, "browserAddress")
+    type_text(app, "https://cast.home.example")
+    app.press("ok", settle=0.6)
+    assert last_setting(app) == ("browser.origin", "https://cast.home.example")
+    assert app.focus_name() == "browserAddress"
+
+
+def test_the_proxy_can_run_on_another_computer(run):
+    app = run("browser-off", "T23")
+    press_on(app, "proxyPlace")
+    assert app.focus_name() == "proxyOnTv"
+    app.press("ok", settle=0.6)
+    assert app.focus_name() == "proxyPlace" and not app.sent("settings.set")  # as it already was
+    app.press("ok", settle=0.6)
+    app.press("down")
+    assert app.focus_name() == "proxyOnComputer"
+    app.press("ok", settle=0.9)
+    type_text(app, "192.168.1.5")
+    app.press("ok", settle=0.6)
+    assert last_setting(app) == ("browser.proxy_address", "192.168.1.5")
+    assert app.focus_name() == "proxyPlace"
+
+
+def test_the_proxy_can_come_back_to_the_tv(run):
+    app = run("browser-ready", "T23")
+    assert app.find("proxyPlace").property("value") == "192.168.1.5"
+    press_on(app, "proxyPlace")
+    assert app.focus_name() == "proxyOnComputer"
+    app.press("up")
+    app.press("ok", settle=0.6)
+    assert last_setting(app) == ("browser.proxy_address", None)
+
+
+def test_the_proxy_configuration_is_asked_for_shown_and_a_code_to_scan(run):
+    app = run("browser-ready", "T23")
+    press_on(app, "proxyConfig")
+    assert [m["proxy"] for m in app.sent("browser.config")] == ["caddy"]
+    text = app.find("browserProxyPage").property("configText")
+    assert "reverse_proxy https://192.168.1.40:8773" in text
+    assert app.find("proxyQr").property("text") == text  # whole, though the page cuts long lines
+    press_on(app, "nginxButton")
+    assert [m["proxy"] for m in app.sent("browser.config")] == ["caddy", "nginx"]
+    assert app.find("nginxButton").property("primary") is True
+    press_on(app, "proxyDone")
+    assert app.focus_name() == "proxyConfig"
+
+
+def test_the_test_starts_at_once_and_shows_every_step(run):
+    app = run("browser-untested", "T23")
+    press_on(app, "browserTest")
+    assert len(app.sent("browser.test")) == 1
+    heading = app.find("testHeading")
+    assert heading.property("text") == "Not tested yet"
+    push_browser(app, checking=True)
+    assert heading.property("text") == "Testing…" and app.find("testBusy").isVisible()
+    press_on(app, "testAgain")
+    assert len(app.sent("browser.test")) == 1  # one is under way
+    steps = [
+        {"id": "name", "state": "pass", "reason": None, "detail": "192.168.1.5"},
+        {"id": "connection", "state": "fail", "reason": "unreachable", "detail": "192.168.1.5, port 443"},
+        {"id": "certificate", "state": "skipped", "reason": None, "detail": None},
+    ]
+    last = {
+        "at": "2026-12-23T19:02:10Z",
+        "origin": "https://cast.home.example",
+        "ok": False,
+        "reason": "unreachable",
+        "steps": steps,
+    }
+    push_browser(app, checking=False, state="problem", reason="unreachable", last=last)
+    assert heading.property("text") == "Browser access has a problem"
+    assert app.find("step_name").property("reasonText") == "Passed"
+    assert "Nothing answers at 192.168.1.5, port 443" in app.find("step_connection").property("reasonText")
+    assert app.find("step_certificate").property("reasonText") == "Not reached"
+    app.press("ok")
+    assert len(app.sent("browser.test")) == 2
+    push_browser(app, state="set_up", reason=None, last={**last, "ok": True, "reason": None})
+    assert heading.property("text") == "Browser access works"
+    app.press("back", settle=0.6)
+    assert app.focus_name() == "browserTest"
+
+
+def test_setting_up_an_iphone_shows_the_page_and_the_shortcut(run):
+    app = run("browser-ready", "T23")
+    press_on(app, "browserPhone")
+    phone = app.model.snapshot["browser"]["phone"]
+    assert app.find("phoneQr").property("text") == phone["setup_url"]
+    assert app.find("shortcutQr").property("text") == phone["shortcut_url"]
+    assert not app.find("phoneProblem").isVisible()
+    push_browser(app, state="problem", reason="dns", phone={**phone, "shortcut_url": None})
+    assert not app.find("shortcutQr").isVisible()
+    assert "build the Shortcut once" in app.find("shortcutText").property("text")
+    assert app.find("phoneProblem").isVisible()
+    app.press("ok", settle=0.6)
+    assert app.focus_name() == "browserPhone"
+
+
+def test_turning_browser_access_off_asks_first_and_keeps_a_focus(run):
+    app = run("browser-ready", "T23")
+    press_on(app, "browserOff")
+    assert app.focus_name() == "keepButton"
+    app.press("back", settle=0.6)
+    assert app.focus_name() == "browserOff" and not app.sent("browser.off")
+    app.press("ok", settle=0.6)
+    app.press("left")
+    app.press("ok", settle=0.6)
+    assert len(app.sent("browser.off")) == 1
+    push_browser(app, state="off", origin=None, last=None)
+    assert app.focus_name() == "browserAddress"
+
+
+def test_guest_access_leads_to_browser_access(run):
+    app = run("guest-no-origin", "T04")
+    press_on(app, "guestSettingsButton")
+    assert app.find("settingsPage").property("screenId") == "T23"
+    assert app.focus_name() == "browserAddress"
+
+
+def test_tv_preferences_lead_to_browser_access(run):
+    app = run("browser-ready", "T16")
+    press_on(app, "browserOrigin")
+    assert app.find("settingsPage").property("screenId") == "T23"
+
+
+def test_a_phone_may_be_allowed_to_set_up_browser_access(run):
+    app = run("household-owner", "T15")
+    press_on(app, "permConfigure")
+    message = app.sent("devices.set_permission")[-1]
+    assert (message["key"], message["value"]) == ("configure", True)
+
+
+def test_every_reason_of_the_receiver_has_its_own_words(run):
+    from couchloom_protocol.constants import BROWSER_REASONS, BROWSER_STEPS
+    from PySide6.QtCore import QUrl
+    from PySide6.QtQml import QQmlComponent
+
+    from couchloom_cast_tv.app import QML_DIR
+
+    app = run("browser-problem", "T25")
+    steps = json.dumps([*BROWSER_STEPS, "later"])
+    component = QQmlComponent(app.engine)
+    component.setData(
+        f'import QtQuick\nimport "{QUrl.fromLocalFile(str(QML_DIR)).toString()}"\n'
+        f"QtObject {{ property var reasons: {json.dumps([*BROWSER_REASONS, 'something_new'])}"
+        ".map(r => BrowserText.reason(r, 'DETAIL'));"
+        f" property var steps: {steps}.map(s => BrowserText.step(s)) }}".encode(),
+        QUrl.fromLocalFile(str(QML_DIR / "BrowserTextProbe.qml")),
+    )
+    probe = component.create()
+    assert probe is not None, component.errorString()
+    reasons = probe.property("reasons").toVariant()
+    assert len(set(reasons)) == len(BROWSER_REASONS) + 1  # none shares or misses its words
+    assert reasons[-1] == "Something went wrong. Test again."
+    steps = probe.property("steps").toVariant()
+    assert len(set(steps)) == len(steps) and steps[-1] == "later"
+
+
+@pytest.mark.parametrize("screen", ["T23", "T24", "T25", "T26"])
+def test_browser_access_stays_on_screen_and_apart(run, screen):
+    """Nothing runs off the screen and the last step stays clear of the buttons."""
+    from PySide6.QtCore import QRectF
+
+    app = run("browser-problem", screen)
+    area = app.window.contentItem()
+    for item in text_items(app, app.window):
+        rect = item.mapRectToScene(QRectF(0, 0, item.width(), item.height()))
+        if screen == "T23" and rect.top() > 190:
+            continue  # the rows scroll in the panel
+        assert rect.left() >= -1 and rect.right() <= area.width() + 1, item.property("text")
+        assert rect.bottom() <= area.height() + 1, item.property("text")
+    if screen == "T25":
+        step, button = app.find("step_page"), app.find("testDone")
+        assert (
+            step.mapToScene(step.boundingRect().bottomLeft()).y()
+            <= button.mapToScene(button.boundingRect().topLeft()).y()
+        )
+
+
+@pytest.mark.parametrize("screen, fixture", [("T23", "browser-ready"), ("T25", "browser-problem")])
+def test_the_browser_access_pictures(tmp_path, screen, fixture):
+    """Browser access and its test, rendered as the 1080p screenshots are."""
+    out = tmp_path / f"{screen}.png"
+    screens = tmp_path / "screens.json"
+    display = {"name": "tv", "x": 0, "y": 0, "width": 1920, "height": 1080, "logicalDpi": 96, "dpr": 1}
+    screens.write_text(json.dumps({"screens": [display]}))
+    env = dict(
+        os.environ,
+        QT_QPA_PLATFORM=f"offscreen:configfile={screens}",
+        QT_SCALE_FACTOR="1.5",
+        COUCHLOOM_CAST_TEST="1",
+    )
+    code = subprocess.call(
+        [sys.executable, str(TV / "tools" / "shoot.py"), "--one", screen, fixture, str(out)],
+        env=env,
+        timeout=120,
+    )
+    assert code == 0
+    from PySide6.QtGui import QImage
+
+    image = QImage(str(out))
+    assert (image.width(), image.height()) == (1920, 1080)
+    colours = {image.pixel(x, y) for x in range(200, 1800, 7) for y in range(330, 1000, 11)}
+    assert len(colours) > 3

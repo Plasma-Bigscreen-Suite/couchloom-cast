@@ -224,7 +224,7 @@ folder, no devices beyond the GPU, and one name on the system bus.
 
 | Permission | Why |
 |---|---|
-| `--share=network` | Phones connect to the receiver (TLS on 8771, every interface); AirPlay (TCP and UDP 7100-7102); the browser upstream on 127.0.0.1:8772; mDNS announcements; Bigscreen Bridge's loopback WebSocket; Music Assistant, Immich and Home Assistant; the media the direct player streams. Listening needs the host's network namespace. |
+| `--share=network` | Phones connect to the receiver (TLS on 8771, every interface); AirPlay (TCP and UDP 7100-7102); the browser upstream on 127.0.0.1:8772, and TLS on 8773 only while the owner has set a reverse proxy on another computer; mDNS announcements; Bigscreen Bridge's loopback WebSocket; Music Assistant, Immich and Home Assistant; the media the direct player streams. Listening needs the host's network namespace. |
 | `--socket=wayland`, `--socket=fallback-x11`, `--share=ipc` | The TV app's window, mpv's and UxPlay's video. X11 only where there is no Wayland. |
 | `--device=dri` | Qt Quick and mpv render on the GPU; mpv and UxPlay decode with VA-API. |
 | `--socket=pulseaudio` | The direct player's and AirPlay's sound (PipeWire's PulseAudio server). |

@@ -288,6 +288,7 @@ PERMISSIONS = Obj(
         "remote": Bool(),
         "private_albums": Bool(),
         "history": Bool(),
+        "configure": Bool(),  # added 2026-12-23
     },
 )
 # How the AirPlay receiver does (CONTRACT section 14, added 2026-12-23): optional in `info.airplay` and
@@ -414,6 +415,8 @@ INTEGRATION_SUBMIT = Obj(  # added 2026-12-21: local UI socket, Home Assistant t
     },
     {"start_time": Maybe(SECONDS)},
 )
+# added 2026-12-23: PUT /api/v1/settings, a phone with the `configure` permission
+SETTINGS_PUT = Obj({"key": Str(enum=C.DEVICE_SETTINGS), "value": Maybe(Str(255, 1))})
 UI_COMMAND = Obj({"id": OneOf(Str(64, 1), Int()), "command": Str(64, 1, r"[a-z_]+(\.[a-z_]+)*")}, extra=True)
 
 # -- responses ----------------------------------------------------------------------------------------
@@ -697,6 +700,7 @@ SETTINGS = Obj(
         "setup.done": Bool(),
         "shortcut.url": Maybe(Str(80, 1, C.SHORTCUT_URL_PATTERN)),
         "update.auto": Bool(),
+        "browser.proxy_address": Maybe(Str(64, 1)),
     },
     extra=True,
 )
@@ -801,6 +805,50 @@ UPDATE_REQUEST = Obj({"force": Bool(), "at": INSTANT})
 # `update.status` on the UI socket: what the updater asks before it installs.
 UPDATE_STATUS = Obj({"busy": Maybe(Str(enum=C.UPDATE_BUSY)), "update": UPDATE}, extra=True)
 
+# -- added 2026-12-23: browser access (CONTRACT section 13) ----------------------------------------------
+
+BROWSER_STEP = Obj(
+    {"id": Str(enum=C.BROWSER_STEPS), "state": Str(enum=C.BROWSER_STEP_STATES)},
+    {
+        "reason": Maybe(Str(enum=C.BROWSER_REASONS)),
+        "detail": Maybe(TEXT),  # a value to show (an address, days left); the clients word `reason`
+    },
+    extra=True,
+)
+BROWSER_CHECK = Obj(
+    {"at": INSTANT, "origin": URL, "ok": Bool(), "steps": Arr(BROWSER_STEP, 16)},
+    {"reason": Maybe(Str(enum=C.BROWSER_REASONS))},
+    extra=True,
+)
+# The owner snapshot's `browser` block, the `browser` event and GET /api/v1/browser.
+BROWSER = Obj(
+    {
+        "state": Str(enum=C.BROWSER_STATES),
+        "origin": Maybe(URL),
+        "checking": Bool(),
+        "upstream": Obj(
+            {
+                "place": Str(enum=("tv", "lan")),  # where the proxy runs: on this TV or another machine
+                "url": URL,  # what the proxy forwards to
+                "proxy_address": Maybe(Str(64, 1)),
+                "listening": Bool(),
+            },
+            extra=True,
+        ),
+        "last": Maybe(BROWSER_CHECK),
+    },
+    {
+        "reason": Maybe(Str(enum=C.BROWSER_REASONS)),
+        # what an iPhone opens first, and the owner's Shortcut link; null until set
+        "phone": Obj({"setup_url": Maybe(URL), "shortcut_url": Maybe(URL)}, extra=True),
+    },
+    extra=True,
+)
+# `browser.config` and GET /api/v1/browser/config. `text` holds the shared secret when the proxy
+# runs on another machine: show it, never log or store it.
+BROWSER_CONFIG = Obj({"proxy": Str(enum=C.PROXY_KINDS), "text": Str(8192, 1)}, extra=True)
+DEVICE_SETTINGS = Obj({"settings": SETTINGS}, extra=True)  # GET /api/v1/settings
+
 SNAPSHOT = Obj(
     {
         "type": Str(enum=("snapshot",)),
@@ -831,6 +879,7 @@ SNAPSHOT = Obj(
         "settings": SETTINGS,
         "text_input": TEXT_INPUT,
         "update": UPDATE,
+        "browser": BROWSER,
     },
     extra=True,
 )
@@ -869,6 +918,7 @@ EVENT_DATA: dict[str, Schema] = {
     "revision": Obj(),
     "text_input": TEXT_INPUT,
     "update": UPDATE,
+    "browser": BROWSER,
 }
 
 
@@ -907,6 +957,7 @@ REQUESTS: dict[str, Schema] = {
     "ui_command": UI_COMMAND,
     "integration_submit": INTEGRATION_SUBMIT,
     "update_request": UPDATE_REQUEST,
+    "settings_put": SETTINGS_PUT,
 }
 RESPONSES: dict[str, Schema] = {
     "error": ERROR,
@@ -928,6 +979,10 @@ RESPONSES: dict[str, Schema] = {
     "update": UPDATE,
     "update_state": UPDATE_STATE,
     "update_status": UPDATE_STATUS,
+    "browser": BROWSER,
+    "browser_check": BROWSER_CHECK,
+    "browser_config": BROWSER_CONFIG,
+    "device_settings": DEVICE_SETTINGS,
 }
 SCHEMAS: dict[str, Schema] = {**REQUESTS, **RESPONSES}
 

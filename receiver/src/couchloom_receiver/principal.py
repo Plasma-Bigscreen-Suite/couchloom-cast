@@ -15,6 +15,7 @@ NO_PERMISSIONS = {
     "remote": False,
     "private_albums": False,
     "history": False,
+    "configure": False,
 }
 
 
