@@ -76,6 +76,15 @@ def test_private_and_pending_items_are_not_announced():
     assert added_notices(before, after) == []
 
 
+def test_an_item_held_back_for_its_request_is_announced_once_the_request_is_gone():
+    asked = _snapshot(_item("r", "Coast by Rail"), requests=[{"command_id": "c-r"}])
+    answered = _snapshot(_item("r", "Coast by Rail"))
+    assert added_notices(_snapshot(), asked) == []
+    [notice] = added_notices(asked, answered)
+    assert notice["title"] == "Added to queue by Jules" and notice["message"] == "Coast by Rail"
+    assert added_notices(answered, answered) == []
+
+
 def test_control_characters_are_removed():
     notices = added_notices(_snapshot(), _snapshot(_item("x", "A\x00B\nC", sender="Jo\x07")))
     assert notices[0]["message"] == "A B C"
