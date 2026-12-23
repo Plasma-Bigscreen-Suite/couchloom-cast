@@ -103,6 +103,7 @@ SURFACE_GUARD_TIMEOUT = 3.0  # the coordinator answers within about 1.5 s
 FOCUS_TIMEOUT = 15.0  # giving the focus back waits for the window manager
 RECONCILE_DELAYS = (0.0, 0.25, 0.5, 1.0, 2.0, 4.0)  # seconds between asking a player what it shows
 SUBSTITUTE_NOTE = "Found on a different service than the link; check it is the right one."
+CONFIRM_NOTE = "confirm"  # a marker, never shown: a person confirms this match (CHANGES 2026-12-23)
 PHOTO_DEFAULTS = {"duration": 8, "transition": "crossfade", "loop": True, "fit": "fit", "live": False}
 
 
@@ -1059,34 +1060,52 @@ class Receiver:
         ]
         return players, notes
 
-    async def _resolve_url(self, url: str) -> Resolution:
+    async def _resolve_url(self, url: str) -> tuple[Resolution, str]:
+        """The resolution and the id of the resolver that gave it (``none`` when none claimed it).
+        Logged at INFO without the link, titles or anything else from it."""
+        resolution, resolver_id = await self._resolve_url_once(url)
+        problem = resolution.problem
+        LOG.info(
+            "Link resolved by %s: %d candidate(s)%s, problem %s",
+            resolver_id,
+            len(resolution.candidates),
+            " to choose from" if resolution.ambiguous else "",
+            problem.code if problem else "none",
+        )
+        return resolution, resolver_id
+
+    async def _resolve_url_once(self, url: str) -> tuple[Resolution, str]:
         problem = url_problem(url)
         if problem:
-            return Resolution(problem=Problem("invalid_url", problem))
+            return Resolution(problem=Problem("invalid_url", problem)), "none"
         for resolver in self.registry.ordered_resolvers():
+            resolver_id = str(getattr(resolver, "id", "?"))
             try:
                 if not resolver.claims(url):
                     continue
-                return await asyncio.wait_for(resolver.resolve(url, room=None), 20.0)
+                return await asyncio.wait_for(resolver.resolve(url, room=None), 20.0), resolver_id
             except TimeoutError:
-                return Resolution(problem=Problem("timeout", "Looking up the link took too long"))
+                return Resolution(
+                    problem=Problem("timeout", "Looking up the link took too long")
+                ), resolver_id
             except Exception as error:
-                LOG.warning("Resolver %s failed: %s", getattr(resolver, "id", "?"), type(error).__name__)
-                return Resolution(problem=Problem("internal", "The link could not be read"))
+                LOG.warning("Resolver %s failed: %s", resolver_id, type(error).__name__)
+                return Resolution(problem=Problem("internal", "The link could not be read")), resolver_id
         blocked = await self.registry.fetcher.check(url)
         if blocked is not None:
-            return Resolution(problem=blocked)
+            return Resolution(problem=blocked), "none"
         return Resolution(
             problem=Problem("unsupported_media", "No player on this TV can open this link", ("mirror",))
-        )
+        ), "none"
 
     async def resolve(self, p: Principal, body: Any) -> dict[str, Any]:
         p.require_role("owner", "device", "guest", "integration")
         schemas.validate("resolve", body)
         source = body["input"]
         kind = source["kind"]
+        resolver_id = kind
         if kind == "url":
-            resolution = await self._resolve_url(source["url"])
+            resolution, resolver_id = await self._resolve_url(source["url"])
         elif kind == "immich":
             p.require_role("owner", "device")
             p.require("private_albums", "This phone may not show private albums")
@@ -1101,7 +1120,7 @@ class Receiver:
             p.require_role("owner", "device")
             p.require("history", "This phone may not use history")
             resolution = self._resolve_history(p, source["history_id"])
-        return await self._preview(p, resolution)
+        return await self._preview(p, resolution, resolver_id)
 
     async def _resolve_immich(self, source: dict[str, Any]) -> Resolution:
         photos = self.registry.photo_source
@@ -1196,7 +1215,7 @@ class Receiver:
             ]
         )
 
-    async def _preview(self, p: Principal, resolution: Resolution) -> dict[str, Any]:
+    async def _preview(self, p: Principal, resolution: Resolution, resolver_id: str = "") -> dict[str, Any]:
         candidates_wire: list[dict[str, Any]] = []
         stored: list[dict[str, Any]] = []
         actions = allowed_actions(p, self.settings["guest.decision"])
@@ -1234,7 +1253,12 @@ class Receiver:
                     "start_time_source": candidate.start_time_source if start else None,
                     "players": [{k: v for k, v in pl.items() if k != "reachable"} for pl in players],
                     "actions": actions if players else [],
-                    "notes": [SUBSTITUTE_NOTE if n == "substitute" else n for n in candidate.notes] + notes,
+                    "notes": [
+                        SUBSTITUTE_NOTE if n == "substitute" else n
+                        for n in candidate.notes
+                        if n != CONFIRM_NOTE
+                    ]
+                    + notes,
                 }
             )
             stored.append(
@@ -1246,8 +1270,9 @@ class Receiver:
                     "default": next((pl["id"] for pl in players if pl["default"]), None),
                 }
             )
-        # A substitute (found on another service) is never played without a person choosing it.
-        substitute = any("substitute" in c.notes for c in resolution.candidates)
+        # A substitute (found on another service) or a match to confirm is never played without a
+        # person choosing it.
+        substitute = any("substitute" in c.notes or CONFIRM_NOTE in c.notes for c in resolution.candidates)
         if problem is None and not candidates_wire:
             problem = Problem("no_match", "Nothing on this TV matches that", ("find_in_stremio",))
         if problem is None and not any(c["players"] for c in candidates_wire):
@@ -1259,6 +1284,7 @@ class Receiver:
                 "key": p.key,
                 "created": self.clock.time(),
                 "candidates": stored,
+                "resolver": resolver_id,
                 "ambiguous": bool((resolution.ambiguous and len(stored) > 1) or substitute),
             }
             while len(self.previews) > 512:
@@ -1453,7 +1479,15 @@ class Receiver:
         }
         # The id was checked above with no await since, so this insert always succeeds.
         self.store.insert_command(command_id, fingerprint, p.key, cmd, now)
-        LOG.info("Command %s from %s: %s", command_id, p.role, effective)
+        LOG.info(
+            "Command %s from %s: %s, %s from %s for %s",
+            command_id,
+            p.role,
+            effective,
+            item["media"]["type"],
+            preview.get("resolver") or "?",
+            player_id,
+        )
         if body.get("remember_player") and body.get("player"):
             if p.is_owner or p.perm("interrupt") == "play_now":
                 self.settings.set(f"players.default.{item['media']['type']}", body["player"])
@@ -1799,6 +1833,7 @@ class Receiver:
                 LOG.warning("Player %s failed to open: %s", player.id, type(error).__name__)
                 result = OpenResult(ok=False, uncertain=True)
             if result.uncertain:
+                LOG.info("Command %s: %s has not confirmed it yet", item["command_id"], player.id)
                 item["item_key"] = result.item_key or media_key(media.type, media.ref)
                 self.uncertain[item["item_id"]] = item
                 self._set_status(cmd, "opening", {"code": "uncertain", "message": "Checking with the TV app"})
@@ -1809,11 +1844,12 @@ class Receiver:
                     item, cmd, result.problem or Problem("internal", "The app could not open this")
                 )
                 return False
+            LOG.info("Command %s: %s opened it, %s", item["command_id"], player.id, result.status)
             self._become_current(item, cmd, result.status, result.item_key)
             return True
 
     def _fail_open(self, item: dict[str, Any], cmd: dict[str, Any], problem: Problem) -> None:
-        LOG.info("Command %s failed: %s", cmd["command_id"], problem.code)
+        LOG.info("Command %s failed: %s (%s)", cmd["command_id"], problem.code, item["player"]["id"])
         detail = {"code": problem.code, "message": problem.message, "player": item["player"]["id"]}
         in_queue = any(q["item_id"] == item["item_id"] for q in self.queue)
         if in_queue:
@@ -1945,6 +1981,12 @@ class Receiver:
                     state = await asyncio.wait_for(player.state(), CALL_TIMEOUT)
             if state is not None and state.item_key == expected and state.status in ACTIVE_STATUSES:
                 if item["item_id"] in self.uncertain:
+                    LOG.info(
+                        "Command %s: %s confirmed it, %s",
+                        item["command_id"],
+                        item["player"]["id"],
+                        state.status,
+                    )
                     self._become_current(item, self._cmd(item["command_id"]), state.status, state.item_key)
                     if self.now is item:
                         self._apply_state(item, state)
@@ -1952,6 +1994,7 @@ class Receiver:
         if self.uncertain.pop(item["item_id"], None) is None:
             return
         cmd = self._cmd(item["command_id"])
+        LOG.info("Command %s failed: timeout (%s did not confirm)", item["command_id"], item["player"]["id"])
         message = (
             "The receiver restarted and the app no longer shows this"
             if after_restart
