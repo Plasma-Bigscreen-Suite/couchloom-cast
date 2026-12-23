@@ -245,16 +245,30 @@ jobs:
       integration: sh tv/tools/ci-tests.sh integration
       timeout-minutes: 45
 
-  # The Flatpak (packaging/flatpak/README.md): packaging/flatpak/build.sh builds it with
-  # flatpak-builder and makes the single-file bundle, then the bundle's tests
+  # The Flatpak (packaging/flatpak/README.md), built once per run: packaging/flatpak/build.sh builds
+  # it with flatpak-builder and makes the single-file bundle, then the bundle's tests
   # (packaging/tests/integration/test_flatpak_bundle.py) install it into a private user
   # installation and run it: couchloom-castd --version, the Python imports and plugins, the QML
   # modules offscreen, the receiver in fixture mode answering on its socket and over HTTP, the TV
-  # app offscreen, the doctor inside and on the host, the bundled mpv playing a file, and
-  # appstreamcli and desktop-file-validate on the installed files. Under CI a missing tool fails.
-  # flatpak-builder's downloads and build cache are kept between runs, keyed on the manifest and
-  # the lock.
+  # app offscreen, the doctor inside and on the host, the bundled mpv playing a file, the updater
+  # installing a newer commit, and appstreamcli and desktop-file-validate on the installed files.
+  # Under CI a missing tool fails.
+  #
+  # On a push to main that makes a release, the version comes first (the version job needs nothing
+  # else), so this one build is the release's bundle: couchloom-cast-X.Y.Z-x86_64.flatpak with the
+  # metainfo's release stamped X.Y.Z. The tests run against exactly that file, and it is uploaded
+  # as release-flatpak for publish, which also waits for the report. Pull requests and re-runs of
+  # a released commit build couchloom-cast-dev-x86_64.flatpak and upload nothing.
+  #
+  # flatpak-builder's state (downloads and every module's build cache) is kept between runs, keyed
+  # on the manifest and the lock: the heavy modules (mpv and its libraries, layer-shell-qt, KDE
+  # Bigscreen UI) come before the Python dependencies and the app, so a change to the app's own
+  # files rebuilds only the last module. Caches saved on main are the ones pull requests restore.
   flatpak:
+    needs: version
+    # The version job is skipped outside main; this job runs anyway (and also when it failed: then
+    # nothing is published, but the bundle is still tested).
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     permissions:
@@ -282,20 +296,41 @@ jobs:
           key: flatpak-${{ hashFiles('packaging/flatpak/*.yml', 'packaging/flatpak/requirements.txt') }}
           restore-keys: flatpak-
       - name: Build
+        id: build
         env:
+          VERSION: ${{ needs.version.outputs.release == 'true' && needs.version.outputs.version || '' }}
           WORK: ${{ runner.temp }}/flatpak-work
           PYTHON: python
-        run: sh packaging/flatpak/build.sh "$RUNNER_TEMP/flatpak-out"
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/flatpak-out"
+          if [ -n "$VERSION" ]; then
+            sh packaging/flatpak/build.sh --version "$VERSION" --arch x86_64 "$out" | tee "$RUNNER_TEMP/flatpak-build.log"
+          else
+            sh packaging/flatpak/build.sh "$out" | tee "$RUNNER_TEMP/flatpak-build.log"
+          fi
+          # build.sh prints the bundle's path last.
+          echo "bundle=$(tail -n 1 "$RUNNER_TEMP/flatpak-build.log")" >> "$GITHUB_OUTPUT"
       - name: Integration tests
         uses: shreyasajj/ci/actions/test-level@latest
         env:
-          COUCHLOOM_CAST_FLATPAK_BUNDLE: ${{ runner.temp }}/flatpak-out/couchloom-cast-dev-x86_64.flatpak
+          COUCHLOOM_CAST_FLATPAK_BUNDLE: ${{ steps.build.outputs.bundle }}
         with:
           level: integration
           id: flatpak
           command: >-
             dbus-run-session -- python -m pytest packaging/tests/integration -m flatpak
             -p no:cacheprovider --junitxml="$CI_RESULTS_DIR/flatpak.xml"
+      # The tested bundle and its .sha256, for publish; get.sh --flatpak downloads both.
+      - name: Upload the release's bundle
+        if: needs.version.outputs.release == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-flatpak
+          path: ${{ runner.temp }}/flatpak-out/*
+          overwrite: true # a re-run replaces the earlier attempt's artifact
+          if-no-files-found: error
 
   report:
     needs: [protocol, receiver, media, adapters, integrations, packaging, e2e, web, web-integration, tv, flatpak]
@@ -308,8 +343,9 @@ jobs:
       needs: ${{ toJSON(needs) }}
       gates: combined=100
 
+  # Only reads the commits and tags, so it runs at the start: the flatpak job builds the release's
+  # bundle with this version. Nothing is published before the report passes (publish needs it).
   version:
-    needs: report
     if: github.event_name == 'push' && github.ref_name == github.event.repository.default_branch
     permissions:
       contents: read
@@ -351,48 +387,10 @@ jobs:
           overwrite: true # a re-run of build replaces the earlier attempt's artifact
           if-no-files-found: error
 
-  # The Flatpak bundle for the release: couchloom-cast-X.Y.Z-x86_64.flatpak and its .sha256, with
-  # the metainfo's release stamped X.Y.Z (never committed). get.sh --flatpak downloads both.
-  build-flatpak:
-    needs: version
-    if: needs.version.outputs.release == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 90
-    permissions:
-      contents: read
-    steps:
-      - name: Check out
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Set up Python and the tools
-        uses: shreyasajj/ci/actions/python-setup@latest
-        with:
-          python-version: "3.12"
-          apt-packages: flatpak flatpak-builder elfutils librsvg2-common
-          install: pip install -r requirements-test.txt
-      - name: Restore flatpak-builder's cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/flatpak-work/state
-          key: flatpak-${{ hashFiles('packaging/flatpak/*.yml', 'packaging/flatpak/requirements.txt') }}
-          restore-keys: flatpak-
-      - name: Build
-        env:
-          VERSION: ${{ needs.version.outputs.version }}
-          WORK: ${{ runner.temp }}/flatpak-work
-          PYTHON: python
-        run: sh packaging/flatpak/build.sh --version "$VERSION" --arch x86_64 dist
-      - name: Upload
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: release-flatpak
-          path: dist/*
-          overwrite: true # a re-run replaces the earlier attempt's artifact
-          if-no-files-found: error
-
+  # Only after the report passed (a needed job that failed skips it), with release-dist from build
+  # and release-flatpak, the bundle the flatpak job tested.
   publish:
-    needs: [version, build, build-flatpak]
+    needs: [version, build, flatpak, report]
     if: needs.version.outputs.release == 'true'
     permissions:
       contents: write

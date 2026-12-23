@@ -40,8 +40,9 @@ work=${WORK:-$(mktemp -d "${TMPDIR:-/tmp}/couchloom-cast-flatpak.XXXXXX")}
 mkdir -p "$work"
 
 flatpak remote-add --user --if-not-exists flathub "$FLATHUB"
+# --no-related: building needs none of their extensions (translations, GL drivers, codecs).
 # shellcheck disable=SC2086 # three refs
-flatpak install --user -y --noninteractive --arch="$arch" flathub $RUNTIMES
+flatpak install --user -y --noninteractive --no-related --arch="$arch" flathub $RUNTIMES
 
 # The checkout as git sees it (no node_modules, build folders or caches).
 rm -rf "$work/src"
@@ -61,6 +62,7 @@ flatpak-builder --user --arch="$arch" --default-branch="$BRANCH" --disable-rofil
     --state-dir="$work/state" --repo="$work/repo" "$work/build" "$manifest"
 
 name=couchloom-cast-${version:-dev}-$arch.flatpak
+echo "Making the bundle $name" >&2
 flatpak build-bundle --arch="$arch" --runtime-repo="$FLATHUB" "$work/repo" "$out/$name" "$APP_ID" "$BRANCH"
 (cd "$out" && sha256sum "$name" > "$name.sha256")
 echo "$out/$name"
