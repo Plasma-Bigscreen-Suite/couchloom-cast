@@ -59,9 +59,9 @@ A bundle is not tied to a Flatpak remote, so `flatpak update` does not update it
 updater does instead, every night (`couchloom-cast-update.timer`, 03:00 plus up to an hour) and
 when **Update now** is pressed in TV preferences: it reads the release on GitHub, downloads
 `couchloom-cast-X.Y.Z-ARCH.flatpak` and its `.sha256`, checks it, runs
-`flatpak install --user --bundle --noninteractive --reinstall` (flatpak refuses a bundle of an
-installed app with `--or-update`: "already installed"; settings and pairings stay), refreshes its own copy and the
-units from the new Flatpak, and restarts `couchloom-castd.service`. It waits while something plays
+`flatpak install --user --bundle --noninteractive --or-update` (settings and pairings stay; flatpak
+refuses a bundle of the commit already installed, which never happens for a newer release), refreshes
+its own copy and the units from the new Flatpak, and restarts `couchloom-castd.service`. It waits while something plays
 (Update now asks on the TV first). Installing the newer bundle by hand (`get.sh --flatpak` again)
 still works.
 

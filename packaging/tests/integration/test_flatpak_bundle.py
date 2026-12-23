@@ -334,12 +334,13 @@ def test_update_now_reaches_the_host_without_any_new_permission(receiver, instal
 
 def newer_bundle(installed, name: str) -> str:
     """The same app as a new commit (as a newer release would be), as a bundle: the bundle imported
-    into a local repository, committed again on top of itself and bundled."""
+    into a local repository, committed again on top of itself (``--force``: the content is the same)
+    and bundled."""
     repo = installed["HOME"] / "bundle-repo"
     ref = f"app/{APP_ID}/{flatpak('--default-arch').stdout.strip()}/stable"
     out = installed["HOME"] / f"{name}.flatpak"
     steps = [
-        ["flatpak", "build-commit-from", f"--src-ref={ref}", f"--subject={name}", str(repo), ref],
+        ["flatpak", "build-commit-from", "--force", f"--src-ref={ref}", f"--subject={name}", str(repo), ref],
         ["flatpak", "build-bundle", f"--runtime-repo={FLATHUB}", str(repo), str(out), APP_ID, "stable"],
     ]
     if not repo.exists():
@@ -381,21 +382,9 @@ def test_the_host_updater_reads_the_version_and_installs_a_newer_bundle(installe
     )
     assert state["install"] == "flatpak" and state["version"] and state["version"][0].isdigit()
     before = installed_commit()
-    # Each way of installing a newer bundle, each with its own newer commit, so their outcomes can
-    # be compared in the log; the updater's own command must work.
-    outcomes = {}
-    for name, command in (
-        ("or-update", ["install", "--user", "--bundle", "--noninteractive", "--or-update", "-y"]),
-        ("reinstall", ["install", "--user", "--bundle", "--noninteractive", "--reinstall", "-y"]),
-        ("plain", ["install", "--user", "--noninteractive", "-y"]),
-        ("updater", up.FLATPAK_INSTALL[1:]),
-    ):
-        bundle = newer_bundle(installed, name)
-        result = flatpak(*command, bundle, check=False)
-        outcomes[name] = (result.returncode, installed_commit() != before, result.stderr.strip()[-200:])
-        before = installed_commit()
-    print(json.dumps(outcomes, indent=1))
-    assert outcomes["updater"][:2] == (0, True), outcomes
+    done = flatpak(*up.FLATPAK_INSTALL[1:], newer_bundle(installed, "newer"), check=False)
+    assert done.returncode == 0, done.stderr
+    assert installed_commit() != before
     # the app still runs after the update
     assert in_app("couchloom-castd", "--version").returncode == 0
 
