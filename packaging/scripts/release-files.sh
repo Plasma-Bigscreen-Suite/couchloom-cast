@@ -19,8 +19,14 @@ python=${PYTHON:-python3.12}
 for part in protocol receiver media adapters integrations; do
     "$python" -m pip wheel -q --no-deps -w "$stage/$name/wheels" "$top/$part"
 done
+# yt-dlp exactly as its lock pins it, checked against the lock's hashes (pure-Python wheel only).
+ytdlp_lock=$top/packaging/yt-dlp/requirements.txt
+"$python" -m pip download -q --no-deps --only-binary=:all: --require-hashes -r "$ytdlp_lock" \
+    -d "$stage/$name/wheels"
+pins=$stage/pins.txt
+grep -E '^[A-Za-z0-9_.-]+==' "$ytdlp_lock" | cut -d' ' -f1 > "$pins"
 # Dependencies as wheels too: the TV installs with --no-index from this folder only.
-"$python" -m pip wheel -q -w "$stage/$name/wheels" "$stage/$name"/wheels/*.whl
+"$python" -m pip wheel -q -c "$pins" -w "$stage/$name/wheels" "$stage/$name"/wheels/*.whl
 # requirements.txt pins every wheel by name and version (name==version, sorted).
 "$python" - "$stage/$name/wheels" <<'PY'
 import pathlib, sys

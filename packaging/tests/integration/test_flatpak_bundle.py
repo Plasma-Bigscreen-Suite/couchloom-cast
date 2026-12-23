@@ -235,6 +235,17 @@ def test_the_tv_app_connects_to_the_receiver_offscreen(receiver):
     assert "Started the receiver" not in output
 
 
+def test_yt_dlp_is_inside_at_its_locked_version(installed):
+    [locked] = [
+        line.split("==")[1].split()[0]
+        for line in (PACKAGING / "yt-dlp/requirements.txt").read_text().splitlines()
+        if line.startswith("yt-dlp==")
+    ]
+    done = in_app("python3", "-m", "yt_dlp", "--version")
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == locked
+
+
 def test_the_doctor_inside_the_flatpak(receiver):
     done = in_app(
         "couchloom-cast-doctor",
@@ -251,6 +262,7 @@ def test_the_doctor_inside_the_flatpak(receiver):
     assert findings["The TV app's local socket is private"] == "ok"
     assert findings["KDE Bigscreen UI is installed"] == "ok"
     assert findings["mpv is installed (direct videos and files)"] == "ok"
+    assert any(w.startswith("yt-dlp ") and level == "ok" for w, level in findings.items()), findings
 
 
 def test_the_doctor_on_the_host_reads_the_flatpak(receiver, installed):
@@ -265,6 +277,7 @@ def test_the_doctor_on_the_host_reads_the_flatpak(receiver, installed):
     assert findings[f"Checking the Flatpak {APP_ID}"] == "ok"
     assert findings["KDE Bigscreen UI is in the Flatpak"] == "ok"
     assert findings["mpv is in the Flatpak (direct videos and files)"] == "ok"
+    assert any(w.startswith("yt-dlp ") and level == "ok" for w, level in findings.items()), findings
     assert findings["The TV app's local socket is private"] == "ok"
 
 

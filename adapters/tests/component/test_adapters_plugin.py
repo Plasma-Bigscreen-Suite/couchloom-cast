@@ -34,6 +34,11 @@ def test_register_with_defaults(registry):
     web = next(r for _p, r in registry.resolvers if r.id == "web")
     music = next(r for _p, r in registry.resolvers if r.id == "music")
     assert music.media_at == web.media_at
+    sites = next(r for _p, r in registry.resolvers if r.id == "video_sites")
+    assert sites.streams.media_at == web.media_at and sites.web is web
+    assert sites.streams.cache_dir == registry.cache_dir / "yt-dlp"
+    assert sites.streams.command[1:] == ["-m", "yt_dlp"]
+    assert registry.players["direct"].site_stream == sites.open_stream
     assert set(registry.players) == {
         "vacuumtube",
         "stremio",

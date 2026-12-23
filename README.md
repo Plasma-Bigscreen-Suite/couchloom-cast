@@ -124,11 +124,18 @@ README. On the TV the receiver resolves the link only through public pages and c
 | Spotify podcast episodes and shows | Not played through Spotify: the same episode from the show's public feed, as a choice |
 | Apple Podcasts, Pocket Casts, Overcast, an RSS feed | The episode's public audio in the video player; a show offers its latest episodes |
 | YouTube (`youtu.be`, `/watch`, `/shorts`, `/live`) | VacuumTube |
-| Twitch, Vimeo | A public stream the page declares in the video player, else the page (Vimeo's own player) in the TV's browser, playback not verified |
+| Twitch (live channels, videos, clips), Vimeo (videos, `player.vimeo.com` embeds) | The stream in the video player, found by the bundled yt-dlp and checked like any media address (live channels as live HLS, videos as HLS or an MP4 of at most 1080 lines), sent at once by quick share. When there is none (an offline channel, sign-in or subscribers only, a site change), the page (Vimeo's own player) in the TV's browser with the reason, playback not verified |
 | Any other page or media address | Direct media in the video player; a page in the TV's browser |
 
 The full table of tested share payloads is `protocol/fixtures/share/payloads.json`; both apps test
 against it.
+
+**Twitch and Vimeo.** yt-dlp is used for these two sites only (never YouTube, never any other
+page), to read the public stream address the way the sites' own players do: no download, no
+account, no cookies, nothing protected. What a site's terms allow is the owner's responsibility:
+check Twitch's and Vimeo's terms before sharing their links to the TV. Without yt-dlp (an older
+install) those links open in the browser as before. How it is restricted:
+`packaging/flatpak/README.md` (yt-dlp).
 
 ## Develop and test
 

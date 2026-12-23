@@ -155,3 +155,30 @@ def test_the_flatpaks_own_ui_module_and_mpv(tmp_path):
     assert doctor.check_players(doctor.FLATPAK, location=there) == [
         doctor.Finding("ok", "mpv is in the Flatpak (direct videos and files)")
     ]
+
+
+def bundle(root: Path, version: str, python: str = "python3.12", module: bool = True) -> None:
+    site = root / "lib" / python / "site-packages"
+    (site / f"yt_dlp-{version}.dist-info").mkdir(parents=True)
+    if module:
+        (site / "yt_dlp").mkdir()
+        (site / "yt_dlp" / "__init__.py").write_text("")
+
+
+def test_yt_dlp_is_reported_with_its_version_for_each_install(tmp_path):
+    places = doctor.Places(tmp_path / "conf", tmp_path / "data", tmp_path / "run")
+    [missing] = doctor.check_extractor(doctor.NATIVE, places)
+    assert missing.level == "warn" and "open in the web browser" in missing.what
+    assert missing.advice == "Install the latest release: couchloom-cast-update --now"
+    bundle(places.data / "current", "2026.12.12")
+    assert doctor.check_extractor(doctor.NATIVE, places) == [
+        doctor.Finding("ok", "yt-dlp 2026.12.12 is bundled: Twitch and Vimeo links play in the video player")
+    ]
+    files = tmp_path / "flatpak"
+    assert doctor.check_extractor(doctor.FLATPAK, location=lambda: None)[0].level == "warn"
+    bundle(files / "files", "2026.12.31", "python3.13", module=False)  # metadata without the module
+    assert doctor.check_extractor(doctor.FLATPAK, location=lambda: files)[0].level == "warn"
+    bundle(tmp_path / "app", "2027.01.05", "python3.13")
+    [inside] = doctor.check_extractor(doctor.SANDBOX, app=tmp_path / "app")
+    assert inside.what.startswith("yt-dlp 2027.01.05 is bundled")
+    assert doctor.ytdlp_version([tmp_path / "nowhere"]) is None

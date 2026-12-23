@@ -1,0 +1,43 @@
+{
+ "_type": "video",
+ "id": "40000000002",
+ "extractor": "twitch:clips",
+ "extractor_key": "TwitchClips",
+ "title": "The last ridge",
+ "uploader": "AlpineLight",
+ "duration": 28.5,
+ "is_live": false,
+ "thumbnail": "https://media.example/art/clip.jpg",
+ "webpage_url": "https://clips.twitch.tv/AlpineLightClipSlug-AbCd",
+ "formats": [
+  {
+   "format_id": "360",
+   "url": "{base}/clips/360.mp4",
+   "ext": "mp4",
+   "height": 360,
+   "protocol": "https"
+  },
+  {
+   "format_id": "1080",
+   "url": "{base}/alpine.mp4",
+   "ext": "mp4",
+   "height": 1080,
+   "protocol": "https"
+  },
+  {
+   "format_id": "1440",
+   "url": "{base}/clips/1440.mp4",
+   "ext": "mp4",
+   "height": 1440,
+   "protocol": "https"
+  },
+  {
+   "format_id": "portrait-720",
+   "url": "{base}/clips/portrait.mp4",
+   "ext": "mp4",
+   "height": 720,
+   "width": 405,
+   "protocol": "https"
+  }
+ ]
+}
