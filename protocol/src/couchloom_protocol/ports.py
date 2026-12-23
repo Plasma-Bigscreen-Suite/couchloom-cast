@@ -354,6 +354,7 @@ class MirrorState:
     height: int | None = None
     audio: str = "off"  # off | playing | unavailable (changed 2026-12-23; was none | unsupported)
     problem: Problem | None = None
+    stalled: bool = False  # added 2026-12-23: live, and nothing at all has come from the phone for seconds
 
 
 @runtime_checkable

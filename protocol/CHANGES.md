@@ -7,6 +7,7 @@ Read this before relying on anything not in the base contract.
 
 - `GET /info` gains `capabilities.mirror {audio, video_codecs, stats}` or `null`; other parts add their own keys to `capabilities`. Why: older receivers refuse unknown keys, so a phone must know before it sends any.
 - `POST /mirror` accepts `audio` and `profile`, answers `audio` [`mirror_started`]; snapshot `mirror.audio` `off|playing|unavailable`; `MirrorState.audio` in `ports.py` uses the same words (was `none|unsupported`, never on the wire).
+- Snapshot `mirror.stalled` (bool; `MirrorState.stalled`): nothing at all from the phone for 3 s; the session ends after 10. Why: the TV holds the input while it mirrors, and a vanished phone was only noticed after half a minute.
 - `GET /mirror/{mirror_id}/stats` and the UI socket's `mirror.stats {mirror_id}` [`mirror_stats`]. Why: tell a phone that sends little from a TV that shows late.
 - `MirrorReceiver.start` gains keywords `audio`, `profile`; new optional port `MirrorDetails` (`capabilities()`, `stats()`).
 - `mirror_signal_out.problem` may also end a live mirror (`internal`: the TV's window failed twice); its shape is unchanged.

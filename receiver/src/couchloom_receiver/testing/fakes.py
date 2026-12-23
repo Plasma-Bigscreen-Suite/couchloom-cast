@@ -574,7 +574,7 @@ class FakeMirrorReceiver:
         video |= {"decoder": "software", "dropped": 0, "pending": 0}
         video["renderer"] = {"backpressure": False, "restarts": 0}
         sound = {"state": "off", "codec": None, "drift": None}
-        return {"connection": "connected", "since": 1.0, "video": video, "audio": sound}
+        return {"connection": "connected", "since": 1.0, "silent": 0.1, "video": video, "audio": sound}
 
     def subscribe(self, listener: Callable[[Any], None]) -> Callable[[], None]:
         self.listeners.append(listener)
@@ -587,9 +587,12 @@ class FakeMirrorReceiver:
         width: int | None = None,
         height: int | None = None,
         audio: str = "off",
+        stalled: bool = False,
     ) -> None:
         """Report a state through ``subscribe`` (the other path is ``send_signal({"state": ...})``)."""
-        snapshot = SimpleNamespace(mirror_id=mirror_id, state=state, width=width, height=height, audio=audio)
+        snapshot = SimpleNamespace(
+            mirror_id=mirror_id, state=state, width=width, height=height, audio=audio, stalled=stalled
+        )
         for listener in list(self.listeners):
             listener(snapshot)
 

@@ -771,6 +771,9 @@ async def test_mirrored_sound_is_agreed_and_followed(rx):
     mirror.publish(started["mirror_id"], "live", 1080, 2400, "a state of tomorrow")
     await settle(rx)
     assert rx.mirror["audio"] == "playing"
+    mirror.publish(started["mirror_id"], "live", 1080, 2400, "playing", stalled=True)
+    await settle(rx)
+    assert rx.snapshot(rx.owner())["mirror"]["stalled"] is True  # the TV says so on the picture
     await rx.mirror_stop(alex)
     # A phone of today's release sends the command alone; a TV without sound says so at once.
     old = await rx.mirror_start(alex, {"command_id": uuid.uuid4().hex})

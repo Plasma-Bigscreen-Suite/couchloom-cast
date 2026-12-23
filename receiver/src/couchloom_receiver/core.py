@@ -143,6 +143,9 @@ def _problem_dict(problem: Problem | None) -> dict[str, Any] | None:
     return {"code": problem.code, "message": problem.message, "alternatives": list(problem.alternatives)}
 
 
+_MIRROR_KEYS = ("state", "width", "height", "audio", "stalled")  # what a mirror receiver reports
+
+
 class Receiver:
     def __init__(
         self,
@@ -2789,6 +2792,7 @@ class Receiver:
             "width": None,
             "height": None,
             "audio": "off",
+            "stalled": False,
             "started_at": iso(self.clock.time()),
             "command_id": body["command_id"],
         }
@@ -2882,7 +2886,7 @@ class Receiver:
         if self.mirror is None or self.mirror["mirror_id"] != mirror_id:
             return
         if message.get("state") in ("connecting", "live"):
-            self.mirror.update({k: message[k] for k in ("state", "width", "height", "audio") if k in message})
+            self.mirror.update({k: message[k] for k in _MIRROR_KEYS if k in message})
             self._emit("mirror", lambda v: view_mirror(self.mirror, v) if v.role != "guest" else None)
         elif message.get("state") in ("ended", "failed"):
             await self._stop_mirror()
@@ -2892,6 +2896,7 @@ class Receiver:
         message = {k: getattr(state, k, None) for k in ("state", "width", "height")}
         if (audio := getattr(state, "audio", None)) in MIRROR_AUDIO:
             message["audio"] = audio
+        message["stalled"] = bool(getattr(state, "stalled", False))
         self._spawn(self._mirror_state(str(getattr(state, "mirror_id", "")), message))
 
     async def _stop_mirror(self) -> None:

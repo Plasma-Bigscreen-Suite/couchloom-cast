@@ -4,6 +4,7 @@
  "value": {
   "connection": "connected",
   "since": 84.2,
+  "silent": 0.0,
   "video": {
    "codec": "H264",
    "decoder": "software",

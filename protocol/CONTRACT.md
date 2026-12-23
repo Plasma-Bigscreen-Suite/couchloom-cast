@@ -119,7 +119,7 @@ sessions show as `{"private": true}` to everyone else). See `protocol/fixtures/*
  "queue":{"items":[{"item_id","command_id","status":"queued","media":Media,"player":…,"sender":…,"added_at","can":["move","remove","retry"]}],"contributors":3,"paused_reason":null|"awaiting_person"|"player_unavailable"},
  "requests":[{"request_id","command_id","sender":…,"media":Media,"will_pause":"Alpine Light"|null,"expires_at","default_action":"queue"}],
  "photos": null | {"album":{"id","title","count"},"items":[{"asset_id","kind":"photo"|"video","duration":…,"thumb":"/api/v1/art/…","location":…}],"index":3,"playing":true,"options":{"duration":8,"transition":"crossfade","loop":true,"fit":"fit","live":false}},
- "mirror": null | {"mirror_id","sender":…,"kind":"webrtc"|"airplay","state":"connecting"|"live","width","height","audio"?:"off"|"playing"|"unavailable"},
+ "mirror": null | {"mirror_id","sender":…,"kind":"webrtc"|"airplay","state":"connecting"|"live","width","height","audio"?:"off"|"playing"|"unavailable","stalled"?:bool},
  "transfers":[{"transfer_id","name","size","received","state":"receiving"|"validating"|"ready"|"failed"|"canceled"}],
  "you":{"role","id","name","permissions":…,"private_session":false}}
 ```
@@ -232,6 +232,9 @@ fixture in `fixtures/responses/` (`{"_comment","_schema","value"}`; `value` vali
   stall; `dropped` counts decoded pictures replaced by a newer one; `pending` is how many wait now
   (one, or two while the next arrives); `audio.drift` is how far the sound is behind the picture
   (negative: ahead).
+  `stalled` in the `mirror` block is true while nothing at all has come from the phone for 3 seconds (not
+  while its screen stands still: a phone that is there is always heard); after 10 the session ends.
+  `silent` in the stats is that time in seconds.
   Fixtures `responses/mirror-started.json`, `responses/mirror-stats.json`.
 - **History for phones.** Device snapshots never carry `history`; phones read
   `GET /api/v1/history` (only their own rows; the `history` permission is required). The `history`
