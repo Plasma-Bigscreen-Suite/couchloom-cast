@@ -91,6 +91,11 @@ def test_the_doctor_reads_a_running_receiver_then_a_stopped_one(home, tmp_path, 
     made = [what for what, level in findings.items() if what.startswith("The TV's certificate is valid for")]
     assert len(made) == 1 and findings[made[0]] == "ok"  # the receiver made its identity at start
     assert set(findings.values()) <= {"ok", "warn"}
+    # The mirroring checks as a process: this receiver listens on loopback only, which is said.
+    assert "UDP ports for mirroring can be opened on every address" in findings
+    alone = f"Port {castd.ready['native_port']} answers on this TV only, not on its network address"
+    lan = [what for what in findings if what.startswith("Mirroring offers phones ") and "IPv4 " in what]
+    assert findings.get(alone) == ("warn" if any(" IPv4 " in what for what in lan) else None)
     assert "is-active couchloom-castd.service" in home.log.read_text()
 
     castd.send_signal(signal.SIGTERM)
