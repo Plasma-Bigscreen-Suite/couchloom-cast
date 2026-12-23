@@ -7,10 +7,10 @@ wire fakes, and this suite's fakes on a private `dbus-daemon`, in a private HOME
 on Linux (the TV box, Python 3.12.3, run as an ordinary user in private folders, nothing installed
 or enabled) and, for the parts that need no bus, on macOS.
 
-Results: `tests/e2e`: **47 passed** on the TV box (Linux) and 46 passed, 1 skipped (Linux only) on macOS,
+Results: `tests/e2e`: **50 passed** on the TV box (Linux) and 49 passed, 1 skipped (Linux only) on macOS,
 with the log check after every test (no token, cookie, CSRF value, bridge token, Music Assistant
 token or Immich key in the receiver's log, and `packaging/checks/privacy.py` finds nothing in it).
-`integrations/tests`: 150 passed, `packaging/tests`: 194 passed (Linux; the Flatpak bundle's own tests run
+`integrations/tests`: 150 passed, `packaging/tests`: 202 passed (Linux; the Flatpak bundle's own tests run
 in CI only).
 
 The **rendered** and **emulator** columns belong to the TV, web and Android suites (`tv/`, `web/`,
