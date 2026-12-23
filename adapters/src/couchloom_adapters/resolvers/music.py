@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import re
 import unicodedata
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import parse_qs, quote, urlsplit
@@ -98,7 +99,7 @@ def parse(url: str) -> MusicLink | None:
     if host == "open.spotify.com":
         if seg and seg[0].startswith("intl-"):
             seg = seg[1:]
-        if len(seg) >= 2 and seg[0] in ("track", "album", "playlist", "artist"):
+        if len(seg) >= 2 and seg[0] in ("track", "album", "playlist", "artist", "episode", "show"):
             return link("spotify", seg[0], seg[1])
         raise ValueError("This Spotify link does not name a song, album or playlist")
     if host in ("tidal.com", "www.tidal.com", "listen.tidal.com"):
@@ -170,9 +171,15 @@ class MusicResolver:
     id = "music"
     priority = 100  # before YouTube
 
-    def __init__(self, music: MusicAssistantConnection, fetcher: SafeFetcher | None = None):
+    def __init__(
+        self,
+        music: MusicAssistantConnection,
+        fetcher: SafeFetcher | None = None,
+        media_at: Callable[[str], Awaitable[Resolution]] | None = None,
+    ):
         self.music = music
         self.fetcher = fetcher
+        self.media_at = media_at  # checks a podcast episode's audio (the web resolver's media_at)
 
     def claims(self, url: str) -> bool:
         try:
@@ -191,6 +198,8 @@ class MusicResolver:
             return Resolution(
                 problem=Problem("unsupported", "Send a song, album or playlist rather than an artist")
             )
+        if link.kind in ("episode", "show"):
+            return await self._podcast(link)
         label = LABELS[link.provider]
         try:
             client = await self.music.get_client()
@@ -225,6 +234,22 @@ class MusicResolver:
             return Resolution(problem=Problem("no_match", f"Music Assistant could not find this on {label}"))
         candidate = Candidate(media_from(item, link.kind, link.uri), player_ids=("couchside",))
         return Resolution(candidates=(candidate,))
+
+    async def _podcast(self, link: MusicLink) -> Resolution:
+        """Spotify podcasts are not Music Assistant items here: only the show's public feed, as
+        an explicit substitute."""
+        from . import podcast  # podcast imports this module
+
+        found: list[Candidate] = []
+        if self.fetcher is not None and self.media_at is not None:
+            found = await podcast.spotify_substitutes(self.fetcher, self.media_at, link.url, link.kind)
+        what = "episode" if link.kind == "episode" else "show"
+        message = f"Couchloom Cast cannot play this Spotify {what}: Spotify podcasts do not play through it"
+        return Resolution(
+            candidates=tuple(found),
+            ambiguous=bool(found),
+            problem=Problem("unsupported", message, ("confirmed_match",) if found else ()),
+        )
 
     async def _public_facts(self, link: MusicLink) -> dict[str, Any]:
         """Title, artist, album and ISRC from the link's public page (OpenGraph/oEmbed)."""

@@ -79,7 +79,7 @@ def test_media_from_an_item():
 async def test_link_problems_before_music_assistant_is_asked():
     resolver_, client = resolver({})
     assert (
-        await resolver_.resolve("https://open.spotify.com/show/1", room=None)
+        await resolver_.resolve("https://open.spotify.com/user/1", room=None)
     ).problem.code == "invalid_url"
     assert (await resolver_.resolve("https://cast.home.example/", room=None)).problem.code == "invalid_url"
     artist = await resolver_.resolve("https://open.spotify.com/artist/7june", room=None)

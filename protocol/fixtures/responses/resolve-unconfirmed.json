@@ -1,0 +1,43 @@
+{
+ "_comment": "POST /api/v1/resolve: a Letterboxd page with no year and no IMDb id; one catalog title of that name, marked for a person to confirm (ambiguous although alone).",
+ "_schema": "resolved",
+ "value": {
+  "preview_id": "pv-0b9e8d7c6b5a49f8a7e6",
+  "candidates": [
+   {
+    "media": {
+     "type": "movie",
+     "ref": {
+      "imdb_id": "tt9900001"
+     },
+     "title": "Alpine Light",
+     "subtitle": "2025 · Documentary",
+     "source": "Stremio TV · matched from a Letterboxd link",
+     "artwork": null,
+     "duration": null,
+     "live": false
+    },
+    "start_time": null,
+    "start_time_source": null,
+    "players": [
+     {
+      "id": "stremio",
+      "name": "Stremio TV",
+      "verified": true,
+      "default": true,
+      "note": null
+     }
+    ],
+    "actions": [
+     "play_now",
+     "queue"
+    ],
+    "notes": [
+     "Matched by title only; check it is the right one"
+    ]
+   }
+  ],
+  "ambiguous": true,
+  "problem": null
+ }
+}

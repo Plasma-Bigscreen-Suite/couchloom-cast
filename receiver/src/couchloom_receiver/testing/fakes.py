@@ -269,8 +269,14 @@ class FakeResolver:
                 "fixture:violet-hour.jpg",
                 227.0,
             )
-            notes = ((f"Plays in {room}",) if room else ()) + (
-                ("substitute",) if "substitute" in query else ()
+            notes = (
+                ((f"Plays in {room}",) if room else ())
+                + (("substitute",) if "substitute" in query else ())
+                + (
+                    ("confirm", "Matched by title only; check it is the right one")
+                    if "confirm" in query
+                    else ()
+                )
             )
             return Resolution([Candidate(media, None, None, ("couchside",), notes)])
         if host.endswith(("youtube.com", "youtu.be")):

@@ -371,3 +371,29 @@ async def test_a_mirror_receiver_may_stop_synchronously(rx):
     started = await rx.mirror_start(alex, {"command_id": uuid.uuid4().hex})
     await rx.mirror_stop(alex, started["mirror_id"])
     assert receiver.stopped == [started["mirror_id"]] and rx.mirror is None
+
+
+async def test_the_mirror_problem_reaches_the_phone_and_a_slow_signal_keeps_the_socket(rx, monkeypatch):
+    alex = await trusted(rx)
+    sub, _ = rx.subscribe(alex, "ws")
+    started = await rx.mirror_start(alex, {"command_id": uuid.uuid4().hex})
+    mirror_id = started["mirror_id"]
+    while not sub.queue.empty():
+        sub.queue.get_nowait()
+    problem = {
+        "code": "timeout",
+        "message": "The phone and the TV could not reach each other on this network",
+    }
+    await fakes_of(rx).mirror.senders[mirror_id]({"problem": problem, "extra": "dropped"})
+    assert sub.queue.get_nowait() == {"type": "mirror_signal", "mirror_id": mirror_id, "problem": problem}
+    # A receiver that does not answer in time: the phone gets an error, nothing else breaks.
+    hung = asyncio.Event()
+
+    async def slow_signal(_mirror_id, _message):
+        await hung.wait()
+
+    monkeypatch.setattr(fakes_of(rx).mirror, "signal", slow_signal)
+    monkeypatch.setattr(core_module, "CALL_TIMEOUT", 0.05)
+    with pytest.raises(ApiError) as slow:
+        await rx.mirror_signal(alex, {"type": "mirror_signal", "mirror_id": mirror_id, "candidate": None})
+    assert slow.value.code == "unavailable" and rx.mirror is not None

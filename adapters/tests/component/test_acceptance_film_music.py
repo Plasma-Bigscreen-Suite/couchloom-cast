@@ -283,7 +283,7 @@ def test_music_links_are_checked_before_youtube():
     for bad in (
         "https://music.youtube.com/explore",
         "https://music.apple.com/us/browse",
-        "https://open.spotify.com/show/1",
+        "https://open.spotify.com/user/1",
         "https://tidal.com/x",
         "https://www.deezer.com/en/podcast/1",
         "https://music.youtube.com/watch?v=bad id!",

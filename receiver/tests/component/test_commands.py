@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import uuid
 
 import pytest
@@ -684,3 +685,35 @@ async def test_substitute_match_is_never_played_without_a_choice(rx):
     await settle(rx)
     assert rx.match is not None and rx.match["command_id"] == result["command_id"]
     assert not fakes_of(rx).players["couchside"].opens
+
+
+async def test_a_match_to_confirm_is_a_choice_even_alone(rx):
+    alex, _ = await pair(rx)
+    url = "https://music.apple.com/us/song/violet-hour?confirm=1"
+    preview = await rx.resolve(alex, {"input": {"kind": "url", "url": url}})
+    schemas.validate("resolved", preview)
+    [candidate] = preview["candidates"]
+    assert preview["ambiguous"] is True and "confirm" not in candidate["notes"]
+    assert candidate["notes"][0] == "Matched by title only; check it is the right one"
+    body = {"command_id": uuid.uuid4().hex, "tv_id": rx.identity.tv_id, "preview_id": preview["preview_id"]}
+    result = await rx.submit(alex, {**body, "action": "play_now"})
+    await settle(rx)
+    assert rx.match is not None and rx.match["command_id"] == result["command_id"]
+    assert not fakes_of(rx).players["couchside"].opens
+
+
+async def test_every_command_outcome_is_logged_without_the_link(rx, caplog):
+    alex, _ = await pair(rx)
+    trust(rx, alex, interrupt="play_now")
+    with caplog.at_level(logging.INFO, logger="couchloom_receiver"):
+        result = await cast(rx, alex, YT)
+        await settle(rx)
+        preview = await rx.resolve(alex, {"input": {"kind": "url", "url": "gopher://nowhere"}})
+    assert preview["problem"]["code"] == "invalid_url"
+    lines = [r.getMessage() for r in caplog.records if r.name.startswith("couchloom_receiver")]
+    command = result["command_id"]
+    assert "Link resolved by fake: 1 candidate(s), problem none" in lines
+    assert f"Command {command} from device: play_now, youtube_video from fake for vacuumtube" in lines
+    assert any(line.startswith(f"Command {command}: vacuumtube opened it") for line in lines)
+    assert "Link resolved by none: 0 candidate(s), problem invalid_url" in lines
+    assert not any(YT in line or "ALPINE" in line or "Alpine" in line for line in lines)
