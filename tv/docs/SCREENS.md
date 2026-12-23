@@ -36,7 +36,7 @@ Fixtures named without a folder are looked up in `tests/fixtures/` first, then i
 | T13 | Connections | `ConnectionsPane.qml` | `household-owner` + `responses.json` | D-pad walk; real receiver list shapes |
 | T14 | Default players | `PlayersPane.qml` | `household-owner` + `responses.json` | D-pad walk; real receiver list shapes |
 | T15 | Phone permissions | `PermissionsPane.qml` | `household-owner` | D-pad walk |
-| T16 | TV preferences | `PreferencesPane.qml` | `household-owner` | D-pad walk, long strings |
+| T16 | TV preferences | `PreferencesPane.qml` | `household-owner` (also `update-idle`, `update-running`, `update-unavailable`) | D-pad walk to Update now, long strings, Update now (asks while something plays), the 1080p picture |
 | T17 | Pairing request | `PairingRequestView.qml` | `pairing-pending` | allow, Back declines; real receiver `pairing.decide` |
 | T18 | Couchside hand-off | `CouchsidePage.qml` | `music` | D-pad walk |
 | T19 | AirPlay guide | `AirPlayPage.qml` | `household-owner` | D-pad walk |
@@ -86,6 +86,11 @@ States with a way forward:
   type in its group. "Web pages" is a sixth row, below the five in the reference (the list
   scrolls). The photo player's name is the receiver's ("Immich").
 - **T15, T16.** The rows sit a few units lower in the panel, to leave room for the focus ring.
+- **T16 updates (not in the reference).** Two rows after Cast history: **Automatic updates** (the
+  `update.auto` setting) and **Update now**, whose second line is the version and the last check
+  ("Version 0.1.0 · Up to date · 3:31 AM") and whose value is the step under way. Update now while
+  something plays asks first (the same question dialog as removing a phone). Both rows are
+  dimmed when the TV has no updater (a development install).
 - **T18.** The background tone and the accent come from the album art (Kirigami `ImageColors`).
   They are not the reference's hand-picked colours. The accent turns to mint when it would fall
   below 4.5:1 contrast. "Open Couchside" appears only when Couchside is installed.

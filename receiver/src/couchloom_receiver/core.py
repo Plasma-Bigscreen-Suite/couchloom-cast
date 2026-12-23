@@ -61,6 +61,7 @@ from .identity import Identity
 from .pairing import MAX_DEVICES, Pairing, bound_confirm_code
 from .principal import Principal, allowed_actions, device_permissions, integration, owner, publisher
 from .registry import Registry
+from .updates import Updates
 from .util import (
     ApiError,
     Clock,
@@ -160,6 +161,8 @@ class Receiver:
         self.identity = Identity(paths.state_dir)
         self.secret = self._load_secret()
         self.settings = Settings(paths.config_dir / "settings.json")
+        self.updates = Updates(paths.state_dir / "update", __version__, self.clock)
+        self.update_poll = 2.0  # seconds between looks at the updater's state.json
         self.registry = registry or Registry(
             SafeFetcher(), paths.config_dir, paths.state_dir, paths.cache_dir
         )
@@ -251,6 +254,7 @@ class Receiver:
         self._spawn(self._sweeper(), loop=True)
         self._spawn(self._refresh_room(), loop=True)
         self._spawn(self._watch_text_input(), loop=True)
+        self._spawn(self._watch_updates(), loop=True)
         LOG.info("Receiver ready (protocol %d, %d player(s))", PROTOCOL, len(self.registry.players))
 
     async def stop(self) -> None:
@@ -456,6 +460,7 @@ class Receiver:
             "devices": self.devices_list(),
             "settings": self.settings.all(),
             "history": self._history_rows(None)[:50] if self.settings["history.enabled"] else [],
+            "update": self.updates.view(),
         }
 
     def subscribe(self, principal: Principal, kind: str) -> tuple[Subscriber, dict[str, Any]]:
@@ -2943,6 +2948,50 @@ class Receiver:
             self.settings.set(f"players.default.{media_type}", None)
         self._emit_settings()
         return {"defaults": {}}
+
+    # ================================================================================================
+    # updates (CONTRACT section 12): the host's updater does the work; see updates.py
+    # ================================================================================================
+
+    def busy_reason(self) -> str | None:
+        """What an update would interrupt now: ``playing``, ``mirroring``, ``transfer`` or None."""
+        if self.mirror is not None:
+            return "mirroring"
+        if self.now is not None and self.now.get("status") in ACTIVE_STATUSES:
+            return "playing"
+        if self.photos is not None and self.photos.get("playing"):
+            return "playing"
+        if any(t["info"]["state"] in ("receiving", "validating") for t in self.transfers.values()):
+            return "transfer"
+        return None
+
+    def update_status(self) -> dict[str, Any]:
+        return {"busy": self.busy_reason(), "update": self.updates.view()}
+
+    def update_request(self, force: bool) -> dict[str, Any]:
+        """Ask the host's updater to run now. While something would be interrupted the TV app must
+        ask the person first and then send ``force``."""
+        if not self.updates.available:
+            raise ApiError("unavailable", "Updates are not set up on this TV")
+        busy = self.busy_reason()
+        if busy is not None and not force:
+            raise ApiError("conflict", f"An update now would stop what is {busy}")
+        if force or not self.updates.running:
+            self.updates.request(force)
+            LOG.info("Update requested%s", " (stopping what plays)" if busy else "")
+        self._emit_update()
+        return self.updates.view()
+
+    def _emit_update(self) -> None:
+        self.updates.refresh()
+        view = self.updates.view()
+        self._emit("update", lambda v: view, owner_only=True)
+
+    async def _watch_updates(self) -> None:
+        while True:
+            await asyncio.sleep(self.update_poll)
+            if self.updates.refresh():
+                self._emit_update()
 
     def _emit_settings(self) -> None:
         values = self.settings.all()

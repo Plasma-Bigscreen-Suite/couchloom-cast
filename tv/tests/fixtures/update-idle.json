@@ -1,0 +1,27 @@
+{
+  "_comment": "Sample data for TV app screenshots and tests only. Nothing plays; the last night's update failed to reach GitHub.",
+  "extends": "household-owner",
+  "now_playing": null,
+  "photos": null,
+  "mirror": null,
+  "transfers": [],
+  "update": {
+    "available": true,
+    "version": "0.1.0",
+    "install": "user",
+    "phase": "idle",
+    "phase_at": "2026-12-21T03:12:40Z",
+    "latest": null,
+    "checked_at": null,
+    "requested_at": null,
+    "last": {
+      "outcome": "failed",
+      "reason": "offline",
+      "detail": "GitHub unreachable (URLError)",
+      "from": "0.1.0",
+      "to": null,
+      "trigger": "timer",
+      "at": "2026-12-21T03:12:40Z"
+    }
+  }
+}

@@ -267,3 +267,33 @@ def test_the_command_line_inside_the_flatpak(home, capsys, monkeypatch):
     out = capsys.readouterr().out
     assert out.startswith("ok    Checking inside the Flatpak\nfail  The receiver is not running\n")
     assert not home.log.exists()  # systemd is not asked from inside
+
+
+def test_updates_the_units_the_setting_and_the_last_run(places, monkeypatch):
+    # nothing set up yet: the timer and the path unit are off and the updater never ran
+    assert levels(doctor.check_updates(places=places)) == [
+        ("warn", "Nightly updates are off (disabled)"),
+        ("warn", "Update now on the TV will not start the updater"),
+        ("warn", "The updater has not run on this TV"),
+    ]
+    monkeypatch.setenv("STUB_ENABLED", "enabled")
+    (places.data / "update").mkdir(parents=True)
+    state = places.data / "update/state.json"
+    state.write_text(json.dumps({"version": "0.4.0", "last": {"outcome": "up_to_date"}}))
+    assert levels(doctor.check_updates(places=places)) == [
+        ("ok", "Nightly updates are on (couchloom-cast-update.timer)"),
+        ("ok", "Version 0.4.0; last update check: up to date"),
+    ]
+    state.write_text(json.dumps({"last": {"outcome": "failed", "reason": "checksum", "detail": "bad file"}}))
+    places.config.mkdir(parents=True)
+    (places.config / "settings.json").write_text('{"update.auto": false}')
+    [setting, failed] = doctor.check_updates(places=places)[1:]
+    assert setting.what.startswith("Automatic updates are off in TV preferences")
+    assert failed.level == "warn" and failed.what == "The last update failed: bad file"
+    assert "journalctl --user -u couchloom-cast-update" in failed.advice
+    # inside the Flatpak systemd is not asked; the state file still is
+    state.write_text(json.dumps({"phase": "idle"}))
+    assert levels(doctor.check_updates(doctor.SANDBOX, places)) == [
+        ("ok", "Automatic updates are off in TV preferences; Update now still works"),
+        ("ok", "Version ?; last update check: not checked yet"),
+    ]
