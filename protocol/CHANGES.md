@@ -18,6 +18,9 @@ new route does too. CONTRACT section 5 ("Routing and progress"), 8 and 10 ("Mirr
 - Fixtures `responses/mirror-started.json`, `mirror-stats.json`, `mirror-stats-connecting.json`, and a new folder `fixtures/requests/` with the two bodies of `POST /mirror` a phone may send (`mirror-start.json` to an older receiver, `mirror-start-sound.json`).
 - `MirrorReceiver.start` gains keywords `audio`, `profile`; new optional port `MirrorDetails` (`capabilities()`, `stats()`).
 - `mirror_signal_out.problem` may also end a live mirror (`internal`: the TV's window failed twice); its shape is unchanged.
+- Snapshot `mirror.window` (int; `MirrorState.window`): 0, then one more for every picture window that shows its first picture, with a `mirror` event. Why: a new window takes the keyboard, and the TV app must take it back.
+- UI socket `mirror.stop` accepts `restore_focus` (bool, default true) [`mirror_stop`]. Why: after Home the previous app must not come back over the home screen. The same for an AirPlay session.
+- No wire change: while a `mirror` surface is open the integrations hold off the screen saver and stop Couchloom Ambient (`integrations/README.md`).
 
 **Routing and progress**
 

@@ -91,7 +91,7 @@ All wait for audio.
 | F05 | The same, ended with Home | the home screen, not the app from before; the phone says that mirroring ended | manual, needs hardware |
 | F06 | A Plasma Glance notice while mirroring, then open its panel and close it | the notice takes no keys; the panel has the keys while it is open, and mirroring has them again after it | manual, needs hardware |
 | F07 | Meta (the home overlay) and the power menu while mirroring, each closed again | as the panel in F06; none of them ends the mirror | manual, needs hardware |
-| F08 | Mirror for longer than Plasma Ambient's idle time without a key; then start a mirror while Ambient shows | Ambient does not start; the mirror is on the screen, not behind Ambient | manual, needs hardware |
+| F08 | Mirror for longer than Plasma Ambient's idle time without a key; then start a mirror while Ambient shows | Ambient does not start; the mirror is on the screen, not behind Ambient. Known: Ambient may come back at its next change of input, until its `stop` also clears the idle state (a change in plasma-ambient) | manual, needs hardware |
 | F09 | `systemctl --user restart couchloom-castd` while mirroring | the mirror goes from the TV within 3 s, the remote works in what was behind it, and the phone says that mirroring ended | manual, needs hardware |
 | F10 | An iPhone over AirPlay: its screen, a video from an app, then Back, Home and Stop | the picture is not covered; the same keys, without Connection details; "Stop video" for a video | manual, needs hardware |
 

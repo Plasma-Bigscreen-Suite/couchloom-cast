@@ -616,10 +616,17 @@ class FakeMirrorReceiver:
         height: int | None = None,
         audio: str = "off",
         stalled: bool = False,
+        window: int = 1,
     ) -> None:
         """Report a state through ``subscribe`` (the other path is ``send_signal({"state": ...})``)."""
         snapshot = SimpleNamespace(
-            mirror_id=mirror_id, state=state, width=width, height=height, audio=audio, stalled=stalled
+            mirror_id=mirror_id,
+            state=state,
+            width=width,
+            height=height,
+            audio=audio,
+            stalled=stalled,
+            window=window,
         )
         for listener in list(self.listeners):
             listener(snapshot)

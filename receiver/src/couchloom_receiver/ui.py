@@ -257,7 +257,11 @@ class UiServer:
             },
             "photos.control": photos,
             **{f"photos.{a}": photos for a in ("next", "previous", "goto", "play", "pause", "options")},
-            "mirror.stop": lambda s, d: r.mirror_stop(p(s), d.get("mirror_id")),
+            "mirror.stop": lambda s, d: r.mirror_stop(
+                p(s),
+                schemas.validate("mirror_stop", d).get("mirror_id"),
+                restore_focus=d.get("restore_focus", True),
+            ),
             "mirror.stats": lambda s, d: r.mirror_stats(p(s), d.get("mirror_id")),
             "airplay.close_pin": sync(lambda s, d: r.airplay.close_pin(_arg(d, "pin_id"))),
             "recovery.choose": sync(

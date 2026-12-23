@@ -365,10 +365,10 @@ class AirPlay:
             self._emit_mirror()
             self.rx._close_surface("mirror", mirror["mirror_id"], restore_focus=restore_focus)
 
-    def _finish(self) -> None:
+    def _finish(self, *, restore_focus: bool = True) -> None:
         """The phone left: what it interrupted goes on."""
         current = self.item
-        self._forget()
+        self._forget(restore_focus=restore_focus)
         if current is not None and self.rx.now is current:
             self.rx._finish_current("ended", None)
 
@@ -387,10 +387,10 @@ class AirPlay:
         self._detach({"code": "interrupted", "message": "Ended for another cast"})
         self._drop(session)
 
-    def stop(self) -> None:
-        """Stop mirroring (T12, the phone app): back to what was there."""
+    def stop(self, *, restore_focus: bool = True) -> None:
+        """Stop mirroring (T12, the phone app): back to what was there, or (Home) the home screen."""
         session = self.state.session if self.state else None
-        self._finish()
+        self._finish(restore_focus=restore_focus)
         self._drop(session)
 
     async def control(self, action: str, value: Any, item_key: str | None) -> ControlResult:

@@ -23,6 +23,7 @@ from couchloom_integrations.home_assistant import (
 )
 from couchloom_integrations.receiver_client import ReceiverError
 from couchloom_integrations.remote import RemoteRoomControl
+from couchloom_integrations.screensaver import ScreenSaver
 from couchloom_integrations.settings import HomeAssistantSettings
 
 FIXTURE = Path(__file__).resolve().parents[3] / "protocol" / "fixtures" / "household.json"
@@ -192,6 +193,13 @@ async def test_surfaces_without_a_session_bus():
     await surfaces.closed(ticket)
     assert ticket.closed
     await surfaces.close_all()
+
+
+async def test_the_screen_saver_without_a_session_bus():
+    saver = ScreenSaver(SessionBus(None))
+    assert await saver.hold_off() is None
+    await saver.release(None)
+    await saver.release("/request/of/a/bus/that/went")
 
 
 async def test_glance_without_a_session_bus():

@@ -440,6 +440,9 @@ INTEGRATION_SUBMIT = Obj(  # added 2026-12-21: local UI socket, Home Assistant t
 SETTINGS_PUT = Obj({"key": Str(enum=C.DEVICE_SETTINGS), "value": Maybe(Str(255, 1))})
 UI_COMMAND = Obj({"id": OneOf(Str(64, 1), Int()), "command": Str(64, 1, r"[a-z_]+(\.[a-z_]+)*")}, extra=True)
 
+# added 2026-12-23: the UI socket's `mirror.stop`; `restore_focus` false leaves the home screen in front
+MIRROR_STOP = Obj({}, {"mirror_id": Maybe(ID), "restore_focus": Bool()}, extra=True)
+
 # -- responses ----------------------------------------------------------------------------------------
 
 MIRROR_CAPABILITIES = Obj(  # added 2026-12-23
@@ -624,6 +627,7 @@ MIRROR = Obj(
         "audio": Str(enum=C.MIRROR_AUDIO),  # added 2026-12-23
         "stalled": Bool(),  # added 2026-12-23
         "content": Str(enum=("screen", "video")),  # added 2026-12-23: AirPlay only
+        "window": Int(0),  # added 2026-12-23
     },
     extra=True,
 )
@@ -1028,6 +1032,7 @@ REQUESTS: dict[str, Schema] = {
     "session_private": SESSION_PRIVATE,
     "players_default": PLAYERS_DEFAULT,
     "ui_command": UI_COMMAND,
+    "mirror_stop": MIRROR_STOP,
     "integration_submit": INTEGRATION_SUBMIT,
     "update_request": UPDATE_REQUEST,
     "settings_put": SETTINGS_PUT,

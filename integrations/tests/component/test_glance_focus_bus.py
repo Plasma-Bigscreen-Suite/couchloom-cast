@@ -8,7 +8,7 @@ from couchloom_integrations.focus import SurfaceCoordinator, with_surface
 from couchloom_integrations.glance import KEY, GlanceToasts
 from couchloom_integrations.home_assistant import CastCore, CastService
 from couchloom_integrations.settings import HomeAssistantSettings
-from couchloom_integrations.testing import FakeBridge, FakeGlance
+from couchloom_integrations.testing import FakeAmbient, FakeBridge, FakeGlance, FakePortal
 from couchloom_integrations.testing.fakes import connect
 
 
@@ -189,3 +189,48 @@ async def test_close_all_ends_every_guard_without_moving_the_focus(private_bus):
     await surfaces.close_all()  # nothing open any more
     assert len(bridge.log) == 4
     bridge.stop()
+
+
+async def test_a_mirror_ends_ambient_and_holds_the_screen_saver_off_until_it_closes(private_bus):
+    log = []
+    ambient = await FakeAmbient(log).start(private_bus.address)
+    portal = await FakePortal(log).start(private_bus.address)
+    bridge = await FakeBridge(active_app="stremio").start(private_bus.address)
+    surfaces = await coordinator(private_bus)
+    ticket = await surfaces.opening("mirror")
+    await ticket.awake
+    assert log == ["inhibit", "stop"] and not ambient.showing  # held first, so it cannot come back
+    assert list(portal.held.values()) == [8]
+    await surfaces.closed(ticket, restore_focus=False)
+    assert log == ["inhibit", "stop", "release"] and portal.held == {}
+    assert [entry[0] for entry in bridge.log] == ["Guard", "End"]
+    for fake in (ambient, portal, bridge):
+        fake.stop()
+
+
+async def test_other_surfaces_leave_the_screen_saver_alone(private_bus):
+    ambient = await FakeAmbient().start(private_bus.address)
+    portal = await FakePortal().start(private_bus.address)
+    surfaces = await coordinator(private_bus)
+    await surfaces.closed(await surfaces.opening("pairing_request"))
+    assert ambient.showing and ambient.log == portal.log == []
+    ambient.stop()
+    portal.stop()
+
+
+async def test_a_mirror_without_a_bridge_lets_go_at_shutdown(private_bus):
+    portal = await FakePortal().start(private_bus.address)
+    surfaces = await coordinator(private_bus)
+    ticket = await surfaces.opening("mirror")
+    await surfaces.close_all()  # also while the inhibition is still being asked for
+    assert portal.log == ["inhibit", "release"] and ticket.closed
+    portal.stop()
+
+
+async def test_a_mirror_without_portal_and_ambient_opens_all_the_same(private_bus, caplog):
+    caplog.set_level("INFO", "couchloom_integrations.screensaver")
+    surfaces = await coordinator(private_bus)
+    ticket = await surfaces.opening("mirror")
+    assert await ticket.awake is None
+    assert "does not hold the screen saver off" in caplog.text and "could not be asked" in caplog.text
+    await surfaces.closed(ticket)

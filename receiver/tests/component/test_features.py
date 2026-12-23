@@ -774,6 +774,11 @@ async def test_mirrored_sound_is_agreed_and_followed(rx):
     mirror.publish(started["mirror_id"], "live", 1080, 2400, "playing", stalled=True)
     await settle(rx)
     assert rx.snapshot(rx.owner())["mirror"]["stalled"] is True  # the TV says so on the picture
+    sub, _ = rx.subscribe(rx.owner(), "ui")
+    mirror.publish(started["mirror_id"], "live", 1080, 2400, "playing", window=2)
+    await settle(rx)
+    event = sub.queue.get_nowait()  # the TV app takes the keyboard back from the new window
+    assert event["event"] == "mirror" and event["data"]["window"] == 2
     await rx.mirror_stop(alex)
     # A phone of today's release sends the command alone; a TV without sound says so at once.
     old = await rx.mirror_start(alex, {"command_id": uuid.uuid4().hex})

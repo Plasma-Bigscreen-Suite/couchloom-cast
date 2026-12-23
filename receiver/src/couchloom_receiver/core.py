@@ -157,7 +157,7 @@ def _problem_dict(problem: Problem | None) -> dict[str, Any] | None:
     return {"code": problem.code, "message": problem.message, "alternatives": list(problem.alternatives)}
 
 
-_MIRROR_KEYS = ("state", "width", "height", "audio", "stalled")  # what a mirror receiver reports
+_MIRROR_KEYS = ("state", "width", "height", "audio", "stalled", "window")  # what a mirror receiver reports
 
 
 class Receiver:
@@ -3071,6 +3071,7 @@ class Receiver:
             "height": None,
             "audio": "off",
             "stalled": False,
+            "window": 0,
             "started_at": iso(self.clock.time()),
             "command_id": body["command_id"],
         }
@@ -3137,16 +3138,19 @@ class Receiver:
                     "unavailable", "The TV took too long to handle the phone's video link"
                 ) from None
 
-    async def mirror_stop(self, p: Principal, mirror_id: str | None = None) -> dict[str, Any]:
+    async def mirror_stop(
+        self, p: Principal, mirror_id: str | None = None, *, restore_focus: bool = True
+    ) -> dict[str, Any]:
+        """``restore_focus=False``: the person went to the home screen, so no app is brought back."""
         p.require_role("owner", "device")
         if self.mirror is None or (mirror_id and self.mirror["mirror_id"] != mirror_id):
             raise ApiError("not_found", "No such mirroring session")
         if self.mirror["kind"] == "airplay":  # like Stop on what plays: its phone is not paired
-            self.airplay.stop()
+            self.airplay.stop(restore_focus=restore_focus)
             return {"ok": True}
         if not (p.is_owner or self.mirror["sender_key"] == p.key):
             raise ApiError("forbidden", "Only the sender or the TV can stop mirroring")
-        await self._stop_mirror()
+        await self._stop_mirror(restore_focus=restore_focus)
         return {"ok": True}
 
     async def mirror_stats(self, p: Principal, mirror_id: str | None) -> dict[str, Any]:
@@ -3178,9 +3182,10 @@ class Receiver:
         if (audio := getattr(state, "audio", None)) in MIRROR_AUDIO:
             message["audio"] = audio
         message["stalled"] = bool(getattr(state, "stalled", False))
+        message["window"] = int(getattr(state, "window", 0))
         self._spawn(self._mirror_state(str(getattr(state, "mirror_id", "")), message))
 
-    async def _stop_mirror(self) -> None:
+    async def _stop_mirror(self, *, restore_focus: bool = True) -> None:
         mirror, self.mirror = self.mirror, None
         if mirror is None:
             return
@@ -3189,7 +3194,7 @@ class Receiver:
             await self._quiet(receiver.stop(mirror["mirror_id"]))
         LOG.info("Mirroring %s stopped", mirror["mirror_id"])
         self._emit("mirror", lambda v: None)
-        self._close_surface("mirror", mirror["mirror_id"])
+        self._close_surface("mirror", mirror["mirror_id"], restore_focus=restore_focus)
 
     # ================================================================================================
     # history (opt-in, refs only)

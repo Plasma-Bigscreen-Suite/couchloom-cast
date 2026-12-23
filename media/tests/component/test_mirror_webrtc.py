@@ -498,10 +498,13 @@ async def test_a_window_that_dies_is_replaced_once(need, caplog):
     receiver.subscribe(states.append)
     phone, _reply, answers, _offer = await connect_phone(receiver, "m1", VideoStreamTrack(), need)
     await until_state(receiver, lambda: receiver.state("m1").state == "live")
+    assert receiver.state("m1").window == 1
     windows.made[0].broken = True
     async with asyncio.timeout(5):
-        while len(windows.made) < 2 or not windows.made[1].shown:
+        while receiver.state("m1").window < 2:
             await asyncio.sleep(0.01)
+    assert windows.made[1].shown  # told only once the new window is on the screen
+    assert [state.window for state in states if state.window != 1] == [2]  # one event, for the TV app
     assert windows.made[0].closed and receiver.state("m1").state == "live"
     assert (await receiver.stats("m1"))["video"]["renderer"]["restarts"] == 1
     windows.made[1].open.clear()  # this one hangs instead

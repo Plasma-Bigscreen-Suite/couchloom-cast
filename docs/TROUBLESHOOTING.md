@@ -113,7 +113,9 @@ The mirror has the remote's keys until it ends, so nothing behind it moves:
   on when the phone is back.
 - If the receiver stops or restarts, the mirror's controls go away after 3 seconds and the remote works in
   what is behind them.
-- The TV does not count as idle while the picture's window is open, so the screen saver stays away.
+- The screen saver stays away while a phone is mirrored, and one that shows when it starts is ended. If
+  Couchloom Ambient comes back over the mirror at the next change of input, that is known: its `stop` does
+  not clear that the TV was idle yet. Press a key on the remote before mirroring until Ambient has that fix.
 - The whole phone screen is always shown, black around it where the shapes differ. There is no Fill or Zoom
   on purpose: they would cut off parts of the phone's screen.
 

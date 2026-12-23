@@ -22,6 +22,8 @@ REMOTE = ("org.bigscreen.Remote", "/org/bigscreen/Remote")
 BRIDGE = ("org.bigscreen.Bridge", "/org/bigscreen/Bridge")
 GLANCE = ("org.bigscreen.Glance", "/org/bigscreen/Glance")
 CAST = ("org.bigscreen.Cast", "/org/bigscreen/Cast")
+AMBIENT = ("org.bigscreen.Ambient", "/org/bigscreen/Ambient")
+PORTAL = ("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop")
 NAV_KEYS = ["up", "down", "left", "right", "ok", "back", "home"]
 
 
@@ -400,6 +402,92 @@ class FakeBridge:
         if answer.get("ok"):
             self.components["cast"] = answer["result"]
         return self.components.get("cast")
+
+    def stop(self) -> None:
+        if self.bus is not None:
+            self.bus.disconnect()
+            self.bus = None
+
+
+# Couchloom Ambient and the desktop portal's idle inhibition
+
+
+class _Ambient(ServiceInterface):
+    def __init__(self, ambient: "FakeAmbient") -> None:
+        super().__init__(AMBIENT[0])
+        self.ambient = ambient
+
+    @method()
+    def Execute(self, request: "s") -> "s":
+        data = json.loads(request)
+        self.ambient.log.append(data["command"])
+        if data["command"] == "stop":
+            self.ambient.showing = False
+        return json.dumps({"id": data["id"], "ok": True, "result": {}})
+
+
+class FakeAmbient:
+    """Shows from the start; ``stop`` ends it. ``log`` may be shared, to see an order."""
+
+    def __init__(self, log: list[str] | None = None) -> None:
+        self.showing = True
+        self.log = [] if log is None else log
+        self.bus: MessageBus | None = None
+
+    async def start(self, address: str) -> "FakeAmbient":
+        self.bus = await connect(address)
+        self.bus.export(AMBIENT[1], _Ambient(self))
+        await _own(self.bus, AMBIENT[0])
+        return self
+
+    def stop(self) -> None:
+        if self.bus is not None:
+            self.bus.disconnect()
+            self.bus = None
+
+
+class _PortalRequest(ServiceInterface):
+    def __init__(self, portal: "FakePortal", handle: str) -> None:
+        super().__init__("org.freedesktop.portal.Request")
+        self.portal = portal
+        self.handle = handle
+
+    @method()
+    def Close(self):
+        self.portal.held.pop(self.handle)
+        self.portal.log.append("release")
+
+
+class _PortalInhibit(ServiceInterface):
+    def __init__(self, portal: "FakePortal") -> None:
+        super().__init__("org.freedesktop.portal.Inhibit")
+        self.portal = portal
+
+    @method()
+    def Inhibit(self, window: "s", flags: "u", options: "a{sv}") -> "o":
+        assert self.portal.bus is not None
+        self.portal.counter += 1
+        handle = f"{PORTAL[1]}/request/fake/t{self.portal.counter}"
+        self.portal.held[handle] = flags
+        self.portal.log.append("inhibit")
+        self.portal.bus.export(handle, _PortalRequest(self.portal, handle))
+        return handle
+
+
+class FakePortal:
+    """``held``: the flags of every inhibition that was not closed, by its request handle."""
+
+    def __init__(self, log: list[str] | None = None) -> None:
+        self.held: dict[str, int] = {}
+        self.log = [] if log is None else log
+        self.counter = 0
+        self.bus: MessageBus | None = None
+
+    async def start(self, address: str) -> "FakePortal":
+        self.bus = await connect(address)
+        self.bus.export(PORTAL[1], _PortalInhibit(self))
+        await _own(self.bus, PORTAL[0])
+        return self
 
     def stop(self) -> None:
         if self.bus is not None:
