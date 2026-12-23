@@ -205,6 +205,10 @@ async def test_landscape_phone_screen_reaches_the_tv_and_follows_rotation(world,
             lambda: next((b for b in phone.mirror_blocks if b and b.get("state") == "live"), None), 5
         )
         assert live["width"] > live["height"]
+        # Not only whole pictures: thirty a second are sent, and that is what is shown.
+        before = sum(p["frames"] for p in screen.pictures(tv_screen))
+        await asyncio.sleep(3)
+        assert sum(p["frames"] for p in screen.pictures(tv_screen)) - before > 60
         assert next(s for s in phone.sent if "sdp" in s)["sdp"]["type"] == "offer"
         assert {"candidate": None} in phone.sent
         assert len([m for m in phone.received if "sdp" in m]) == 1

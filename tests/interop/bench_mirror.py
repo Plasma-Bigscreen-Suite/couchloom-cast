@@ -107,6 +107,7 @@ def options() -> argparse.Namespace:
     parser.add_argument("--stall", default="", help="seconds:duration: freeze the window")
     parser.add_argument("--loss", type=float, default=0, help="percent")
     parser.add_argument("--kbps", type=float, default=0, help="link capacity, 300 ms queue")
+    parser.add_argument("--dip", default="", help="seconds:duration:kbps: a link that is bad for a while")
     parser.add_argument("--burst", type=float, default=0, help="deliver every so many ms, as Wi-Fi may")
     parser.add_argument("--progress", action="store_true")
     parser.add_argument("--log", action="store_true")
@@ -116,6 +117,8 @@ def options() -> argparse.Namespace:
 def impair(o: argparse.Namespace) -> None:
     deliver = ice.StunProtocol.datagram_received
     free = 0.0
+    dip = tuple(map(float, o.dip.split(":"))) if o.dip else None
+    began = time.monotonic()
 
     def received(self, data, addr):
         nonlocal free
@@ -123,16 +126,19 @@ def impair(o: argparse.Namespace) -> None:
         now = at = loop.time()
         if random.random() * 100 < o.loss:
             return
-        if o.kbps:
+        kbps = o.kbps
+        if dip and dip[0] <= now - began < dip[0] + dip[1]:
+            kbps = dip[2]
+        if kbps:
             at = max(now, free)
             if at - now > 0.3:
                 return
-            free = at = at + len(data) * 8 / (o.kbps * 1000)
+            free = at = at + len(data) * 8 / (kbps * 1000)
         if o.burst:
             at = max(at, (int(now * 1000 / o.burst) + 1) * o.burst / 1000)
         loop.call_at(at, deliver, self, data, addr)
 
-    if o.loss or o.kbps or o.burst:
+    if o.loss or o.kbps or o.burst or dip:
         ice.StunProtocol.datagram_received = received
 
 
@@ -314,6 +320,9 @@ async def run(o: argparse.Namespace) -> dict:
         "shown": len(taken),
         "skipped": session.slot.dropped,
         "gap_ms_p50_p95_max": spread(gaps),
+        "shown_each_second": [
+            sum(int(at - start) == second for at, _ in taken) for second in range(int(o.seconds))
+        ],
         "gaps_over_500ms": sum(gap > 0.5 for gap in gaps),
         "size_change_gap_ms": [round(gap * 1000) for gap in turned],
         "windows_opened": len(taps),
