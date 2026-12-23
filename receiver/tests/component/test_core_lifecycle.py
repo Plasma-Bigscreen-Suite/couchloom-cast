@@ -169,6 +169,39 @@ async def test_a_failing_publisher_does_not_stop_the_others(rx, caplog):
     assert "A state publisher failed: ConnectionError" in caplog.text
 
 
+async def test_a_slow_publisher_does_not_let_a_newer_snapshot_overtake_an_older_one(rx):
+    class SlowOnce:
+        def __init__(self):
+            self.entered, self.release, self.seen = asyncio.Event(), asyncio.Event(), []
+
+        async def publish(self, snapshot):
+            self.seen.append(id(snapshot))
+            if len(self.seen) == 1:
+                self.entered.set()
+                await self.release.wait()
+
+    class Recorder:
+        def __init__(self):
+            self.seen = []
+
+        async def publish(self, snapshot):
+            self.seen.append(id(snapshot))
+
+    slow, recorder = SlowOnce(), Recorder()
+    rx.registry.publishers.insert(0, slow)
+    rx.registry.add_publisher(recorder)
+    rx.pairing_offer()
+    await asyncio.wait_for(slow.entered.wait(), 5)
+    rx.pairing_cancel_offer()
+    await asyncio.sleep(0.5)  # the second round is due while the first is still held
+    slow.release.set()
+    for _ in range(100):
+        if len(recorder.seen) == 2:
+            break
+        await asyncio.sleep(0.05)
+    assert len(recorder.seen) == 2 and recorder.seen == slow.seen
+
+
 async def test_tv_app_leaving_with_three_surfaces_gives_the_focus_back_once(rx):
     coordinator = FakeCoordinator()
     rx.registry.set_surface_coordinator(coordinator)
