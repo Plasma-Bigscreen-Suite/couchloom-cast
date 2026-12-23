@@ -27,7 +27,9 @@ brief), `protocol/CONTRACT.md` (the shared contract), `protocol/CHANGES.md` and 
   files), never a bare `pip install <name>` or a `>=` range at install time. New releases arrive
   only through Dependabot, after its 7-day cooldown. The one exception is yt-dlp
   (`packaging/yt-dlp/requirements.txt`, its own hashed lock): checked daily, no cooldown, because
-  Twitch and Vimeo change and an older release stops finding their streams.
+  Twitch and Vimeo change and an older release stops finding their streams. UxPlay, pinned in the
+  Flatpak's manifest, which Dependabot cannot read, gets its pull requests from
+  `uxplay-update.yml` (daily, the same cooldown, never auto-merged).
 - Reporting stays read-only: report jobs read and comment, they never change the repository.
 - The required check is `report / CI passed`; keep the job id `report` in `ci.yml`. It gates
   100% combined line coverage (`gates: combined=100`).
