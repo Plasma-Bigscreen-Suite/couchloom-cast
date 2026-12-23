@@ -2,7 +2,7 @@
 """Turn the Flatpak's hashed lock into flatpak-builder sources, so the build installs exactly the
 locked files and never resolves or downloads anything itself.
 
-    python3 pydeps.py [--lock requirements.txt] [--out python-deps.json]
+    python3 pydeps.py [--lock requirements.txt --lock ../yt-dlp/requirements.txt] [--out python-deps.json]
 
 For each pinned package and each architecture the Flatpak is built for, it picks the file that
 pip would install on the runtime (CPython 3.13, glibc 2.42): a wheel for that architecture, a
@@ -10,7 +10,9 @@ pure-Python wheel, or else the source archive. Only files whose sha256 is in the
 considered, so PyPI cannot hand over anything the lock did not pin. A file used on every
 architecture is listed once; the others carry ``only-arches``. The lock itself is a source too:
 the module installs with ``pip --require-hashes -r requirements.txt --no-index`` from these
-files, so pip checks every hash once more inside the build.
+files, so pip checks every hash once more inside the build. By default it reads two locks: this
+folder's ``requirements.txt`` and ``packaging/yt-dlp/requirements.txt`` (yt-dlp, which Dependabot
+updates daily); a package pinned in both is refused.
 
 Needs the ``packaging`` library (in the CI lock) and PyPI's JSON API (file URLs are not in the
 lock). The output is generated at build time (packaging/flatpak/build.sh) and not committed, so a
@@ -21,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import time
 import urllib.error
@@ -34,6 +37,7 @@ from packaging.tags import Tag
 from packaging.utils import canonicalize_name, parse_wheel_filename
 
 HERE = Path(__file__).resolve().parent
+LOCKS = (HERE / "requirements.txt", HERE.parent / "yt-dlp" / "requirements.txt")
 ARCHES = ("x86_64", "aarch64")
 PYTHON = (3, 13)
 GLIBC = (2, 42)
@@ -173,29 +177,40 @@ def fetch_json(url: str, get: Fetch = _get_json, sleep=time.sleep, attempts: int
     raise ValueError("attempts must be at least 1")
 
 
-def module(lock: Path, fetch: Fetch = fetch_json) -> dict:
-    """The flatpak-builder module that installs the lock's packages."""
-    pins = parse_lock(lock.read_text(encoding="utf-8"))
+def module(locks: list[Path], fetch: Fetch = fetch_json, base: Path | None = None) -> dict:
+    """The flatpak-builder module that installs the locks' packages. ``base`` is the folder of the
+    module file (the locks' paths are written relative to it): the first lock's by default."""
+    base = base or locks[0].parent
     entries: list[dict] = []
-    for pin in pins:
-        files = fetch(f"https://pypi.org/pypi/{pin.name}/{pin.version}/json")["urls"]
-        entries.extend(sources(pin, files))
-    entries.append({"type": "file", "path": lock.name})
+    names: list[str] = []
+    seen: set[str] = set()
+    for index, lock in enumerate(locks):
+        for pin in parse_lock(lock.read_text(encoding="utf-8")):
+            if pin.name in seen:
+                raise ValueError(f"{pin.name} is pinned in more than one lock")
+            seen.add(pin.name)
+            files = fetch(f"https://pypi.org/pypi/{pin.name}/{pin.version}/json")["urls"]
+            entries.extend(sources(pin, files))
+        name = lock.name if index == 0 else f"lock{index}-{lock.name}"
+        source = {"type": "file", "path": os.path.relpath(lock, base)}
+        entries.append(source if index == 0 else {**source, "dest-filename": name})
+        names.append(name)
     install = (
         'pip3 install --no-index --find-links="file://${PWD}" --require-hashes --no-build-isolation'
-        f" --prefix=${{FLATPAK_DEST}} -r {lock.name}"
+        " --prefix=${FLATPAK_DEST} " + " ".join(f"-r {n}" for n in names)
     )
     return {"name": "python-deps", "buildsystem": "simple", "build-commands": [install], "sources": entries}
 
 
 def main(argv: list[str] | None = None, fetch: Fetch = fetch_json) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--lock", type=Path, default=HERE / "requirements.txt")
+    parser.add_argument("--lock", type=Path, action="append", help="repeatable (default: both locks)")
     parser.add_argument("--out", type=Path, default=HERE / "python-deps.json")
     args = parser.parse_args(argv)
-    result = module(args.lock, fetch)
+    locks = args.lock or list(LOCKS)
+    result = module(locks, fetch, args.out.resolve().parent)
     args.out.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
-    print(f"{args.out}: {len(result['sources']) - 1} files for {', '.join(ARCHES)}")
+    print(f"{args.out}: {len(result['sources']) - len(locks)} files for {', '.join(ARCHES)}")
     return 0
 
 

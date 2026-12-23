@@ -1,11 +1,17 @@
-"""Twitch and Vimeo links: the page (or Vimeo's own player) in the TV's browser.
+"""Twitch and Vimeo links: their stream in the video player, else the page in the TV's browser.
 
-Neither has an app on the television, VacuumTube plays YouTube only, and the video player runs
-with ``--ytdl=no`` (no stream extraction). So a link plays only what is honestly there:
+Neither has an app on the television and VacuumTube plays YouTube only. The video player itself
+runs with ``--ytdl=no``; the stream is found here instead, by yt-dlp restricted to these two
+sites (``site_streams``):
 
-1. a public stream the page itself declares (OpenGraph/Twitter player stream) that passes the web
-   resolver's checks (public hosts, the first bytes are media, no DRM) → the video player;
-2. otherwise the page in the TV's browser, playback not verified: for Vimeo its embeddable player
+1. the stream yt-dlp finds for the link, checked like any shared media address → a ``stream``
+   for the video player whose ``ref.url`` is the page (``SiteLink.page``), never the signed
+   stream address: the stream is found again when the item is opened (``open_stream``);
+2. when yt-dlp is not installed or finds nothing (offline channel, sign-in, a site change, a
+   timeout, a stream that fails the checks), exactly what happens without it, with the reason as
+   a note: a public stream the page itself declares (OpenGraph/Twitter player stream) that passes
+   the web resolver's checks → the video player;
+3. otherwise the page in the TV's browser, playback not verified: for Vimeo its embeddable player
    (``player.vimeo.com/video/<id>``, with ``h=`` kept for unlisted videos), for Twitch the
    channel, video or clip page. Title and artwork come from Vimeo's public oEmbed and the pages'
    OpenGraph tags.
@@ -23,6 +29,7 @@ from urllib.parse import parse_qs, quote, urlsplit
 
 from couchloom_protocol.ports import Candidate, Media, Problem, Resolution, SafeFetcher
 
+from .site_streams import SiteStreams, Stream
 from .web import WebResolver
 
 TWITCH_RESERVED = {
@@ -99,9 +106,10 @@ class VideoSiteResolver:
     id = "video_sites"
     priority = 55  # before films, after YouTube (no shared hosts)
 
-    def __init__(self, fetcher: SafeFetcher, web: WebResolver):
+    def __init__(self, fetcher: SafeFetcher, web: WebResolver, streams: SiteStreams | None = None):
         self.fetcher = fetcher
         self.web = web
+        self.streams = streams
 
     def claims(self, url: str) -> bool:
         try:
@@ -116,6 +124,35 @@ class VideoSiteResolver:
             return Resolution(problem=Problem("invalid_url", str(exc)))
         if link is None:
             return Resolution(problem=Problem("invalid_url", "This is not a Twitch or Vimeo link"))
+        reason = None
+        if self.streams is not None and self.streams.available():
+            found = await self.streams.find(link)
+            if isinstance(found, Stream):
+                return Resolution(candidates=(_direct(link, found),))
+            reason = found.message
+        page = await self._page(url, link, room)
+        if reason is None or not page.candidates or page.candidates[0].media.type != "webpage":
+            return page
+        first = page.candidates[0]
+        return Resolution(candidates=(replace(first, notes=(reason, *first.notes)),))
+
+    async def open_stream(self, url: str) -> str | Problem | None:
+        """For the video player at open time: the checked stream address of a Twitch or Vimeo
+        page, the problem, or None when ``url`` is no such page (any other stream)."""
+        try:
+            link = parse(url)
+        except ValueError:
+            return None
+        if link is None or link.page != url:
+            return None
+        if self.streams is None:
+            return Problem(
+                "player_missing", "Twitch and Vimeo links need yt-dlp, which this TV does not have"
+            )
+        found = await self.streams.stream_for(link)
+        return found.url if isinstance(found, Stream) else found.problem()
+
+    async def _page(self, url: str, link: SiteLink, room: str | None) -> Resolution:
         public = url if link.site == "twitch" else f"https://vimeo.com/{link.item_id}"
         if link.hash:
             public += f"/{link.hash}"
@@ -159,3 +196,19 @@ class VideoSiteResolver:
         if not isinstance(data, dict):
             return {}
         return {k: data[k] for k in ("title", "author_name", "thumbnail_url") if isinstance(data.get(k), str)}
+
+
+def _direct(link: SiteLink, found: Stream) -> Candidate:
+    label = "Twitch" if link.site == "twitch" else "Vimeo"
+    live = found.live
+    media = Media(
+        "stream",
+        {"url": link.page},
+        title=(found.title or label)[:300],
+        subtitle=found.uploader or ("Live channel" if live else "Clip" if link.kind == "clip" else None),
+        source=label,
+        artwork_url=found.thumbnail,
+        duration=None if live else found.duration,
+        live=live,
+    )
+    return Candidate(media, player_ids=("direct", "browser"), notes=("live",) if live else ())

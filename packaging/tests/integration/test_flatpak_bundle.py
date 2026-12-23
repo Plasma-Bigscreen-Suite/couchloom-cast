@@ -236,6 +236,17 @@ def test_the_tv_app_connects_to_the_receiver_offscreen(receiver):
     assert "Started the receiver" not in output
 
 
+def test_yt_dlp_is_inside_at_its_locked_version(installed):
+    [locked] = [
+        line.split("==")[1].split()[0]
+        for line in (PACKAGING / "yt-dlp/requirements.txt").read_text().splitlines()
+        if line.startswith("yt-dlp==")
+    ]
+    done = in_app("python3", "-m", "yt_dlp", "--version")
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == locked
+
+
 def test_the_doctor_inside_the_flatpak(receiver):
     done = in_app(
         "couchloom-cast-doctor",
@@ -252,6 +263,7 @@ def test_the_doctor_inside_the_flatpak(receiver):
     assert findings["The TV app's local socket is private"] == "ok"
     assert findings["KDE Bigscreen UI is installed"] == "ok"
     assert findings["mpv is installed (direct videos and files)"] == "ok"
+    assert any(w.startswith("yt-dlp ") and level == "ok" for w, level in findings.items()), findings
 
 
 def test_the_doctor_on_the_host_reads_the_flatpak(receiver, installed):
@@ -267,6 +279,7 @@ def test_the_doctor_on_the_host_reads_the_flatpak(receiver, installed):
     assert findings["KDE Bigscreen UI is in the Flatpak"] == "ok"
     assert findings["The running receiver is the installed version"] == "ok"
     assert findings["mpv is in the Flatpak (direct videos and files)"] == "ok"
+    assert any(w.startswith("yt-dlp ") and level == "ok" for w, level in findings.items()), findings
     assert findings["The TV app's local socket is private"] == "ok"
 
 
@@ -338,24 +351,43 @@ def test_update_now_reaches_the_host_without_any_new_permission(receiver, instal
     assert f"%h/.var/app/{APP_ID}/data/couchloom-cast/update/request" in watched
 
 
-def newer_bundle(installed, name: str) -> str:
-    """The same app as a new commit (as a newer release would be), as a bundle: the bundle imported
-    into a local repository, committed again on top of itself (``--force``: the content is the same)
-    and bundled."""
+def older_bundle(installed) -> str:
+    """A bundle that turns the installed app into an older release: the installed commit, copied out
+    of the private installation into a local repository, committed again on top of itself with an
+    older date (``--force``: the content is the same) and bundled as a delta from the installed
+    commit. Only the commit differs, so making it takes seconds, where compressing the whole app
+    into a second full bundle took six minutes."""
     repo = installed["HOME"] / "bundle-repo"
     ref = f"app/{APP_ID}/{flatpak('--default-arch').stdout.strip()}/stable"
-    out = installed["HOME"] / f"{name}.flatpak"
+    before = installed_commit()
+    out = installed["HOME"] / "older.flatpak"
     steps = [
-        ["flatpak", "build-commit-from", "--force", f"--src-ref={ref}", f"--subject={name}", str(repo), ref],
-        ["flatpak", "build-bundle", f"--runtime-repo={FLATHUB}", str(repo), str(out), APP_ID, "stable"],
+        ["ostree", "init", "--mode=bare-user-only", f"--repo={repo}"],
+        ["ostree", "pull-local", f"--repo={repo}", str(installed["FLATPAK_USER_DIR"] / "repo"), before],
+        ["ostree", "refs", f"--repo={repo}", f"--create={ref}", before],
+        [
+            "flatpak",
+            "build-commit-from",
+            "--force",
+            "--timestamp=2026-01-01T00:00:00Z",
+            f"--src-ref={ref}",
+            "--subject=older",
+            str(repo),
+            ref,
+        ],
+        [
+            "flatpak",
+            "build-bundle",
+            f"--from-commit={before}",
+            f"--runtime-repo={FLATHUB}",
+            str(repo),
+            str(out),
+            APP_ID,
+            "stable",
+        ],
     ]
-    if not repo.exists():
-        steps[:0] = [
-            ["ostree", "init", "--mode=archive-z2", f"--repo={repo}"],
-            ["flatpak", "build-import-bundle", str(repo), os.environ["COUCHLOOM_CAST_FLATPAK_BUNDLE"]],
-        ]
     for step in steps:
-        done = subprocess.run(step, capture_output=True, text=True, timeout=1800)
+        done = subprocess.run(step, capture_output=True, text=True, timeout=600)
         assert done.returncode == 0, (step, done.stdout, done.stderr)
     return str(out)
 
@@ -369,7 +401,8 @@ def installed_commit() -> str:
 
 def test_the_host_updater_reads_the_version_and_installs_a_newer_bundle(installed):
     """The updater's own commands against the real flatpak: the installed version (``--init``), and
-    its install command (FLATPAK_INSTALL) with a bundle of a newer commit of the installed app."""
+    its install command (FLATPAK_INSTALL) with the release's own full bundle over an older commit,
+    which is what an update on a TV is."""
     import couchloom_cast_update as up
 
     units = installed["HOME"] / ".config/systemd/user"
@@ -387,10 +420,13 @@ def test_the_host_updater_reads_the_version_and_installs_a_newer_bundle(installe
         (installed["HOME"] / ".var/app" / APP_ID / "data/couchloom-cast/update/state.json").read_text()
     )
     assert state["install"] == "flatpak" and state["version"] and state["version"][0].isdigit()
-    before = installed_commit()
-    done = flatpak(*up.FLATPAK_INSTALL[1:], newer_bundle(installed, "newer"), check=False)
+    release = installed_commit()
+    flatpak("install", "--user", "-y", "--noninteractive", "--bundle", older_bundle(installed))
+    assert installed_commit() != release
+    bundle = os.environ["COUCHLOOM_CAST_FLATPAK_BUNDLE"]
+    done = flatpak(*up.FLATPAK_INSTALL[1:], bundle, check=False)
     assert done.returncode == 0, done.stderr
-    assert installed_commit() != before
+    assert installed_commit() == release
     # the app still runs after the update
     assert in_app("couchloom-castd", "--version").returncode == 0
 

@@ -97,6 +97,18 @@ Stremio at the title, and you pick the stream. Nothing is played or skipped for 
 **A direct video or HLS link fails at once.** Run the doctor: mpv must be installed. Then check
 the log for the problem code.
 
+**A Twitch or Vimeo link opens in the browser instead of the video player.** The note under it
+says why: "This Twitch channel is offline", "Vimeo needs sign-in for this video", "… keeps this
+video for subscribers", "… took too long to answer", or "… could not be read; the site may have
+changed". The receiver's log has the same outcome per link (`journalctl --user -u
+couchloom-castd | grep yt-dlp`, no addresses or titles). The doctor reports the bundled yt-dlp
+(`ok  yt-dlp 2026.12.12 is bundled`; `warn  yt-dlp is not bundled` on an older install, where
+these links always open in the browser). Sites change often and an older yt-dlp stops finding
+their streams: if links that used to play now say "could not be read", update
+(`couchloom-cast-update --now`); a new yt-dlp arrives with the next release, usually within a day
+or two of its publication. A queued Twitch or Vimeo item finds its stream again when it starts,
+so a channel that went offline in the meantime fails then with the same reason.
+
 **Music says `player_missing`.** Music plays through Music Assistant. Check
 `~/.config/couchloom-cast/media/music_assistant.json` (address, token, player) on the TV in
 the connection settings. Known issue in this release: the room name the receiver sends must match a

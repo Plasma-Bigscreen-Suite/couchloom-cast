@@ -90,6 +90,7 @@ def test_the_command_line(home, capsys, monkeypatch):
     assert doctor.run(["--offline", "--native-port", "1", "--browser-port", "1"]) == 1
     out = capsys.readouterr().out
     assert out.startswith("ok    Checking the per-user install\nfail") and "→" in out
+    assert "warn  yt-dlp is not bundled: Twitch and Vimeo links open in the web browser instead" in out
     assert doctor.run(["--offline", "--json", "--native-port", "1", "--browser-port", "1"]) == 1
     assert [f["level"] for f in json.loads(capsys.readouterr().out)][:2] == ["ok", "fail"]
 

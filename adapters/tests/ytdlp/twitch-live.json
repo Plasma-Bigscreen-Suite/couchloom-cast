@@ -1,0 +1,38 @@
+{
+ "_type": "video",
+ "id": "40000000001",
+ "extractor": "twitch:stream",
+ "extractor_key": "TwitchStream",
+ "title": "AlpineLight (live) 2026-12-23 09:41",
+ "description": "Alpine Light live from the summit",
+ "uploader": "AlpineLight",
+ "uploader_id": "alpinelight",
+ "is_live": true,
+ "live_status": "is_live",
+ "thumbnail": "https://media.example/art/alpine-live.jpg",
+ "webpage_url": "https://www.twitch.tv/alpinelight",
+ "formats": [
+  {
+   "format_id": "720p60",
+   "url": "{base}/live/index.m3u8",
+   "manifest_url": "{base}/live/index.m3u8",
+   "protocol": "m3u8_native",
+   "ext": "mp4",
+   "height": 720,
+   "vcodec": "avc1.64002A",
+   "acodec": "mp4a.40.2",
+   "tbr": 2880.0
+  },
+  {
+   "format_id": "1080p60",
+   "url": "{base}/live/index.m3u8",
+   "manifest_url": "{base}/live/index.m3u8",
+   "protocol": "m3u8_native",
+   "ext": "mp4",
+   "height": 1080,
+   "vcodec": "avc1.64002A",
+   "acodec": "mp4a.40.2",
+   "tbr": 4320.0
+  }
+ ]
+}

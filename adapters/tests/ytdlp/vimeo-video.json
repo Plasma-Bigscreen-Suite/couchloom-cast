@@ -1,0 +1,43 @@
+{
+ "_type": "video",
+ "id": "76979871",
+ "extractor": "vimeo",
+ "extractor_key": "Vimeo",
+ "title": "Alpine Light",
+ "uploader": "Nature documentary",
+ "uploader_id": "naturedoc",
+ "duration": 2707,
+ "is_live": false,
+ "thumbnail": "https://media.example/art/alpine-vimeo.jpg",
+ "webpage_url": "https://vimeo.com/76979871",
+ "formats": [
+  {
+   "format_id": "dash-fastly_skyfire-video-1",
+   "url": "{base}/dash/master.json",
+   "manifest_url": "{base}/dash/master.json",
+   "protocol": "http_dash_segments",
+   "ext": "mp4",
+   "height": 1080,
+   "vcodec": "avc1",
+   "acodec": "none"
+  },
+  {
+   "format_id": "hls-fastly_skyfire-1080p",
+   "url": "{base}/show/v1.m3u8",
+   "manifest_url": "{base}/show/master.m3u8",
+   "protocol": "m3u8_native",
+   "ext": "mp4",
+   "height": 1080,
+   "vcodec": "avc1.64002A",
+   "acodec": "mp4a.40.2",
+   "tbr": 4320.0
+  },
+  {
+   "format_id": "http-1080p",
+   "url": "{base}/alpine.mp4",
+   "ext": "mp4",
+   "height": 1080,
+   "protocol": "https"
+  }
+ ]
+}

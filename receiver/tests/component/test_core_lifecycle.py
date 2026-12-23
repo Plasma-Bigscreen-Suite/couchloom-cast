@@ -148,6 +148,26 @@ def test_nothing_is_published_outside_the_event_loop(paths):
     receiver.store.close()
 
 
+async def test_publishers_first_see_the_state_at_start_not_the_state_at_the_first_round(paths):
+    # Publishers diff each snapshot against the one before (Glance announces a newly queued item),
+    # so their first snapshot must be the receiver as it started: a change made before the first
+    # debounced round (0.2 s after the first event) is still a change, not part of the baseline.
+    receiver, fakes = make_receiver(paths)
+    await receiver.start()
+    try:
+        at_start = receiver.revision
+        receiver.pairing_offer()  # a change at once, inside the first debounce window
+        changed = receiver.revision
+        for _ in range(100):
+            if fakes.publisher.snapshots and fakes.publisher.snapshots[-1]["revision"] >= changed:
+                break
+            await asyncio.sleep(0.05)
+        revisions = [s["revision"] for s in fakes.publisher.snapshots]
+        assert revisions[0] == at_start and revisions[-1] >= changed > at_start
+    finally:
+        await receiver.stop()
+
+
 async def test_a_failing_publisher_does_not_stop_the_others(rx, caplog):
     class Broken:
         async def publish(self, snapshot):

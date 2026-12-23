@@ -2,9 +2,10 @@
 
 Priorities (higher first): short share links 300 (followed, then handled by the resolver of
 the page they lead to), Immich links of the configured server 200, music hosts 100, podcast apps
-60, Twitch and Vimeo 55, YouTube 50, streaming-service title pages 45, films and series 40, any
-other web address -100. Optional settings live in
-``<config>/adapters.json``: ``{"bridge_config": "<path>", "catalog": "<Cinemeta base URL>" | null}``.
+60, Twitch and Vimeo 55 (their streams found by yt-dlp, ``resolvers/site_streams.py``), YouTube
+50, streaming-service title pages 45, films and series 40, any other web address -100. Optional
+settings live in ``<config>/adapters.json``:
+``{"bridge_config": "<path>", "catalog": "<Cinemeta base URL>" | null}``.
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ from .resolvers.immich import ImmichResolver
 from .resolvers.music import MusicResolver
 from .resolvers.podcast import PodcastResolver
 from .resolvers.shortlinks import ShortLinkResolver
+from .resolvers.site_streams import SiteStreams
 from .resolvers.streaming import StreamingResolver
 from .resolvers.video_sites import VideoSiteResolver
 from .resolvers.web import WebResolver
@@ -48,12 +50,19 @@ def register(registry: Any) -> None:
     catalog = Catalog(fetcher, options.get("catalog", CINEMETA) if "catalog" in options else CINEMETA)
 
     web = WebResolver(fetcher)
+
+    async def proxy() -> str:
+        await s.proxy.start()
+        return s.proxy.url
+
+    streams = SiteStreams(web.media_at, cache_dir=Path(registry.cache_dir) / "yt-dlp", proxy=proxy)
+    sites = VideoSiteResolver(fetcher, web, streams)
     films = FilmResolver(catalog)
     resolvers = [
         ImmichResolver(s.photos),
         MusicResolver(s.music, fetcher, web.media_at),
         PodcastResolver(fetcher, web.media_at),
-        VideoSiteResolver(fetcher, web),
+        sites,
         YouTubeResolver(fetcher),
         StreamingResolver(films),
         films,
@@ -66,6 +75,12 @@ def register(registry: Any) -> None:
     registry.add_player(CouchsideAdapter(s.music, bridge))
     registry.add_player(ImmichViewerAdapter(s.photos))
     registry.add_player(
-        DirectAdapter(s.player, fetcher, proxy_start=s.proxy.start, transfer_root=s.transfers.root)
+        DirectAdapter(
+            s.player,
+            fetcher,
+            proxy_start=s.proxy.start,
+            transfer_root=s.transfers.root,
+            site_stream=sites.open_stream,
+        )
     )
     registry.add_player(BrowserAdapter(fetcher))

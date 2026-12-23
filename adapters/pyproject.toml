@@ -8,7 +8,14 @@ version = "0.1.0"
 description = "Couchloom Cast player adapters (VacuumTube, Stremio TV, Couchside/Music Assistant, Immich, direct, browser) and resolvers"
 license = "MIT"
 requires-python = ">=3.12"
-dependencies = ["couchloom-protocol", "couchloom-media", "aiohttp>=3.11,<4", "dbus-next==0.2.3"]
+dependencies = [
+    "couchloom-protocol",
+    "couchloom-media",
+    "aiohttp>=3.11,<4",
+    "dbus-next==0.2.3",
+    # Twitch and Vimeo streams; optional at run time (without it those links open in the browser)
+    "yt-dlp>=2025.11.12",
+]
 
 [project.optional-dependencies]
 test = ["pytest>=8", "pytest-asyncio>=0.24", "pytest-cov>=5"]
