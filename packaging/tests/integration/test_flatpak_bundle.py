@@ -561,6 +561,13 @@ def service(installed, receiver, monkeypatch):
     # The test starts the service more often than systemd allows by default (5 times in 10 seconds).
     environment = "".join(f"Environment={name}={path}\n" for name, path in private.items())
     dropin.write_text(f"[Unit]\nStartLimitIntervalSec=0\n[Service]\n{environment}")
+    # Flatpak keeps a replaced version in .removed while something still runs from it, and cannot
+    # replace the same commit a second time meanwhile ("Directory not empty"). The updater's test
+    # has replaced this one, with `receiver` running from it: moved aside, as flatpak itself does
+    # with a name that is taken. Its sandbox keeps its mounts. (An update is always a new commit.)
+    removed = installed["FLATPAK_USER_DIR"] / ".removed"
+    if removed.exists():
+        removed.rename(removed.with_name(".removed-before"))
     bystanders = {pid for pid, _ in doctor.flatpak_receivers()}
     assert len(bystanders) == 1
     made = Service(units, bystanders)
