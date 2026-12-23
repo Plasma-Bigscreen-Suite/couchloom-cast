@@ -127,8 +127,8 @@ The same line says how the sound does:
 |---|---|
 | `ran out N time(s)` | that many gaps, each because nothing was left to play. On a good network it stays 0. Releases before this figure stood next to "in the receiver" also counted, and caused, gaps with sound still there |
 | `N packet(s) left out` | 20 ms of sound each, skipped after the network or the phone paused and then sent everything at once: one audible jump, not a delay that stays |
-| `… ms in the receiver` | from a packet's arrival to its leaving the TV's sound output, with what the output itself says it needs. Usually 60 to 150 ms: more on a restless network, because late packets must find something still playing |
-| `… ms behind the picture` | the sound at the TV's output against the picture at its window, by the phone's own time stamps. Up to about 60 is normal: the panel shows a picture about 20 ms later. A film's sound can be ahead of its picture in what the phone sends, which this figure cannot know: judge by a clapper |
+| `… ms in the receiver` | from a packet's arrival to its leaving the TV's sound output, with what the output itself says it needs. About 60 to 90 ms on a quiet network a few seconds after the start, up to 200 on a restless one, because late packets must find something still playing. It follows the network within seconds, without a change of pitch |
+| `… ms behind the picture` | the sound at the TV's output against the picture at its window, by the phone's own time stamps. About 50 to 110 is normal: the panel shows a picture about 20 ms later, and a phone's sound can be some 50 ms earlier than its stamps say, which this figure cannot know: judge by a clapper |
 
 More gaps with `packet(s) lost` or a high `jitter` are the network; without them, look at the TV's load.
 

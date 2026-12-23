@@ -10,10 +10,12 @@ which a ``pacat`` or ``pw-cat`` child would not.
 **Buffer.** Everything that arrives goes to the sound server at once, which plays on while this
 process or the network is late; what waits here is bounded. How much must be there depends on the
 network: ``Level`` starts with ``START`` seconds and then looks at what the latest packet of the last
-half minute still found, and keeps that at ``SPARE``. The same measure shows the drift between the
-phone's sound clock and the TV's. The correction is a rate, at most 0.04%, that changes slowly: a
-sample more or less in evenly spread packets, which nobody hears. Silence is only added where the sound
-did run out; a backlog after a pause of the network is cut out once, not played late.
+quarter of a minute still found, and keeps that at ``SPARE``. A phone that starts late, or slows down, changes
+that by 60 ms in a few seconds: whole periods of the sound are then taken out or repeated where it
+matches itself (``splice``), up to 10 ms at a time, which keeps the pitch. What is left is the drift
+between the phone's sound clock and the TV's: a rate, at most 0.04%, that changes slowly, as a sample
+more or less in evenly spread packets. Silence is only added where the sound did run out; a backlog
+after a long pause of the network is cut out once, not played late.
 
 What tells that the sound ran out is the *playout offset*: now + latency - what was written. It stands
 still while the sound plays, whatever the buffer does, and steps by the length of a gap. A latency and
@@ -24,19 +26,25 @@ a time that do not belong together (the process stood still between reading them
 RTCP sender reports map their timestamps to the phone's clock, so the delay from capture to the
 speaker and from capture to the screen can be compared (``LipSync``). The picture is normally
 earlier; it is held for at most ``MAX_HOLD``, and never so long that the next picture would be
-dropped, so that the sound is no more than ``TOLERANCE`` behind.
+dropped (27 ms at 30 a second), to bring the sound to ``TOLERANCE`` behind. So this evens out little:
+sound that waits longer in its buffer than that stays behind, by the time stamps. Holding pictures until
+they match the stamps would delay all of them, and put a Pixel 10's sound ahead of its picture: what it
+sends has the sound some 55 ms earlier than its stamps say (flash and beep, 2026-12-23).
 Without sound, or before both reports arrived, pictures are never held.
 
 **Measured.** ``LipSync.offset`` compares when the sound left the sound server's output with when the
 window took the picture, each since the phone's time stamp on it: neither the panel nor the speaker is
-in it, nor what the phone did before it stamped them. ``SoundDelay`` is the time from a packet's arrival
-to the same moment at the output.
+in it, nor what the phone did before it stamped them. Nor can it know that a sender says "captured now"
+of a packet of sound when its last sample is there, not its first, as libwebrtc does when its audio
+source gives no time: then the figure is 20 ms, one packet, too low. ``SoundDelay`` is the time from a
+packet's arrival to the same moment at the output.
 """
 
 from __future__ import annotations
 
 import ctypes
 import logging
+import math
 import os
 import threading
 import time
@@ -44,6 +52,7 @@ from array import array
 from collections import deque
 from collections.abc import Callable
 from functools import lru_cache
+from operator import mul
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -186,6 +195,41 @@ def stretch(pcm: bytes, change: int) -> bytes:
     return out.tobytes()
 
 
+def splice(pcm: bytes, longer: bool, least: float) -> bytes:
+    """The same sound without some of its periods, or with some repeated: up to 10 ms, faded over where it
+    matches itself best. Unchanged when no match reaches ``least`` (1: exact). The ends stay as they are."""
+    source = array("h", pcm)
+    if len(source) != CHANNELS * 960:
+        return pcm
+    mono = [a + b for a, b in zip(source[::2], source[1::2], strict=True)]
+
+    def match(lag: int, step: int) -> float:
+        one = mono[_AT : _AT + _FADE : step]
+        two = mono[_AT + lag : _AT + lag + _FADE : step]
+        energy = sum(map(mul, one, one)) * sum(map(mul, two, two))
+        return sum(map(mul, one, two)) / math.sqrt(energy) if energy else 0.0
+
+    lag = _LAGS[-1]
+    if max(map(abs, mono)) > _QUIET:  # in silence any place will do
+        near = max(_LAGS, key=lambda lag: match(lag, 6))
+        lag = max(range(max(near - 5, _LAGS[0]), min(near + 5, _LAGS[-1]) + 1), key=lambda lag: match(lag, 2))
+        if match(lag, 1) < least:
+            return pcm
+    before, after = (_AT + lag, _AT) if longer else (_AT, _AT + lag)
+    out = source[: before * CHANNELS]
+    for i in range(_FADE):
+        part = (i + 0.5) / _FADE
+        for channel in range(CHANNELS):
+            a, b = source[(before + i) * CHANNELS + channel], source[(after + i) * CHANNELS + channel]
+            out.append(round(a + (b - a) * part))
+    return (out + source[(after + _FADE) * CHANNELS :]).tobytes()
+
+
+_AT, _FADE = 60, 360  # where in the packet, and over how many samples
+_LAGS = range(120, 481, 6)  # periods from 2.5 to 10 ms
+_QUIET = 60  # of 65536, both channels together
+
+
 class Level:
     """How much sound to keep in the sound server: enough for the latest packet of this network, and
     no more. See the module's text."""
@@ -193,10 +237,18 @@ class Level:
     START = 0.1  # silence before the first packet
     SPARE = 0.04  # what the latest packet should still find: the server takes up to 21 ms at a time
     REFILL = 0.02  # silence added where the sound ran out: this network needs more
-    EXCESS = 0.12  # this much too much for a second is a backlog, not jitter: cut to ``KEEP``
+    EXCESS = 0.2  # this much too much for a second is a backlog, not jitter: cut to ``KEEP``
     KEEP = 0.06
     SETTLE = 1.0  # seconds that show how much of the latency is the device's own
-    WINDOW = 30  # seconds the latest packet is looked for in
+    WINDOW = 15  # seconds the latest packet is looked for in
+    FIRST = 10.0  # at first, and after a gap, only the last ``SOON``: what came late then says little
+    SOON = 3
+    SHORT = 0.015  # this much too little is made up at once, by repeating periods
+    LONG = 0.02  # and this much too much taken out
+    FULL = 0.2  # with this much in the server nothing is repeated: it takes 0.25
+    SWING = 0.2  # more to spare on a restless network: this part of what the fill swings by
+    MOST = 0.03  # and at most so much
+    REST = 5  # packets between two splices: at most a tenth faster or slower
     JUMP = 0.01  # the playout offset is this far from where it was: the sound ran out, or moved
     BLOCK = 0.025  # with less than this the server may already play silence
     SURE = 3  # packets in a row that say the sound moved to another output
@@ -213,34 +265,52 @@ class Level:
     def restart(self) -> None:
         self.floor: float | None = None  # latency that is not ours: the device's own
         self._start: float | None = None  # when the first sample would play on a device without latency
+        self._fresh = 0.0  # when the sound last started, or started again after a gap
         self._written = 0.0
         self._offset = 0.0  # now + latency - written: stands still while the sound plays
+        self._waking: tuple[float, float] | None = None  # the last time and offset, until it plays
         self._early: list[float] = []
         self._odd = 0
         self._moved = 0.0  # what the corrections added since the start
-        self._lows: deque[tuple[int, float]] = deque()  # per second, less ``_moved`` of then
+        # the least and the most a packet found, per second, less ``_moved`` of then
+        self._lows: deque[tuple[int, float, float]] = deque()
         self._rate = 0.0
         self._due = 0.0  # the part of a sample the rate asks for and no packet had yet
         self._cut = 0
+        self._fill = 0.0  # what the packet planned last still found
+        self._rest = 0
+        self.splice = 0  # what the packet planned last should be: 1 longer, -1 shorter by some periods
+        self.match = 1.0  # and how well they must match
 
     def plan(
         self, latency: float | None, waiting: float, now: float, seconds: float
     ) -> tuple[float, int] | None:
         """Before a packet of ``seconds`` is written, with ``waiting`` seconds more behind it: the
         seconds of silence to put before it and the samples to add to it (negative: to take away).
-        ``latency`` is None when it could not be read at ``now``. None: leave the packet out."""
+        ``latency`` is None when it could not be read at ``now``. None: leave the packet out.
+        ``splice`` says whether to try that too; ``spliced`` is told what came of it."""
+        self.splice = 0
         if self._start is None:
-            self._start = now
+            self._start = self._fresh = now
+            self._waking = (now, now)
             return self._write(seconds, self.START, 0)
         offset = None if latency is None else now + latency - self._written
         if self.floor is None:
             return self._write(seconds, self._settle(offset, now), 0)
         silence = 0.0 if offset is None else self._follow(offset, now)
-        self._note(self._offset + self._written - now - self.floor, now)
+        self._fill = self._offset + self._written - now - self.floor
+        self._note(self._fill, now)
         if self._too_much(waiting, seconds):
-            self._moved -= seconds
+            self._lows.clear()  # it was behind the pause, not in the buffer
+            self._fresh = now
             return None
+        self._splices()
         return self._write(seconds, silence, self._correction(waiting, seconds))
+
+    def spliced(self, samples: int) -> None:
+        self._written += samples / RATE
+        self._moved += samples / RATE
+        self._rest = self.REST
 
     def _write(self, seconds: float, silence: float, change: int) -> tuple[float, int]:
         self._written += seconds + silence + change / RATE
@@ -256,6 +326,11 @@ class Level:
             self._early.clear()
             silence = self.REFILL
         elif offset is not None:
+            if self._waking is not None:
+                before, was = self._waking
+                asleep = abs((offset - was) - (now - before)) < 0.1 * (now - before)
+                self._start += now - before if asleep else 0.0  # the output has not started to play
+                self._waking = (now, offset) if asleep or not self._early else None
             self._early.append(offset)
             if self._written >= self.START + self.SETTLE:
                 self._offset = sorted(self._early)[len(self._early) // 2]
@@ -274,6 +349,8 @@ class Level:
             self._odd = 0
             self._offset = offset
             self.gaps += 1
+            self._lows.clear()
+            self._fresh = now
             return self.REFILL
         self._odd += 1
         if self._odd == self.SURE:  # another output, with another latency
@@ -284,19 +361,25 @@ class Level:
 
     def _note(self, fill: float, now: float) -> None:
         second, low = int(now), fill - self._moved
+        high = low
         if self._lows and self._lows[-1][0] == second:
-            low = min(low, self._lows.pop()[1])
-        self._lows.append((second, low))
-        while self._lows[0][0] < second - self.WINDOW:
+            _second, lowest, highest = self._lows.pop()
+            low, high = min(low, lowest), max(high, highest)
+        self._lows.append((second, low, high))
+        window = self.SOON if now - self._fresh < self.FIRST else self.WINDOW
+        while self._lows[0][0] < second - window:
             self._lows.popleft()
 
     def _low(self, seconds: int) -> float:
         """The least a packet found in the last seconds, as it would be after the corrections since."""
-        return min(low for second, low in self._lows if second >= self._lows[-1][0] - seconds) + self._moved
+        return (
+            min(low for second, low, _high in self._lows if second >= self._lows[-1][0] - seconds)
+            + self._moved
+        )
 
     def _too_much(self, waiting: float, seconds: float) -> bool:
         if not self._cut and len(self._lows) > 1:
-            over = self._low(1) - self.SPARE
+            over = self._over(1)
             if over > self.EXCESS:
                 self._cut = int((over + waiting - self.KEEP) / seconds)
         if not self._cut:
@@ -304,13 +387,26 @@ class Level:
         self._cut -= 1
         return True
 
+    def _over(self, seconds: int) -> float:
+        """How much more than wanted the latest packet of the last seconds found."""
+        high = max(high for _second, _low, high in self._lows) + self._moved
+        swing = high - self._low(self.WINDOW)
+        return self._low(seconds) - self.SPARE - min(self.SWING * swing, self.MOST)
+
+    def _splices(self) -> None:
+        over = self._over(self.WINDOW)
+        if self._rest:
+            self._rest -= 1
+        elif over < -self.SHORT and self._fill < self.FULL:
+            self.splice, self.match = 1, -1.0  # any is better than a gap
+        elif over > self.LONG and len(self._lows) > self.SOON:
+            self.splice, self.match = -1, 0.0 if over > self.FAR else 0.85
+
     def _correction(self, waiting: float, seconds: float) -> int:
-        over = self._low(self.WINDOW) - self.SPARE
+        over = self._over(self.WINDOW)
         rate = max(-self.LIMIT, min(self.LIMIT, -over / self.PULL))
         if over > self.FAR:
             rate = -self.FAST
-        if over > 0 and len(self._lows) <= self.WINDOW:  # a late packet may still come
-            rate = 0.0
         if waiting:  # the server is full, or this process was held up: longer would only be later
             rate = min(rate, 0.0)
         self._rate += max(-self.SLEW, min(self.SLEW, rate - self._rate))
@@ -421,11 +517,17 @@ class AudioPlayer:
                     self.skipped += 1
                     continue
                 silence, change = plan
-                output.write(bytes(int(silence * RATE) * FRAME_BYTES) + stretch(pcm, change))
+                pcm = stretch(pcm, change)
+                if self.level.splice and not change:
+                    joined = splice(pcm, self.level.splice > 0, self.level.match)
+                    if joined is not pcm:
+                        self.level.spliced((len(joined) - len(pcm)) // FRAME_BYTES)
+                        pcm = joined
+                output.write(bytes(int(silence * RATE) * FRAME_BYTES) + pcm)
                 latency, now = self._latency(output)
                 if latency is not None:
                     self.queued = latency
-                    self._heard(timestamp, now + latency - seconds)
+                    self._heard(timestamp, now + latency - len(pcm) / FRAME_BYTES / RATE)
             except AudioError as error:
                 LOG.info("Mirrored sound stopped: %s", error)
                 output.close()

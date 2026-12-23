@@ -280,7 +280,8 @@ fixture in `fixtures/responses/` (`{"_comment","_schema","value"}`; `value` vali
   (one, or two while the next arrives); `audio.drift` is how far the sound is behind the picture
   (negative: ahead): when it left the TV's sound output against when the TV's window took the picture, each
   since the phone's own time stamp on it. Not in it: the panel, the speaker, and what the phone did before
-  it stamped them. Receivers since 2026-12-23 also say, all optional: `audio.latency`, the time from a sound
+  it stamped them; a sender that stamps a packet of sound when it is complete, as libwebrtc may, makes it
+  read one packet (20 ms) too low. Receivers since 2026-12-23 also say, all optional: `audio.latency`, the time from a sound
   packet's arrival at the TV to its leaving the sound output; `audio.output_latency`, the sound server's
   own part of it; `audio.ran_out`, how often the sound had a gap because nothing was left to play; and
   `audio.left_out`, how many packets (20 ms each) were skipped because they came too late.

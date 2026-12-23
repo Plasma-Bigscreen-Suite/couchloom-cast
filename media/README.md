@@ -90,8 +90,9 @@ The TV offers, answers and takes media from home addresses only (`mirror_net`).
 | The link drops to 300 kbit/s for 3 s | 1 to 2 a second for good | 23 a second 2 to 3 s after it is back; 6 to 10 s when the whole screen moves |
 | 2 % loss; 40 ms bursts with 1 % loss | 2 a second | 28 a second, largest gap 0.31 s |
 | Sound behind the picture (flash against beep, private PipeWire with a null output) | no sound | 44 to 58 ms, at most 82 ms, less about 20 ms until the picture is on the panel |
-| A tone with a phone's recorded jitter, a null output on the television | 5 minutes: 4 gaps of 20 ms, up to 0.105 % off pitch, every thread stopped for 60 ms about once a second | 11 minutes: no gap, at most 0.041 % off pitch, 107 ms from arrival to output |
-| `drift` against the flash and beep of a sender with exact time stamps | | 92 ms said, 101 ms measured |
+| A tone with a phone's recorded jitter, a null output on the television | 5 minutes: 4 gaps of 20 ms, up to 0.105 % off pitch, every thread stopped for 60 ms about once a second | 11 minutes, the sound also 60 ms later within seconds as the phone's was: no gap, at most 0.039 % off pitch, 153 ms from arrival to output (94 to 192) |
+| The same on a quiet link | 160 ms at the start, 70 after five minutes | 73 ms a few seconds after the start |
+| `drift` against the flash and beep of a sender with exact time stamps | | 54 ms said, 63 ms measured; 54 and 76 from a sender that stamps sound when a packet is complete |
 
 Below about 2 Mbit/s the picture still stutters. After a dip the phone's own congestion control sets the
 pace: the TV has long allowed more by then.

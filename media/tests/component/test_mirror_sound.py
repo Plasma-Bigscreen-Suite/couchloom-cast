@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import random
 import threading
 import time
 
@@ -125,6 +126,22 @@ def test_what_the_level_asks_for_is_done(bench, caplog):
     assert b.player.skipped == 1 and seen == [(0.06, 0.0, 0.02)] * 4
     b.player.close()
     assert "ran out 0 time(s), 1 packet(s) left out" in caplog.text
+
+
+def test_a_splice_the_level_asks_for_is_done_and_told(bench):
+    b = bench()
+    b.feed(1)
+    told = []
+    b.player.level.plan = lambda *_: (0.0, 0)
+    b.player.level.spliced = told.append
+    b.player.level.splice, b.player.level.match = -1, 0.85
+    b.feed(1)
+    b.player.level.splice = 1
+    b.feed(1)
+    noise = random.Random(1).randbytes(len(PACKET))
+    b.player.push(noise, 7)  # matches nothing: played as it is
+    until(lambda: len(b.heard) == 4)
+    assert b.outputs[0].written[1:] == [480, 1440, 960] and told == [-480, 480]
 
 
 def test_a_latency_read_while_the_process_stood_still_is_read_again(bench):
