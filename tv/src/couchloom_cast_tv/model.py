@@ -61,6 +61,7 @@ COMMANDS = {
     "photos.options",
     "photos.control",
     "mirror.stop",
+    "airplay.close_pin",
     "recovery.choose",
     "settings.get",
     "settings.set",

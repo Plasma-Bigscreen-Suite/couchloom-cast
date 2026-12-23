@@ -9,6 +9,10 @@ import org.kde.bigscreen.ui as BigscreenUI
 // mirror sink (media/, an mpv window under this surface); this view frames it at the phone's
 // aspect ratio, says whose screen it is and keeps Stop mirroring one press away. Back asks
 // before stopping, so a stray press doesn't end someone's session.
+//
+// An AirPlay session (mirror.kind "airplay") is drawn by UxPlay, which fills the screen itself:
+// nothing is framed, and whose screen it is stands in a panel that goes away after a few seconds
+// and comes back with any key. The key that brings it back does nothing else.
 FocusScope {
     id: view
     objectName: "mirrorView"
@@ -23,15 +27,50 @@ FocusScope {
     readonly property rect frame: Qt.rect((width - frameHeight * aspect) / 2, (height - frameHeight) / 2,
                                           frameHeight * aspect, frameHeight)
 
-    function resetFocus(): void { stopButton.forceActiveFocus() }
+    readonly property bool airplay: mirror.kind === "airplay"
+    readonly property bool video: mirror.content === "video"
+    property int panelSeconds: 6
+    property bool panelShown: true
+
+    function resetFocus(): void { showPanel() }
+    function showPanel(): void {
+        panelShown = true
+        stopButton.forceActiveFocus()
+        if (airplay)
+            hideTimer.restart()
+    }
     Component.onCompleted: resetFocus()
+    Timer {
+        id: hideTimer
+        interval: view.panelSeconds * 1000
+        onTriggered: {
+            if (confirm.visible)
+                return restart()
+            view.panelShown = false
+            wake.forceActiveFocus()
+        }
+    }
+    Item {
+        id: wake
+        objectName: "mirrorWake"
+        Keys.onPressed: (event) => {
+            if (event.key === Qt.Key_Escape || event.key === Qt.Key_Back)
+                return
+            event.accepted = true
+            view.showPanel()
+        }
+    }
+    onPanelShownChanged: if (panelShown && airplay) hideTimer.restart()
     BigscreenUI.BackHandler.enabled: !confirm.visible
-    BigscreenUI.BackHandler.onActivated: confirm.ask(stopButton)
+    BigscreenUI.BackHandler.onActivated: {
+        showPanel()
+        confirm.ask(stopButton)
+    }
 
     // The backdrop around the picture, drawn in four bands so the picture's place stays clear for
     // the mirror sink underneath.
     Repeater {
-        model: [
+        model: view.airplay ? [] : [
             Qt.rect(0, 0, view.width, view.frame.y),
             Qt.rect(0, view.frame.y + view.frame.height, view.width, view.height - view.frame.y - view.frame.height),
             Qt.rect(0, view.frame.y, view.frame.x, view.frame.height),
@@ -66,8 +105,12 @@ FocusScope {
     Rectangle {
         objectName: "mirrorStandIn"
         visible: cast.fixtureMode
-        x: view.frame.x; y: view.frame.y; width: view.frame.width; height: view.frame.height
+        x: view.airplay ? 0 : view.frame.x
+        y: view.airplay ? 0 : view.frame.y
+        width: view.airplay ? view.width : view.frame.width
+        height: view.airplay ? view.height : view.frame.height
         color: "#05080C"
+        clip: true
         ArtImage {
             anchors.centerIn: parent
             width: parent.width
@@ -79,6 +122,7 @@ FocusScope {
 
     Rectangle {
         objectName: "mirrorFrame"
+        visible: !view.airplay
         x: view.frame.x - 1; y: view.frame.y - 1
         width: view.frame.width + 2; height: view.frame.height + 2
         radius: 14
@@ -87,16 +131,31 @@ FocusScope {
         border.color: Theme.alpha(Theme.text, 0.14)
     }
 
+    DecisionPanel {
+        objectName: "airplayPanel"
+        visible: view.airplay && opacity > 0
+        opacity: view.panelShown ? 1 : 0
+        Behavior on opacity { NumberAnimation { duration: Theme.panelMs } }
+        x: info.x - 36
+        y: info.y - 32
+        width: info.width + 72
+        height: info.height + 64
+    }
+
     ColumnLayout {
+        id: info
         x: 72
-        width: view.frame.x - 72 - 40
+        width: view.airplay ? 420 : view.frame.x - 72 - 40
+        opacity: view.panelShown ? 1 : 0
+        Behavior on opacity { NumberAnimation { duration: Theme.panelMs } }
         anchors.bottom: parent.bottom
         anchors.bottomMargin: 99
         spacing: 0
         InfoLine {
             iconName: "monitor-symbolic"
             pixelSize: 20
-            text: i18n("Screen mirroring")
+            text: view.video ? i18n("AirPlay video") : view.airplay ? i18n("AirPlay screen mirroring")
+                  : i18n("Screen mirroring")
         }
         BigscreenUI.Label {
             objectName: "mirrorTitle"
@@ -125,7 +184,7 @@ FocusScope {
             objectName: "stopMirroring"
             Layout.topMargin: 36
             iconName: "media-playback-stop-symbolic"
-            text: i18n("Stop mirroring")
+            text: view.video ? i18n("Stop video") : i18n("Stop mirroring")
             onClicked: view.surface.decide("mirror.stop", { mirror_id: view.mirror.mirror_id })
         }
     }
@@ -133,9 +192,11 @@ FocusScope {
     ConfirmDialog {
         id: confirm
         objectName: "stopMirroringConfirm"
-        title: i18n("Stop mirroring %1?", view.sender.device || view.sender.name || "")
-        message: i18n("The phone’s screen stops showing on this TV.")
-        confirmText: i18n("Stop mirroring")
+        title: view.video ? i18n("Stop the video from %1?", view.sender.device || view.sender.name || "")
+                          : i18n("Stop mirroring %1?", view.sender.device || view.sender.name || "")
+        message: view.video ? i18n("The video stops, and the phone is disconnected from this TV.")
+                            : i18n("The phone’s screen stops showing on this TV.")
+        confirmText: view.video ? i18n("Stop video") : i18n("Stop mirroring")
         onConfirmed: view.surface.decide("mirror.stop", { mirror_id: view.mirror.mirror_id })
     }
 }

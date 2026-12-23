@@ -3,7 +3,8 @@ import QtQuick
 import org.kde.bigscreen.ui as BigscreenUI
 
 // What the decision surface shows: the receiver's `surface {kind, id}` names one decision
-// (incoming cast T05, pairing request T17, movie match T08, playback recovery T20, mirror T12)
+// (incoming cast T05, pairing request T17, movie match T08, playback recovery T20, mirror T12,
+// AirPlay PIN)
 // and the matching object in the snapshot says what to ask. A decision hides the surface at
 // once; if the receiver refuses it the surface comes back. Nothing is decided by a timeout here:
 // the receiver applies each request's default when it expires and clears the surface.
@@ -33,6 +34,8 @@ FocusScope {
             return snap.recovery && snap.recovery.recovery_id === s.id ? snap.recovery : null
         if (s.kind === "mirror")
             return snap.mirror && snap.mirror.mirror_id === s.id && snap.mirror.state !== "ended" ? snap.mirror : null
+        if (s.kind === "airplay_pin")
+            return snap.airplay_pin && snap.airplay_pin.pin_id === s.id ? snap.airplay_pin : null
         return null
     }
 
@@ -78,7 +81,7 @@ FocusScope {
         focus: true
         active: content.shown
         sourceComponent: ({ incoming_cast: incoming, pairing_request: pairing, match: match,
-                            recovery: recovery, mirror: mirror })[content.kind] || null
+                            recovery: recovery, mirror: mirror, airplay_pin: airplayPin })[content.kind] || null
         onLoaded: item.forceActiveFocus()
     }
 
@@ -87,4 +90,5 @@ FocusScope {
     Component { id: match; MatchView { match: content.subject; surface: content } }
     Component { id: recovery; RecoveryView { recovery: content.subject; surface: content } }
     Component { id: mirror; MirrorView { mirror: content.subject; surface: content } }
+    Component { id: airplayPin; AirPlayPinView { request: content.subject; surface: content } }
 }

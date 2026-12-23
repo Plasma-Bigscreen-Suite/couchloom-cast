@@ -20,7 +20,13 @@ REPLACE = {
     "update": "update",
 }
 # Events whose `data` is an object holding the new value under the same key.
-WRAPPED = {"surface": "surface", "match": "match", "recovery": "recovery", "devices": "devices"}
+WRAPPED = {
+    "surface": "surface",
+    "match": "match",
+    "recovery": "recovery",
+    "devices": "devices",
+    "airplay_pin": "airplay_pin",
+}
 # Events that change nothing the TV shows from the snapshot.
 NOTHING = {"revision", "command", "permissions", "revoked", "transfer_progress"}
 

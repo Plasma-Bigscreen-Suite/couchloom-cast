@@ -119,7 +119,7 @@ def test_surface_events_carry_the_top_surface():
     assert after["surface"] is None
 
 
-@pytest.mark.parametrize("name", ["match", "recovery", "devices", "surface"])
+@pytest.mark.parametrize("name", ["match", "recovery", "devices", "surface", "airplay_pin"])
 def test_wrapped_events_replace_their_key_and_need_it(name):
     snap = owner_snapshot()
     value = [] if name == "devices" else None

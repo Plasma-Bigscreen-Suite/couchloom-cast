@@ -40,6 +40,8 @@ at the pin: `KeyNavigationGroup`, `EnterKeyHandler` and `BackHandler` included.
 | Sidebar colours (`App.qml`) | `Sidebar` entry styling | The selected entry's raised tile and icon colour come from the private `SidebarEntry`. The only public way to restyle them is to set `Kirigami.Theme.highlightColor` and `textColor` on the `Sidebar`: slate tile with a mint icon, mint while the rail has focus. The tile size cannot be changed. |
 | Recent casts labels (`HomePage.qml`) | `MediaCard` labels | `MediaCard`'s labels have a fixed size and weight; the references show bolder titles. The card is used without labels and two `Label`s sit under it. |
 | `AirPlayGlyph.qml` | a theme icon | Breeze has no AirPlay icon. A small `QtQuick.Shapes` drawing: a screen outline that is open at the bottom, with a triangle. |
+| `AirPlayStatus.qml` | nothing | Not a control: AirPlay's state, access choices and reasons in words, shared by T13 and T19 so both say the same. |
+| `AirPlayPinView.qml` | `Dialog` | The AirPlay PIN as a decision surface, built like T17. |
 | `MirrorView.qml` backdrop bands | `AmbientBackground` | The phone picture belongs to the mirror player (mpv, owned by the media part). The backdrop is drawn as four radial-gradient bands *around* the frame, so the frame stays a clear hole for that picture. |
 | `SurfaceWindow.qml`, `SurfaceWindowLayer.qml`, `SurfaceContent.qml` | (none) | Decision surfaces are raised over other apps. On Wayland this is a layer-shell overlay (`org.kde.layershell`, scope `couchloom-cast-decision`, keyboard exclusive while shown). Elsewhere and in tests it is a plain stay-on-top window. |
 | Permission rows (`PermissionsPane.qml`) | (none) | Built from `CastComboRow` and `CastSwitchRow`; one row per permission key in the contract. |
