@@ -8,6 +8,11 @@
 # couchloom-cast-dev-ARCH.flatpak. The version goes into the staged copy's metainfo only; it is
 # never committed.
 #
+#   sh packaging/flatpak/build.sh --runtime-commits
+#
+# prints Flathub's current commits of the SDK, runtime and BaseApp and builds nothing. They are part
+# of every module's checksum in flatpak-builder's cache, so CI keys that cache on them.
+#
 # Steps: Flathub and the SDK, runtime and PySide BaseApp (user installation); a copy of the
 # checkout (tracked and not-ignored files) in a work folder; python-deps.json from the hashed lock
 # (pydeps.py, needs Python with `packaging` and PyPI's JSON API); flatpak-builder into a local
@@ -24,6 +29,14 @@ FLATHUB=https://dl.flathub.org/repo/flathub.flatpakrepo
 RUNTIMES="org.kde.Sdk//6.11 org.kde.Platform//6.11 io.qt.PySide.BaseApp//6.11"
 version=""
 arch=$(flatpak --default-arch)
+if [ "${1:-}" = --runtime-commits ]; then
+    flatpak remote-add --user --if-not-exists flathub "$FLATHUB"
+    for ref in $RUNTIMES; do
+        commit=$(flatpak remote-info --user --arch="$arch" --show-commit flathub "$ref")
+        echo "$ref $commit"
+    done
+    exit 0
+fi
 while [ $# -gt 1 ]; do
     case "$1" in
     --version) version=$2; shift 2 ;;
@@ -40,8 +53,9 @@ work=${WORK:-$(mktemp -d "${TMPDIR:-/tmp}/couchloom-cast-flatpak.XXXXXX")}
 mkdir -p "$work"
 
 flatpak remote-add --user --if-not-exists flathub "$FLATHUB"
+# --no-related: building needs none of their extensions (translations, GL drivers, codecs).
 # shellcheck disable=SC2086 # three refs
-flatpak install --user -y --noninteractive --arch="$arch" flathub $RUNTIMES
+flatpak install --user -y --noninteractive --no-related --arch="$arch" flathub $RUNTIMES
 
 # The checkout as git sees it (no node_modules, build folders or caches).
 rm -rf "$work/src"
@@ -61,6 +75,7 @@ flatpak-builder --user --arch="$arch" --default-branch="$BRANCH" --disable-rofil
     --state-dir="$work/state" --repo="$work/repo" "$work/build" "$manifest"
 
 name=couchloom-cast-${version:-dev}-$arch.flatpak
+echo "Making the bundle $name" >&2
 flatpak build-bundle --arch="$arch" --runtime-repo="$FLATHUB" "$work/repo" "$out/$name" "$APP_ID" "$BRANCH"
 (cd "$out" && sha256sum "$name" > "$name.sha256")
 echo "$out/$name"

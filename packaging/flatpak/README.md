@@ -124,7 +124,9 @@ layer-shell-qt and PySide6 then share one Qt, which the QML plugins need. The ru
 3.13; CI also tests the packages on 3.12. The runtime has FFmpeg but no mpv, libass,
 libplacebo, LuaJIT, libXpresent, layer-shell-qt or KDE Bigscreen UI, so those are built here from
 pinned commits or checksummed tarballs. `runtime-version`, `base-version` and the two Qt
-modules (bigscreen-ui and layer-shell-qt use Qt-private symbols) move together.
+modules (bigscreen-ui and layer-shell-qt use Qt-private symbols) move together. The base app's
+Qt WebEngine and Qt WebView, and the LLVM and libclang only PySide's code generator uses, are
+removed (`cleanup-commands`): nothing here loads them, and they were more than half of the app.
 
 **Python packages.** `requirements.in` lists the runtime dependencies of the five packages (not
 PySide6, which the base app has); `lock.sh` locks them with hashes for every platform into
