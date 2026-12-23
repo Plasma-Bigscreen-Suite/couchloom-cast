@@ -207,11 +207,12 @@ export function mirrorScreen(ctx) {
         h('ol', { class: 'steps panel', style: { paddingInlineStart: '40px', fontSize: 'var(--fs-body)' } },
           h('li', null, 'Open ', h('strong', { text: 'Control Center' }), ' (swipe down from the top-right corner).'),
           h('li', null, 'Tap ', h('strong', { text: 'Screen Mirroring' }), ' and choose ', h('strong', { text: name }), '.'),
-          h('li', null, 'If the TV shows a code, type it on your iPhone.'),
+          air.access === 'anyone' ? null : h('li', null, air.access === 'password' ? 'Type the AirPlay password the TV owner chose.' : 'If the TV shows a code, type it on your iPhone.'),
           h('li', null, 'To stop, open Control Center again and tap ', h('strong', { text: 'Stop Mirroring' }), '.')),
-        h('p', { class: 'sub', text: `For sound only, use the AirPlay button in the music app and choose ${name}.` }));
+        h('p', { class: 'sub', text: `For sound only, use the AirPlay button in the music app and choose ${name}.` }),
+        h('p', { class: 'sub', text: 'AirPlay in the YouTube app sends its video. Netflix and other protected apps cannot send theirs.' }));
     } else {
-      body.push(h('div', { class: 'panel warn-tint note' }, icon('info'), h('p', { text: air && air.enabled ? `AirPlay on ${tv} is turned on but not reachable right now. Check that the TV is on, then try again.` : `AirPlay is turned off on ${tv}. The TV owner can turn it on under Settings › Connections › AirPlay.` })));
+      body.push(h('div', { class: 'panel warn-tint note' }, icon('info'), h('p', { text: air && air.available === false ? `AirPlay is not installed on ${tv}.` : air && air.enabled ? `AirPlay on ${tv} is turned on but not reachable right now. Check that the TV is on, then try again.` : `AirPlay is turned off on ${tv}. The TV owner can turn it on under Settings › Connections › AirPlay.` })));
     }
   } else if (p.android) {
     body.push(h('div', { class: 'panel note' }, icon('phone'), h('p', { text: 'Mirroring from Android needs the Couchloom Cast app: Android asks for your permission every time, and you can stop at any moment.' })),
