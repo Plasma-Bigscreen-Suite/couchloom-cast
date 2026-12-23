@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from urllib.parse import urlsplit
 
 import pytest
 from adapters_stubs import FakeMAClient, FakeMusic, StubFetcher, page
@@ -491,7 +492,7 @@ class Target:
         self.seen: list[str] = []
 
     def claims(self, url: str) -> bool:
-        return "open.spotify.com" in url
+        return urlsplit(url).hostname == "open.spotify.com"
 
     async def resolve(self, url: str, *, room: str | None) -> Resolution:
         self.seen.append(url)

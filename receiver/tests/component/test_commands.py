@@ -716,4 +716,4 @@ async def test_every_command_outcome_is_logged_without_the_link(rx, caplog):
     assert f"Command {command} from device: play_now, youtube_video from fake for vacuumtube" in lines
     assert any(line.startswith(f"Command {command}: vacuumtube opened it") for line in lines)
     assert "Link resolved by none: 0 candidate(s), problem invalid_url" in lines
-    assert not any("youtube.com" in line or "ALPINE" in line or "Alpine" in line for line in lines)
+    assert not any(YT in line or "ALPINE" in line or "Alpine" in line for line in lines)
