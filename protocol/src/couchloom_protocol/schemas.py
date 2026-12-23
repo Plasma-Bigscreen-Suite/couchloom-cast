@@ -714,7 +714,8 @@ STALE_REVISION = Obj(
     }
 )
 # receiver → phone on the events socket: the TV's single SDP answer (it carries the TV's
-# candidates; the TV does not trickle) and, from other implementations, optional candidates.
+# candidates; the TV does not trickle), from other implementations optional candidates, and a
+# `problem` when the TV ends a mirror that never showed a picture.
 MIRROR_SIGNAL_OUT = Obj(
     {"type": Str(enum=("mirror_signal",)), "mirror_id": ID},
     {
@@ -722,6 +723,9 @@ MIRROR_SIGNAL_OUT = Obj(
         "candidate": Maybe(
             Obj({"candidate": Str(1024)}, {"sdpMid": Maybe(Str(64)), "sdpMLineIndex": Maybe(Int(0, 64))})
         ),
+        # added 2026-12-23: why the TV ended a mirror that never showed a picture; sent just before
+        # the `mirror` block goes away.
+        "problem": PROBLEM,
     },
 )
 
