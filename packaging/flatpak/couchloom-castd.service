@@ -26,6 +26,8 @@ RestartSec=3
 # The receiver ends its listeners and the player on SIGTERM; stop-receiver.sh waits 10 seconds for
 # that before it kills the receiver.
 TimeoutStopSec=15
+# Stopped while it was still starting, before it handles SIGTERM: bwrap reports that signal as 143.
+SuccessExitStatus=143
 
 [Install]
 WantedBy=graphical-session.target plasma-workspace.target

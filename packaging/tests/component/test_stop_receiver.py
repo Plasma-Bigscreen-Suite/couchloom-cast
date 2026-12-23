@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 
 import pytest
-from conftest import PACKAGING
+from conftest import PACKAGING, stub
 
 SCRIPT = PACKAGING / "flatpak/stop-receiver.sh"
 APP_ID = "io.github.plasmabigscreensuite.CouchloomCast"
@@ -87,11 +87,9 @@ def test_nothing_to_stop(home):
 
 def test_a_receiver_that_does_not_stop_is_killed_with_its_player_but_not_the_tv_app(processes, tmp_path):
     for name in ("mpv", "couchloom-cast"):
-        (tmp_path / name).symlink_to("/bin/sleep")
+        stub(tmp_path, name, "while :; do sleep 0.1; done\n")
     pids = tmp_path / "pids"
-    children = "; ".join(
-        f'"{tmp_path}/{name}" 60 & echo $! >> "{pids}"' for name in ("mpv", "couchloom-cast")
-    )
+    children = "; ".join(f'"{tmp_path}/{name}" & echo $! >> "{pids}"' for name in ("mpv", "couchloom-cast"))
     receiver = processes.start(["sh", "-c", f"{children}; {STUBBORN}"], ready=True)
     player, tv_app = map(int, pids.read_text().split())
     try:

@@ -478,16 +478,16 @@ class Service:
         return {pid: commit for pid, commit in doctor.flatpak_receivers() if pid not in self.bystanders}
 
     def listening(self) -> int:
-        """The one receiver's process, once the service is up and it listens for phones."""
+        """The one receiver's process, once the service is up and it has started completely: it
+        writes ready.json last. The file is taken away, so the next receiver has to write its own."""
+        ready = Path(os.environ["XDG_RUNTIME_DIR"]) / "app" / APP_ID / "couchloom-cast/ready.json"
         deadline = time.monotonic() + 90
         while time.monotonic() < deadline:
             running = list(self.receivers())
-            if len(running) == 1 and self.show("ActiveState") == "active":
-                try:
-                    socket.create_connection(("127.0.0.1", 8771), timeout=2).close()
-                    return running[0]
-                except OSError:
-                    pass
+            if len(running) == 1 and self.show("ActiveState") == "active" and ready.exists():
+                ready.unlink()
+                socket.create_connection(("127.0.0.1", 8771), timeout=5).close()
+                return running[0]
             time.sleep(0.5)
         pytest.fail(f"no single listening receiver: {self.receivers()}\n{self.journal()}")
 
@@ -584,7 +584,7 @@ def test_stopping_restarting_and_updating_the_service_replaces_the_receiver(serv
         # Stopped while the sandbox is still being made: nothing is left behind either.
         service.systemctl("start", SERVICE)
         service.systemctl("stop", SERVICE)
-        assert service.receivers() == {}
+        assert service.receivers() == {} and service.show("ActiveState") == "inactive"
 
         # A receiver that hangs is killed, and the next one starts.
         service.systemctl("start", SERVICE)
