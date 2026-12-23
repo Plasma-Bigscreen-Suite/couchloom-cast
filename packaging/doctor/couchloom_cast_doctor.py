@@ -197,6 +197,23 @@ def check_airplay(places: Places) -> list[Finding]:
     return [Finding("warn", f"AirPlay does not work ({reason})", advice), *health]
 
 
+def check_sound_hold(places: Places) -> list[Finding]:
+    """While a cast plays with sound: whether the app from before let go of the sound output
+    (protocol/CONTRACT.md section 15). Nothing to say at any other time."""
+    sound = ui_snapshot(places.runtime / "ui.sock").get("sound")
+    if not isinstance(sound, dict):
+        return []
+    if not sound.get("message"):
+        return [Finding("ok", "The cast that plays now has the sound output")]
+    return [
+        Finding(
+            "warn",
+            sound["message"],
+            "Stop the other app on the TV; docs/TROUBLESHOOTING.md, No sound while something else holds it",
+        )
+    ]
+
+
 def airplay_health(health: object) -> list[Finding]:
     """The AirPlay program's version, since when it runs, its restarts and the last check."""
     if not isinstance(health, dict):
@@ -1180,6 +1197,7 @@ def run(argv: list[str] | None = None) -> int:
         *check_running_version(kind),
         *check_ports(places, args.native_port, args.browser_port),
         *check_airplay(places),
+        *check_sound_hold(places),
         *check_identity(places),
         *check_browser(places, args.offline),
         *check_ui_module(kind=kind),
