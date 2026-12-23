@@ -4,24 +4,29 @@ Evaluation on the television (Ubuntu 24.04, GStreamer 1.24.2): ``webrtcbin``, ``
 ``dtlsdec`` and ``srtpdec`` are not installed (gst-plugins-bad and gstreamer1.0-nice are
 missing and there is no sudo), so a GStreamer child is not possible there. aiortc installs from
 wheels in a user venv (it bundles libsrtp, libvpx/opus via PyAV) and is used when importable.
-Without it, ``start`` refuses with ``unsupported`` and a plain explanation; nothing pretends to
-mirror.
+Without it, or without a window to show the picture in (mpv), ``start`` refuses with
+``unsupported`` and a plain explanation; nothing pretends to mirror.
 
 Flow (contract §7): the phone sends an SDP offer and optional trickle candidates as
 ``mirror_signal`` messages; we answer with one SDP that already carries our host candidates
-(aiortc does not trickle). No STUN/TURN servers: only the LAN is used. Remote candidates must
-be host or peer-reflexive candidates on RFC 1918, link-local or IPv6 ULA addresses, or ``.local``
-(mDNS) names; server-reflexive, relay and every other candidate is dropped from the offer.
-Decoded video frames go to a ``FrameSink``; the default sink shows them in a managed mpv window
-fed with Y4M on stdin (not verified on a real screen; see the README). Audio is reported as
-unsupported rather than silently dropped. A session that never connects, fails, or is stopped
-from either end is closed and its resources are released.
+(aiortc does not trickle). No STUN/TURN servers: only the home network is used, in both directions
+(``mirror_net``). An audio section is played when the phone asked for sound and the TV can play it
+(``mirror_audio``); otherwise it is answered inactive and the picture is mirrored alone.
+
+Three workers per session, and none waits for another: ``_receive`` takes every decoded frame at
+once and keeps the newest, ``_present`` shows it (``mirror_video``), ``_sound`` feeds the player. A
+window that dies or stops taking pictures is replaced once; the next time the session ends and says
+so. A session is ``live`` from the first picture its window took, not from the first one received. A
+session that never connects, fails, or is stopped from either end is closed and its resources are
+released.
 
 Diagnostics: each session logs at INFO what the offer and the answer carry (codecs, candidates
-by kind, never an address), the ICE, DTLS and connection states, the first frame and every size
-change. A session that ends without a picture is logged with its problem code and the problem is
-sent to the phone (``{"type":"mirror_signal","mirror_id","problem":{"code","message"}}``) before
-the session closes. aioice and aiortc log candidate addresses at INFO, so they stay at WARNING.
+by kind, never an address), the ICE, DTLS and connection states, the first picture, every size
+change, stalls over a second with where the time went, and what it measured (after 10, 20 and 30
+seconds, then every minute, and at the end). A session that ends without a picture is logged with
+its problem code and the problem is sent to the phone (``{"type":"mirror_signal","mirror_id",
+"problem":{"code","message"}}``) before the session closes. aioice and aiortc log candidate
+addresses at INFO, so they stay at WARNING.
 """
 
 from __future__ import annotations
@@ -33,15 +38,25 @@ import logging
 import re
 import time
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Any
 
-from couchloom_protocol.ports import ControlResult, Problem
+from couchloom_protocol.ports import ControlResult, MirrorState, Problem
+
+from .mirror_audio import FRAME_BYTES, AudioPlayer, LipSync, Output
+from .mirror_net import install_estimator, keep_to_lan, lan_address, tune_answer
+from .mirror_stats import VideoStats
+from .mirror_video import LatestFrame, Window, WindowError
 
 LOG = logging.getLogger(__name__)
 
 MAX_SDP = 65536
 CONNECT_TIMEOUT = 20.0
+WINDOW_TIMEOUT = 8.0  # a window that takes no picture for this long is replaced
+WINDOW_TRUST = 60.0  # a window replaced this long ago may be replaced again
+LONG_STALL = 1.0
+REPORTS = (10.0, 10.0, 10.0)  # seconds between the first reports in the log
+REPORT_EVERY = 60.0
 
 # Why a session that never showed a picture ended, by how far it got.
 NO_OFFER = Problem("timeout", "The phone did not start sharing")
@@ -49,6 +64,8 @@ NO_ROUTE = Problem("timeout", "The phone and the TV could not reach each other o
 NOT_SECURED = Problem("timeout", "The phone's video link could not be secured")
 NO_PICTURE = Problem("timeout", "The phone's screen never arrived")
 BAD_OFFER = Problem("unsupported_media", "The phone's offer was not usable")
+NO_NETWORK = Problem("unsupported", "The TV has no home network address to mirror over")
+NO_WINDOW = Problem("internal", "The TV could not show the phone's screen")
 
 
 def aiortc_available() -> bool:
@@ -59,40 +76,43 @@ def aiortc_available() -> bool:
     return True
 
 
-LAN_NETWORKS = tuple(
-    ipaddress.ip_network(n)
-    for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "fc00::/7", "fe80::/10")
-)
-
-
-def lan_address(host: str) -> bool:
-    """Home-network addresses only (RFC 1918, link-local, IPv6 ULA) or mDNS ``.local`` names.
-
-    ``ipaddress.is_private`` is not used: it also covers documentation and other reserved ranges.
-    """
-    if host.endswith(".local"):
-        return True
-    try:
-        ip = ipaddress.ip_address(host)
-    except ValueError:
-        return False
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
-        ip = ip.ipv4_mapped
-    return any(ip.version == net.version and ip in net for net in LAN_NETWORKS)
-
-
 _CANDIDATE = re.compile(r"^a=candidate:\S+ \d+ \S+ \d+ (\S+) \d+ typ (\S+)", re.I)
 
 
-def filter_sdp(sdp: str) -> str:
-    """Drop every remote candidate that is not on the local network (relay and public ones)."""
-    kept = []
+def split_candidates(sdp: str) -> tuple[str, list[dict[str, Any] | None]]:
+    """The offer without its candidates, and those in the shape of trickled ones: they are added one
+    by one, by the same rules. A final None is the offer's own end of candidates."""
+    kept: list[str] = []
+    found: list[dict[str, Any] | None] = []
+    mids: dict[int, str] = {}
+    section = -1
+    ended = False
     for line in sdp.splitlines():
-        match = _CANDIDATE.match(line)
-        if match and (match[2].lower() not in ("host", "prflx") or not lan_address(match[1])):
+        if line.startswith("a=candidate:"):
+            found.append({"candidate": line[2:], "sdpMLineIndex": max(section, 0)})
             continue
+        if line.strip() == "a=end-of-candidates":
+            ended = True
+            continue
+        if line.startswith("m="):
+            section += 1
+        elif line.startswith("a=mid:"):
+            mids[section] = line[6:].strip()
         kept.append(line)
-    return "\r\n".join(kept) + "\r\n"
+    for candidate in found:
+        candidate["sdpMid"] = mids.get(candidate["sdpMLineIndex"])
+    return "\r\n".join(kept) + "\r\n", [*found, *([None] if ended else [])]
+
+
+def offers_opus(sdp: str) -> bool:
+    """Whether the offer has an audio section, not switched off, with Opus."""
+    audio = False
+    for line in sdp.splitlines():
+        if line.startswith("m="):
+            audio = line.startswith("m=audio ") and not line.startswith("m=audio 0 ")
+        elif audio and re.match(r"a=rtpmap:\d+ opus/48000", line, re.I):
+            return True
+    return False
 
 
 _RTPMAP = re.compile(r"^a=rtpmap:\d+ ([\w.-]+)/", re.I)
@@ -144,117 +164,119 @@ def ending_problem(progress: dict[str, bool]) -> Problem:
     return NO_PICTURE
 
 
-@dataclass(frozen=True, slots=True)
-class MirrorState:
-    mirror_id: str
-    state: str  # connecting | live | ended | failed
-    width: int | None = None
-    height: int | None = None
-    audio: str = "none"  # none | unsupported
-    problem: Problem | None = None
+@dataclass(eq=False)
+class Session:
+    """Everything one mirror owns; ``WebRTCMirrorReceiver.stop`` releases all of it."""
 
-
-class FrameSink:
-    async def video(self, frame: Any) -> None: ...
-    async def close(self) -> None: ...
-
-
-class NullSink(FrameSink):
-    def __init__(self) -> None:
-        self.frames = 0
-        self.sizes: list[tuple[int, int]] = []
-
-    async def video(self, frame: Any) -> None:
-        self.frames += 1
-        size = (frame.width, frame.height)
-        if not self.sizes or self.sizes[-1] != size:
-            self.sizes.append(size)
-
-
-class MpvY4MSink(FrameSink):
-    """Shows frames in a fullscreen mpv reading Y4M from stdin; restarted when the size changes
-    (rotation), so portrait content is never stretched (mpv keeps the aspect ratio)."""
-
-    close_timeout = 3.0  # after stdin closes, before the child is killed
-
-    def __init__(self, binary: str, extra_args: tuple[str, ...] = ()):
-        self.binary = binary
-        self.extra_args = extra_args
-        self.proc: asyncio.subprocess.Process | None = None
-        self.size: tuple[int, int] | None = None
-
-    async def _start(self, width: int, height: int) -> None:
-        await self.close()
-        argv = [
-            self.binary,
-            "--no-config",
-            "--terminal=no",
-            "--ytdl=no",
-            "--load-scripts=no",
-            "--osc=no",
-            "--fs",
-            "--keepaspect=yes",
-            "--untimed",
-            "--cache=no",
-            "--demuxer-lavf-format=yuv4mpegpipe",
-            *self.extra_args,
-            "-",
-        ]
-        self.proc = await asyncio.create_subprocess_exec(
-            *argv,
-            stdin=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.DEVNULL,
-            stderr=asyncio.subprocess.DEVNULL,
-            start_new_session=True,
-        )
-        assert self.proc.stdin is not None
-        self.proc.stdin.write(f"YUV4MPEG2 W{width} H{height} F30:1 Ip A1:1 C420jpeg\n".encode())
-        self.size = (width, height)
-
-    async def video(self, frame: Any) -> None:
-        image = frame.reformat(format="yuv420p")
-        if self.size != (image.width, image.height) or self.proc is None or self.proc.returncode is not None:
-            await self._start(image.width, image.height)
-        assert self.proc is not None and self.proc.stdin is not None
-        self.proc.stdin.write(b"FRAME\n" + b"".join(_unpadded(plane) for plane in image.planes))
-        with contextlib.suppress(ConnectionError):
-            await self.proc.stdin.drain()
-
-    async def close(self) -> None:
-        if self.proc is not None and self.proc.returncode is None:
-            with contextlib.suppress(Exception):
-                self.proc.stdin.close()
-            try:
-                await asyncio.wait_for(self.proc.wait(), self.close_timeout)
-            except TimeoutError:
-                self.proc.kill()
-                await self.proc.wait()
-        self.proc = None
-
-
-def _unpadded(plane: Any) -> bytes:
-    """A plane's picture rows without the alignment padding FFmpeg adds to each line (Y4M has none)."""
-    data = bytes(plane)
-    width, stride = plane.width, plane.line_size
-    if stride == width:
-        return data
-    return b"".join(data[row * stride : row * stride + width] for row in range(plane.height))
+    pc: Any
+    window: Window
+    send: Callable[[dict], Awaitable[None]]
+    state: MirrorState
+    wants_sound: bool
+    slot: LatestFrame = field(default_factory=LatestFrame)
+    stats: VideoStats = field(default_factory=VideoStats)
+    sync: LipSync = field(default_factory=LipSync)
+    started: float = field(default_factory=time.monotonic)
+    progress: dict[str, bool] = field(
+        default_factory=lambda: {"answered": False, "ice": False, "dtls": False}
+    )
+    candidates: dict[str, int] = field(default_factory=lambda: {"used": 0, "dropped": 0, "refused": 0})
+    tasks: set[asyncio.Task] = field(default_factory=set)
+    video: Any = None  # the RTCRtpReceivers
+    audio: Any = None
+    player: AudioPlayer | None = None
+    replaced: float | None = None  # when the window was last replaced
+    stall_logged: float | None = None
 
 
 class WebRTCMirrorReceiver:
+    """``window`` makes the window of one session (None: this TV cannot show a picture), ``output``
+    opens the TV's sound output and ``sound`` says whether there is one to open now."""
+
+    window_timeout = WINDOW_TIMEOUT
+    reports = REPORTS
+    report_every = REPORT_EVERY
+
     def __init__(
-        self, sink_factory: Callable[[], FrameSink] = NullSink, *, connect_timeout: float = CONNECT_TIMEOUT
+        self,
+        window: Callable[[], Window] | None = None,
+        *,
+        output: Callable[[], Output] | None = None,
+        sound: Callable[[], bool] = lambda: True,
+        ports: tuple[int, int] | None = None,
+        connect_timeout: float = CONNECT_TIMEOUT,
+        interfaces: Callable[[], list[tuple[str, str]]] | None = None,
     ):
-        self.sink_factory = sink_factory
+        self.window = window
+        self.output = output
+        self.sound = sound
         self.connect_timeout = connect_timeout
-        self.sessions: dict[str, dict[str, Any]] = {}
+        self.network: dict[str, Any] = {"ports": ports}
+        if interfaces is not None:
+            self.network["interfaces"] = interfaces
+        self.sessions: dict[str, Session] = {}
         self.listeners: list[Callable[[MirrorState], None]] = []
         for name in ("aioice", "aiortc"):  # they log candidate addresses at INFO
             logging.getLogger(name).setLevel(logging.WARNING)
 
+    # -- what this TV can do, and what a session is doing ------------------------------------------
+
+    def refusal(self) -> Problem | None:
+        """Why this TV cannot mirror at all, if so."""
+        if not aiortc_available():
+            return Problem("unsupported", "Screen mirroring is not installed on this TV")
+        if self.window is None:
+            return Problem("unsupported", "The TV has no video player (mpv) to show the phone's screen in")
+        return None
+
+    def capabilities(self) -> dict[str, Any] | None:
+        """The contract's ``capabilities.mirror``; None when this TV cannot mirror."""
+        if self.refusal() is not None:
+            return None
+        from aiortc import RTCRtpReceiver
+
+        codecs = [codec.name.upper() for codec in RTCRtpReceiver.getCapabilities("video").codecs]
+        return {
+            "audio": self.output is not None and self.sound(),
+            "video_codecs": [name for name in dict.fromkeys(codecs) if name.lower() not in _NOT_VIDEO_CODECS],
+            "stats": True,
+        }
+
     def state(self, mirror_id: str) -> MirrorState | None:
         session = self.sessions.get(mirror_id)
-        return session["state"] if session else None
+        return session.state if session else None
+
+    async def stats(self, mirror_id: str) -> dict[str, Any] | None:
+        """The contract's stats object; None for a session that is gone."""
+        session = self.sessions.get(mirror_id)
+        if session is None:
+            return None
+        inbound: dict[str, Any] = {"packets_lost": None, "jitter": None}
+        queued = 0
+        if session.video is not None:
+            for report in (await session.video.getStats()).values():
+                if report.type == "inbound-rtp":
+                    inbound = {"packets_lost": report.packetsLost, "jitter": round(report.jitter, 4)}
+            queued = session.video.track._queue.qsize()
+        state = session.state
+        offset = session.sync.offset
+        return {
+            "connection": session.pc.connectionState,
+            "since": round(time.monotonic() - session.started, 1),
+            "video": session.stats.wire(
+                codec=_codec(session.video),
+                width=state.width,
+                height=state.height,
+                dropped=session.slot.dropped,
+                pending=session.slot.pending + queued,
+                **inbound,
+            ),
+            "audio": {
+                "state": state.audio,
+                "codec": _codec(session.audio),
+                "drift": None if offset is None else round(offset, 3),
+            },
+        }
 
     def subscribe(self, listener: Callable[[MirrorState], None]) -> Callable[[], None]:
         self.listeners.append(listener)
@@ -264,72 +286,118 @@ class WebRTCMirrorReceiver:
         session = self.sessions.get(mirror_id)
         if session is None:
             return
-        state = replace(session["state"], **changes)
-        if state != session["state"]:
-            session["state"] = state
+        state = replace(session.state, **changes)
+        if state != session.state:
+            session.state = state
             for listener in list(self.listeners):
                 listener(state)
 
-    async def start(self, mirror_id: str, send_signal: Callable[[dict], Awaitable[None]]) -> ControlResult:
-        if not aiortc_available():
-            return ControlResult(
-                False, Problem("unsupported", "Screen mirroring is not installed on this TV")
-            )
-        if self.sessions:
-            return ControlResult(False, Problem("unsupported", "Another screen is already being mirrored"))
+    # -- a session's life --------------------------------------------------------------------------
+
+    async def start(
+        self,
+        mirror_id: str,
+        send_signal: Callable[[dict], Awaitable[None]],
+        *,
+        audio: bool = False,
+        profile: str | None = None,
+    ) -> ControlResult:
+        problem = self.refusal()
+        if problem is None and self.sessions:
+            problem = Problem("unsupported", "Another screen is already being mirrored")
+        if problem is not None:
+            return ControlResult(False, problem)
         from aiortc import RTCConfiguration, RTCPeerConnection
 
+        assert self.window is not None
+        capable = self.output is not None and self.sound()
         pc = RTCPeerConnection(RTCConfiguration(iceServers=[]))
-        sink = self.sink_factory()
-        self.sessions[mirror_id] = {
-            "pc": pc,
-            "sink": sink,
-            "send": send_signal,
-            "tasks": set(),
-            "state": MirrorState(mirror_id, "connecting"),
-            "started": time.monotonic(),
-            "frames": 0,
-            "progress": {"answered": False, "ice": False, "dtls": False},
-            "candidates": {"used": 0, "dropped": 0},
-        }
+        session = Session(
+            pc,
+            self.window(),
+            send_signal,
+            MirrorState(mirror_id, "connecting", audio="unavailable" if audio and not capable else "off"),
+            wants_sound=audio and capable,
+        )
+        self.sessions[mirror_id] = session
 
         @pc.on("track")
         def on_track(track: Any) -> None:
-            if track.kind == "video":
-                task = asyncio.create_task(self._frames(mirror_id, track, sink))
-                self.sessions[mirror_id]["tasks"].add(task)
-            else:
-                self._set(mirror_id, audio="unsupported")
+            if track.kind == "video" and session.video is None:
+                self._work(session, self._receive(session, track))
+                self._work(session, self._present(mirror_id, session))
+            elif track.kind == "audio" and session.wants_sound and session.player is None:
+                self._work(session, self._sound(mirror_id, session, track))
 
         @pc.on("iceconnectionstatechange")
         def on_ice() -> None:
-            session = self.sessions.get(mirror_id)
             LOG.info("Mirror %s: ICE %s", mirror_id, pc.iceConnectionState)
-            if session is not None and pc.iceConnectionState in ("connected", "completed"):
-                session["progress"]["ice"] = True
+            if pc.iceConnectionState in ("connected", "completed"):
+                session.progress["ice"] = True
 
         @pc.on("connectionstatechange")
         async def on_state() -> None:
             LOG.info("Mirror %s: connection %s", mirror_id, pc.connectionState)
-            session = self.sessions.get(mirror_id)
-            if pc.connectionState in ("failed", "closed") and session is not None:
-                if session["state"].state != "live":
+            if pc.connectionState in ("failed", "closed") and self.sessions.get(mirror_id) is session:
+                if session.state.state != "live":
                     # Never showed a picture: report why it ended.
-                    await self._fail(mirror_id, ending_problem(session["progress"]))
+                    await self._fail(mirror_id, ending_problem(session.progress))
                 else:
                     # After a live picture, the phone hanging up is an ordinary end of sharing.
                     await self.stop(mirror_id)
 
-        session = self.sessions[mirror_id]
-        session["timer"] = asyncio.create_task(self._deadline(mirror_id))
-        LOG.info("Mirror %s: waiting for the phone's offer", mirror_id)
+        self._work(session, self._deadline(mirror_id))
+        self._work(session, self._report(mirror_id, session))
+        LOG.info(
+            "Mirror %s: waiting for the phone's offer (sound %s, profile %s)",
+            mirror_id,
+            "wanted" if session.wants_sound else "not available" if audio else "not wanted",
+            profile or "not given",
+        )
         return ControlResult(True)
+
+    @staticmethod
+    def _work(session: Session, worker: Any) -> None:
+        session.tasks.add(asyncio.create_task(worker))
 
     async def _deadline(self, mirror_id: str) -> None:
         await asyncio.sleep(self.connect_timeout)
         session = self.sessions.get(mirror_id)
-        if session and session["state"].state == "connecting":
-            await self._fail(mirror_id, ending_problem(session["progress"]))
+        if session and session.state.state == "connecting":
+            shown = NO_WINDOW if session.stats.decoded else ending_problem(session.progress)
+            await self._fail(mirror_id, shown)
+
+    async def _report(self, mirror_id: str, session: Session) -> None:
+        waits = iter(self.reports)
+        while True:
+            await asyncio.sleep(next(waits, self.report_every))
+            if session.state.state == "live":
+                self._log_stats(mirror_id, await self.stats(mirror_id))
+
+    @staticmethod
+    def _log_stats(mirror_id: str, stats: dict[str, Any] | None) -> None:
+        if stats is None:
+            return
+        video, audio = stats["video"], stats["audio"]
+        LOG.info(
+            "Mirror %s: %s %sx%s, pictures per second %s received, %s decoded, %s shown; %.1f Mbit/s, "
+            "%s packet(s) lost; %d picture(s) skipped, longest stall %.1f s, window %s; sound %s, "
+            "%s behind the picture",
+            mirror_id,
+            video["codec"],
+            video["width"],
+            video["height"],
+            video["received_fps"],
+            video["decoded_fps"],
+            video["presented_fps"],
+            video["bitrate"] / 1_000_000,
+            video["packets_lost"],
+            video["dropped"],
+            video["longest_stall"],
+            "slow" if video["renderer"]["backpressure"] else "keeping up",
+            audio["state"],
+            "not measured how far" if audio["drift"] is None else f"{audio['drift'] * 1000:.0f} ms",
+        )
 
     async def _fail(self, mirror_id: str, problem: Problem) -> None:
         """End a session with ``problem``: logged, told to the phone, then closed."""
@@ -338,7 +406,7 @@ class WebRTCMirrorReceiver:
             return
         LOG.info("Mirror %s failed (%s): %s", mirror_id, problem.code, problem.message)
         with contextlib.suppress(Exception):
-            await session["send"](
+            await session.send(
                 {
                     "type": "mirror_signal",
                     "mirror_id": mirror_id,
@@ -348,30 +416,118 @@ class WebRTCMirrorReceiver:
         self._set(mirror_id, state="failed", problem=problem)
         await self.stop(mirror_id)
 
-    async def _frames(self, mirror_id: str, track: Any, sink: FrameSink) -> None:
+    async def stop(self, mirror_id: str) -> None:
+        session = self.sessions.pop(mirror_id, None)
+        if session is None:
+            return
+        final = session.state
+        if final.state != "failed":
+            final = replace(final, state="ended")
+        LOG.info("Mirror %s %s: %s", mirror_id, final.state, session.stats.summary(session.slot.dropped))
+        if refused := session.candidates["refused"]:
+            LOG.info("Mirror %s: %d check(s) from outside the home network ignored", mirror_id, refused)
+        for listener in list(self.listeners):  # announced at once; the cleanup below may take a moment
+            listener(final)
+        workers = session.tasks - {asyncio.current_task()}
+        for task in workers:
+            task.cancel()
+        # The sound and the window first: nothing is heard or seen after the end. Closing the window
+        # also frees a worker that is blocked on it.
+        if session.player is not None:
+            await asyncio.to_thread(session.player.close)
+        await session.window.close()
+        await asyncio.gather(*workers, return_exceptions=True)
+        with contextlib.suppress(Exception):
+            await session.pc.close()
+
+    # -- the workers -------------------------------------------------------------------------------
+
+    async def _receive(self, session: Session, track: Any) -> None:
+        """Take every decoded frame as it comes; whether it is shown is not decided here."""
         from aiortc.mediastreams import MediaStreamError
 
-        try:
+        with contextlib.suppress(MediaStreamError):
             while True:
                 frame = await track.recv()
-                session = self.sessions.get(mirror_id)
-                if session is not None:
-                    session["frames"] += 1
-                    previous = session["state"]
-                    if previous.state != "live":
-                        LOG.info(
-                            "Mirror %s: first frame after %.1f s, %dx%d",
-                            mirror_id,
-                            time.monotonic() - session["started"],
-                            frame.width,
-                            frame.height,
-                        )
-                    elif (previous.width, previous.height) != (frame.width, frame.height):
-                        LOG.info("Mirror %s: picture now %dx%d", mirror_id, frame.width, frame.height)
-                self._set(mirror_id, state="live", width=frame.width, height=frame.height)
-                await sink.video(frame)
-        except (MediaStreamError, asyncio.CancelledError):
-            pass
+                now = time.monotonic()
+                session.stats.picture_decoded()
+                session.sync.picture_ready(_timestamp(session.video, frame), now)
+                session.slot.put((frame, now))
+
+    async def _present(self, mirror_id: str, session: Session) -> None:
+        while True:
+            frame, ready = await session.slot.get()
+            hold = ready + session.sync.hold - time.monotonic()
+            if hold > 0:
+                await asyncio.sleep(hold)
+            session.stats.handed_over()
+            try:
+                async with asyncio.timeout(self.window_timeout):
+                    await session.window.show(frame)
+            except (WindowError, TimeoutError) as error:
+                session.stats.refused()
+                reason = str(error) or "it stopped taking pictures"
+                if not await self._replace_window(mirror_id, session, reason):
+                    return
+                continue
+            self._shown(mirror_id, session, frame, session.stats.picture_shown())
+
+    async def _replace_window(self, mirror_id: str, session: Session, reason: str) -> bool:
+        now = time.monotonic()
+        await session.window.close()
+        if session.replaced is not None and now - session.replaced < WINDOW_TRUST:
+            LOG.warning("Mirror %s: the window failed again (%s)", mirror_id, reason)
+            await self._fail(mirror_id, NO_WINDOW)
+            return False
+        LOG.warning("Mirror %s: the window failed (%s); opening another", mirror_id, reason)
+        assert self.window is not None
+        session.replaced = now
+        session.stats.restarts += 1
+        session.window = self.window()
+        return True
+
+    def _shown(self, mirror_id: str, session: Session, frame: Any, stall: float) -> None:
+        now = time.monotonic()
+        previous = session.state
+        size = (frame.width, frame.height)
+        if previous.state != "live":
+            LOG.info("Mirror %s: first picture after %.1f s, %dx%d", mirror_id, now - session.started, *size)
+        elif (previous.width, previous.height) != size:
+            LOG.info("Mirror %s: picture now %dx%d", mirror_id, *size)
+        self._set(mirror_id, state="live", width=frame.width, height=frame.height)
+        recent = session.stall_logged is not None and now - session.stall_logged < 10
+        if stall > LONG_STALL and previous.state == "live" and not recent:
+            session.stall_logged = now
+            LOG.info(
+                "Mirror %s: the picture stood still for %.1f s; %s",
+                mirror_id,
+                stall,
+                session.stats.summary(session.slot.dropped),
+            )
+
+    async def _sound(self, mirror_id: str, session: Session, track: Any) -> None:
+        from aiortc.mediastreams import MediaStreamError
+
+        assert self.output is not None
+        loop = asyncio.get_running_loop()
+
+        def changed(state: str) -> None:  # from the player's thread
+            if state != "playing":
+                session.sync.sound_ended()
+            loop.call_soon_threadsafe(self._sound_changed, mirror_id, state)
+
+        session.player = AudioPlayer(self.output, heard=session.sync.sound_heard, changed=changed)
+        with contextlib.suppress(MediaStreamError):
+            while True:
+                frame = await track.recv()
+                pcm = bytes(frame.planes[0])[: frame.samples * FRAME_BYTES]
+                session.player.push(pcm, _timestamp(session.audio, frame))
+
+    def _sound_changed(self, mirror_id: str, state: str) -> None:
+        LOG.info("Mirror %s: sound %s", mirror_id, state)
+        self._set(mirror_id, audio=state)
+
+    # -- signalling --------------------------------------------------------------------------------
 
     async def signal(self, mirror_id: str, message: dict) -> None:
         session = self.sessions.get(mirror_id)
@@ -383,44 +539,83 @@ class WebRTCMirrorReceiver:
         if "candidate" in message:
             await self._candidate(mirror_id, session, message["candidate"])
 
-    async def _offer(self, mirror_id: str, session: dict[str, Any], offer: str) -> None:
+    async def _offer(self, mirror_id: str, session: Session, offer: str) -> None:
         from aiortc import RTCSessionDescription
 
-        pc = session["pc"]
+        pc = session.pc
         if len(offer) > MAX_SDP or pc.remoteDescription is not None:
             return
         LOG.info("Mirror %s: offer with %s", mirror_id, describe(sdp_summary(offer)))
         try:
             if "\nm=video " not in "\n" + offer.replace("\r\n", "\n"):
                 raise ValueError("no video in the offer")
-            await pc.setRemoteDescription(RTCSessionDescription(filter_sdp(offer), "offer"))
-            for transceiver in pc.getTransceivers():
-                transceiver.direction = "recvonly"
-            dtls = pc.getTransceivers()[0].receiver.transport
+            if session.wants_sound and not offers_opus(offer):
+                # The phone asked, and then could not capture its sound: the picture alone, and say so.
+                session.wants_sound = False
+                self._set(mirror_id, audio="unavailable")
+            description, candidates = split_candidates(offer)
+            await pc.setRemoteDescription(RTCSessionDescription(description, "offer"))
+            self._prepare(session)
+            for candidate in candidates:
+                await self._candidate(mirror_id, session, candidate)
+            dtls = session.video.transport
             dtls.on("statechange", lambda: self._dtls(mirror_id, dtls.state))
             await pc.setLocalDescription(await pc.createAnswer())
         except Exception as error:  # any malformed offer ends the session
             LOG.info("Mirror %s: offer refused (%s)", mirror_id, type(error).__name__)
             await self._fail(mirror_id, BAD_OFFER)
             return
-        answer = pc.localDescription.sdp
-        session["progress"]["answered"] = True
-        LOG.info("Mirror %s: answer with %s", mirror_id, describe(sdp_summary(answer)))
-        await session["send"](
+        answer = tune_answer(pc.localDescription.sdp)
+        summary = sdp_summary(answer)
+        LOG.info("Mirror %s: answer with %s", mirror_id, describe(summary))
+        if not summary["candidates"]:
+            await self._fail(mirror_id, NO_NETWORK)
+            return
+        session.progress["answered"] = True
+        await session.send(
             {"type": "mirror_signal", "mirror_id": mirror_id, "sdp": {"type": "answer", "sdp": answer}}
         )
+
+    def _prepare(self, session: Session) -> None:
+        """After the offer is known and before any socket is open: one picture, one sound at most,
+        the home network only, our bitrate feedback and our measurements."""
+
+        def refused() -> None:
+            session.candidates["refused"] += 1
+
+        connections = {}
+        for transceiver in session.pc.getTransceivers():
+            if transceiver.stopped:  # a section the phone switched off
+                continue
+            receiver = transceiver.receiver
+            ice = receiver.transport.transport._connection
+            connections[id(ice)] = ice
+            wanted = False
+            if transceiver.kind == "video" and session.video is None:
+                wanted, session.video = True, receiver
+                install_estimator(receiver)
+                _listen(receiver, session.sync.video, session.stats.packet)
+            elif transceiver.kind == "audio" and session.wants_sound and session.audio is None:
+                wanted, session.audio = True, receiver
+                # Nothing but Opus: ``AudioPlayer`` takes 48 kHz stereo.
+                transceiver._codecs = [c for c in transceiver._codecs if c.name.lower() == "opus"]
+                _prompt_sound(receiver)
+                _listen(receiver, session.sync.audio)
+            transceiver.direction = "recvonly" if wanted else "inactive"
+        for ice in connections.values():
+            keep_to_lan(ice, refused=refused, **self.network)
 
     def _dtls(self, mirror_id: str, state: str) -> None:
         LOG.info("Mirror %s: DTLS %s", mirror_id, state)
         session = self.sessions.get(mirror_id)
         if session is not None and state == "connected":
-            session["progress"]["dtls"] = True
+            session.progress["dtls"] = True
 
-    async def _candidate(self, mirror_id: str, session: dict[str, Any], candidate: Any) -> None:
+    async def _candidate(self, mirror_id: str, session: Session, candidate: Any) -> None:
         from aiortc.sdp import candidate_from_sdp
 
-        pc = session["pc"]
-        counts = session["candidates"]
+        pc = session.pc
+        counts = session.candidates
         if candidate is None:  # end of candidates
             LOG.info(
                 "Mirror %s: phone sent %d usable candidate(s), %d not on the home network",
@@ -455,22 +650,44 @@ class WebRTCMirrorReceiver:
             return
         counts["used"] += 1
 
-    async def stop(self, mirror_id: str) -> None:
-        session = self.sessions.pop(mirror_id, None)
-        if session is None:
-            return
-        final = session["state"]
-        if final.state != "failed":
-            final = replace(final, state="ended")
-        LOG.info("Mirror %s %s after %d frame(s)", mirror_id, final.state, session["frames"])
-        for listener in list(self.listeners):  # announced at once; the cleanup below may take a moment
-            listener(final)
-        timer = session.get("timer")
-        current = asyncio.current_task()
-        for task in [*session["tasks"], timer]:
-            if task is not None and task is not current:
-                task.cancel()
-        with contextlib.suppress(Exception):
-            await session["pc"].close()
-        with contextlib.suppress(Exception):
-            await session["sink"].close()
+
+# -- what aiortc knows and does not offer: read, or listened to, on one receiver of one session ------
+
+
+def _listen(receiver: Any, clock: Any, packet: Callable[[int, int], None] | None = None) -> None:
+    """Pass each RTP packet's timestamp and size to ``packet`` and each sender report to ``clock``."""
+    handle_rtp, handle_rtcp = receiver._handle_rtp_packet, receiver._handle_rtcp_packet
+
+    async def on_rtp(rtp: Any, arrival_time_ms: int) -> None:
+        if packet is not None:
+            packet(rtp.timestamp, len(rtp.payload))
+        await handle_rtp(rtp, arrival_time_ms=arrival_time_ms)
+
+    async def on_rtcp(rtcp: Any) -> None:
+        if (sender := getattr(rtcp, "sender_info", None)) is not None:
+            clock.report(sender.ntp_timestamp, sender.rtp_timestamp)
+        await handle_rtcp(rtcp)
+
+    receiver._handle_rtp_packet, receiver._handle_rtcp_packet = on_rtp, on_rtcp
+
+
+def _prompt_sound(receiver: Any) -> None:
+    """aiortc keeps every packet of sound back until three more came (60 ms, for nothing: the sound
+    server's buffer evens out the network) and waits 320 ms for a lost one. Here a packet goes on with
+    the next one, and a lost one is given up after 80 ms."""
+    from aiortc.jitterbuffer import JitterBuffer
+
+    receiver._RTCRtpReceiver__jitter_buffer = JitterBuffer(capacity=4)
+
+
+def _timestamp(receiver: Any, frame: Any) -> int | None:
+    """The RTP timestamp a decoded frame came with (aiortc counts ``pts`` from its first frame)."""
+    mapper = getattr(receiver, "_RTCRtpReceiver__timestamp_mapper", None)
+    origin = getattr(mapper, "_origin", None)
+    return None if origin is None or frame.pts is None else (origin + frame.pts) % (1 << 32)
+
+
+def _codec(receiver: Any) -> str | None:
+    """The codec of the last packet, as the contract names it; None before the first."""
+    last = getattr(receiver, "_RTCRtpReceiver__last_packet", None)
+    return last[1].name.upper() if last else None

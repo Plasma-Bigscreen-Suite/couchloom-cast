@@ -7,6 +7,8 @@ whichever plugin the receiver loads first.
 
 from __future__ import annotations
 
+import json
+import logging
 import os
 import socket
 import weakref
@@ -18,12 +20,17 @@ from couchloom_protocol.sandbox import shared_runtime
 
 from .airplay import UxPlayConnection
 from .immich import ImmichConnection, ImmichPhotoSource
-from .mirror import MpvY4MSink, NullSink, WebRTCMirrorReceiver
+from .mirror import WebRTCMirrorReceiver
+from .mirror_audio import PulseOutput, load_pulse, pulse_reachable
+from .mirror_net import parse_ports
+from .mirror_video import MpvWindow
 from .mpv import DirectPlayer, MpvProcess, find_mpv
 from .music_assistant import MusicAssistantConnection
 from .netguard import Policy
 from .proxy import FilteringProxy
 from .transfers import FileTransferStore
+
+LOG = logging.getLogger(__name__)
 
 _SERVICES: weakref.WeakKeyDictionary[Any, Services] = weakref.WeakKeyDictionary()
 _BY_ID: dict[int, Services] = {}
@@ -57,14 +64,35 @@ def _room_name(registry: Any) -> str:
     return str(value) if value else socket.gethostname()
 
 
+def mirror_ports(config_dir: Path) -> tuple[int, int] | None:
+    """The UDP ports mirroring may use, from ``<config>/media/mirror.json`` (``{"ports":
+    "47800-47819"}``), for a firewall that must be told. None: any the system picks."""
+    path = Path(config_dir) / "media" / "mirror.json"
+    try:
+        settings = json.loads(path.read_text())
+        return parse_ports(settings.get("ports"))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, AttributeError) as error:
+        LOG.warning("%s is ignored: %s", path.name, error)
+        return None
+
+
 def build(registry: Any, *, policy: Policy | None = None) -> Services:
     photos = ImmichPhotoSource()
     policy = policy or Policy()
     proxy = FilteringProxy(policy)
-    process = MpvProcess(runtime_dir() / "player", home=Path(registry.cache_dir) / "player-home")
+    home = Path(registry.cache_dir) / "player-home"
+    process = MpvProcess(runtime_dir() / "player", home=home)
     player = DirectPlayer(process, proxy_url=lambda: proxy.url)
     mpv = find_mpv()
-    sink = (lambda: MpvY4MSink(mpv)) if mpv else NullSink
+    pulse = load_pulse()
+    mirror = WebRTCMirrorReceiver(
+        (lambda: MpvWindow(mpv, env={"HOME": str(home)})) if mpv else None,
+        output=(lambda: PulseOutput(pulse)) if pulse is not None else None,
+        sound=pulse_reachable,
+        ports=mirror_ports(registry.config_dir),
+    )
     return Services(
         photos=photos,
         immich=ImmichConnection(registry.config_dir, photos),
@@ -73,7 +101,7 @@ def build(registry: Any, *, policy: Policy | None = None) -> Services:
         policy=policy,
         proxy=proxy,
         player=player,
-        mirror=WebRTCMirrorReceiver(sink),
+        mirror=mirror,
         airplay=UxPlayConnection(
             registry.config_dir, registry.state_dir, room_name=lambda: _room_name(registry)
         ),

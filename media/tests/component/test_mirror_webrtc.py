@@ -1,27 +1,90 @@
 """Screen mirroring over WebRTC: a phone peer (aiortc) and the receiver in one process, on the LAN
-address of this machine; and the Y4M sink against a fake ``mpv`` that records what it is fed."""
+address of this machine, with a window and a sound output the test controls."""
 
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import sys
+import threading
+import time
+from itertools import pairwise
 from pathlib import Path
 
+import pytest
+
 from couchloom_media.mirror import (
+    NO_NETWORK,
     NO_OFFER,
-    MpvY4MSink,
-    NullSink,
+    NO_WINDOW,
     WebRTCMirrorReceiver,
     aiortc_available,
-    lan_address,
 )
+from couchloom_media.mirror_audio import FRAME_BYTES, AudioError
+from couchloom_media.mirror_net import interface_addresses, keep_to_lan, lan_address, lan_addresses
+from couchloom_media.mirror_video import WindowError
 
 
-async def connect_phone(receiver: WebRTCMirrorReceiver, mirror_id: str, track, need, *, audio=False):
-    """Offer ``track`` (and an audio track) from a phone peer; returns (phone, receiver's answer)."""
-    from aiortc import RTCConfiguration, RTCPeerConnection, RTCSessionDescription
+class FakeWindow:
+    """Takes pictures at once, unless the test holds, breaks or hangs it."""
+
+    def __init__(self) -> None:
+        self.shown: list[tuple[float, tuple[int, int]]] = []
+        self.open = asyncio.Event()
+        self.open.set()
+        self.broken = False
+        self.closed = False
+
+    async def show(self, frame) -> None:
+        await self.open.wait()
+        if self.broken:
+            raise WindowError("mpv stopped")
+        self.shown.append((time.monotonic(), (frame.width, frame.height)))
+
+    async def close(self) -> None:
+        self.closed = True
+
+    @property
+    def sizes(self) -> list[tuple[int, int]]:
+        return list(dict.fromkeys(size for _, size in self.shown))
+
+
+class Windows:
+    """The factory a receiver gets, and every window it made."""
+
+    def __init__(self, prepare=lambda window: None) -> None:
+        self.made: list[FakeWindow] = []
+        self.prepare = prepare
+
+    def __call__(self) -> FakeWindow:
+        self.made.append(FakeWindow())
+        self.prepare(self.made[-1])
+        return self.made[-1]
+
+
+class FakeOutput:
+    def __init__(self) -> None:
+        self.played = 0
+        self.times: list[float] = []
+        self.closed = threading.Event()
+
+    def write(self, pcm: bytes) -> None:
+        self.played += len(pcm) // FRAME_BYTES
+        self.times.append(time.monotonic())
+
+    def latency(self) -> float:
+        return 0.05
+
+    def close(self) -> None:
+        self.closed.set()
+
+
+async def connect_phone(
+    receiver: WebRTCMirrorReceiver, mirror_id: str, track, need, *, offer_audio=False, codec=None, **wants
+):
+    """Offer ``track`` (and an audio track) from a phone peer; returns (phone, receiver's answer).
+    ``wants`` is what the phone asked for when it started (``audio``, ``profile``)."""
+    from aiortc import RTCConfiguration, RTCPeerConnection, RTCRtpSender, RTCSessionDescription
     from aiortc.mediastreams import AudioStreamTrack
 
     answers: asyncio.Queue[dict] = asyncio.Queue()
@@ -29,10 +92,13 @@ async def connect_phone(receiver: WebRTCMirrorReceiver, mirror_id: str, track, n
     async def send(message: dict) -> None:
         await answers.put(message)
 
-    assert (await receiver.start(mirror_id, send)).ok
+    assert (await receiver.start(mirror_id, send, **wants)).ok
     phone = RTCPeerConnection(RTCConfiguration(iceServers=[]))
     phone.addTrack(track)
-    if audio:
+    if codec:
+        known = RTCRtpSender.getCapabilities("video").codecs
+        phone.getTransceivers()[0].setCodecPreferences([c for c in known if c.name.upper() == codec])
+    if offer_audio:
         phone.addTrack(AudioStreamTrack())
     await phone.setLocalDescription(await phone.createOffer())
     offer = phone.localDescription.sdp
@@ -65,24 +131,29 @@ def privacy_findings(text: str) -> list:
     return privacy.scan_text(text, "log")
 
 
-async def test_phone_screen_reaches_the_sink(need, caplog):
+async def test_phone_screen_reaches_the_window(need, caplog):
     need(aiortc_available(), "aiortc is not installed")
     caplog.set_level(logging.INFO)
     from aiortc import VideoStreamTrack
 
-    sink = NullSink()
-    receiver = WebRTCMirrorReceiver(lambda: sink, connect_timeout=20)
+    windows = Windows()
+    receiver = WebRTCMirrorReceiver(windows, connect_timeout=20)
     states = []
     receiver.subscribe(states.append)
-    phone, reply, answers, offer = await connect_phone(receiver, "m1", VideoStreamTrack(), need, audio=True)
+    phone, reply, answers, offer = await connect_phone(
+        receiver, "m1", VideoStreamTrack(), need, offer_audio=True
+    )
     assert reply["type"] == "mirror_signal" and reply["mirror_id"] == "m1"
     assert reply["sdp"]["type"] == "answer" and "a=recvonly" in reply["sdp"]["sdp"]
+    # The phone offered sound and did not ask for it: refused in the answer, never decoded.
+    assert "a=inactive" in reply["sdp"]["sdp"].split("m=audio")[1].split("m=")[0]
     assert not (await receiver.start("m2", answers.put)).ok  # one mirror at a time
     await until_state(receiver, lambda: receiver.state("m1").state == "live")
     live = receiver.state("m1")
-    assert (live.width, live.height) == (640, 480) and sink.sizes == [(640, 480)]
-    assert live.audio == "unsupported"  # the phone's sound is reported, not silently dropped
+    assert (live.width, live.height) == (640, 480) and windows.made[0].sizes == [(640, 480)]
+    assert live.audio == "off"
     # Trickled candidates: public, malformed, empty and oversized ones are ignored; LAN ones are added.
+    before = dict(receiver.sessions["m1"].candidates)
     for text in [
         "candidate:9 1 udp 1 8.8.8.8 9 typ host",
         "garbage",
@@ -91,6 +162,8 @@ async def test_phone_screen_reaches_the_sink(need, caplog):
         "candidate:7 1 udp 2130706431 192.168.1.77 50000 typ host",
     ]:
         await receiver.signal("m1", {"candidate": {"candidate": text, "sdpMid": "0", "sdpMLineIndex": 0}})
+    counts = receiver.sessions["m1"].candidates
+    assert (counts["used"], counts["dropped"]) == (before["used"] + 1, before["dropped"] + 1)
     # Neither a media id nor an index: aiortc refuses it, and it is not counted as usable.
     await receiver.signal(
         "m1", {"candidate": {"candidate": "candidate:8 1 udp 2130706431 192.168.1.78 5 typ host"}}
@@ -113,10 +186,10 @@ async def test_phone_screen_reaches_the_sink(need, caplog):
         "Mirror m1: ICE completed",
         "Mirror m1: DTLS connected",
         "Mirror m1: connection connected",
-        "Mirror m1: first frame after",
+        "Mirror m1: first picture after",
         "Mirror m1: a phone candidate was refused (ValueError)",
-        "Mirror m1: phone sent 1 usable candidate(s), 1 not on the home network",
-        "Mirror m1 ended after",
+        f"Mirror m1: phone sent {counts['used']} usable candidate(s), {counts['dropped']} not on the home",
+        "Mirror m1 ended:",
     ):
         assert expected in log, expected
     assert "aioice" not in log and "aiortc" not in log  # they log addresses
@@ -133,11 +206,11 @@ async def test_connected_but_no_picture_is_a_failure(need):
         async def recv(self):
             await asyncio.Future()  # never a frame
 
-    receiver = WebRTCMirrorReceiver(connect_timeout=20)
+    receiver = WebRTCMirrorReceiver(Windows(), connect_timeout=20)
     states = []
     receiver.subscribe(states.append)
     phone, _reply, _answers, _offer = await connect_phone(receiver, "m1", Silent(), need)
-    pc = receiver.sessions["m1"]["pc"]
+    pc = receiver.sessions["m1"].pc
     connected = asyncio.Event()
     pc.on("connectionstatechange", lambda: connected.set() if pc.connectionState == "connected" else None)
     if pc.connectionState != "connected":
@@ -149,7 +222,7 @@ async def test_connected_but_no_picture_is_a_failure(need):
 
 async def test_mirror_that_never_connects_is_closed(need):
     need(aiortc_available(), "aiortc is not installed")
-    receiver = WebRTCMirrorReceiver(connect_timeout=0.2)
+    receiver = WebRTCMirrorReceiver(Windows(), connect_timeout=0.2)
     states = []
     receiver.subscribe(states.append)
     assert (await receiver.start("m1", lambda _m: asyncio.sleep(0))).ok
@@ -167,69 +240,6 @@ async def test_mirror_that_never_connects_is_closed(need):
     assert states[-1].state == "ended"
 
 
-# -- the Y4M sink ----------------------------------------------------------------------------------
-
-FAKE_Y4M_MPV = """\
-import json, os, sys
-data = sys.stdin.buffer.read()
-header, _, rest = data.partition(b"\\n")
-record = {"argv": sys.argv[1:], "header": header.decode(), "bytes": len(rest)}
-record["frames"] = rest.count(b"FRAME\\n")
-with open(os.path.join(os.environ["Y4M_OUT"], f"{os.getpid()}.json"), "w") as f:
-    json.dump(record, f)
-"""
-
-
-def frame(width: int, height: int):
-    import av
-
-    return av.VideoFrame(width=width, height=height, format="rgb24")
-
-
-def records(folder) -> list[dict]:
-    found = [json.loads(p.read_text()) for p in sorted(folder.iterdir(), key=lambda p: p.stat().st_mtime_ns)]
-    return found
-
-
-async def test_y4m_sink_restarts_on_rotation_and_closes(tmp_path, stub_binary, monkeypatch, need):
-    need(aiortc_available(), "aiortc (PyAV) is not installed")
-    out = tmp_path / "out"
-    out.mkdir()
-    monkeypatch.setenv("Y4M_OUT", str(out))
-    sink = MpvY4MSink(str(stub_binary("mpv", FAKE_Y4M_MPV)), extra_args=("--vo=null",))
-    await sink.video(frame(64, 48))
-    await sink.video(frame(64, 48))
-    first = sink.proc
-    await sink.video(frame(48, 64))  # rotated: a new window with the new size, never a stretched picture
-    assert sink.proc is not first and first.returncode == 0 and sink.size == (48, 64)
-    await sink.close()
-    assert sink.proc is None
-    await sink.close()  # twice is harmless
-    landscape, portrait = records(out)
-    assert landscape["header"] == "YUV4MPEG2 W64 H48 F30:1 Ip A1:1 C420jpeg"
-    assert landscape["frames"] == 2 and landscape["bytes"] == 2 * (6 + 64 * 48 * 3 // 2)
-    assert portrait["header"].startswith("YUV4MPEG2 W48 H64 ") and portrait["frames"] == 1
-    assert portrait["bytes"] == 6 + 48 * 64 * 3 // 2
-    assert landscape["argv"][-2:] == ["--vo=null", "-"] and "--no-config" in landscape["argv"]
-
-
-async def test_y4m_sink_survives_a_dead_or_stuck_window(tmp_path, stub_binary, need):
-    need(aiortc_available(), "aiortc (PyAV) is not installed")
-    sink = MpvY4MSink(str(stub_binary("gone", "import sys\nsys.exit(4)\n")))
-    await sink.video(frame(1280, 720))  # bigger than a pipe buffer: the write fails, quietly
-    gone = sink.proc
-    assert await gone.wait() == 4
-    await sink.video(frame(1280, 720))
-    assert sink.proc is not gone  # the window is started again for the next picture
-    await sink.proc.wait()
-    stuck = MpvY4MSink(str(stub_binary("stuck", "import time\ntime.sleep(60)\n")))
-    stuck.close_timeout = 0.2
-    await stuck.video(frame(16, 16))
-    child = stuck.proc
-    await stuck.close()
-    assert child.returncode == -9 and stuck.proc is None
-
-
 async def test_a_phone_that_cannot_be_reached_is_told_why(need, caplog):
     need(aiortc_available(), "aiortc is not installed")
     from aiortc import RTCConfiguration, RTCPeerConnection, VideoStreamTrack
@@ -240,7 +250,7 @@ async def test_a_phone_that_cannot_be_reached_is_told_why(need, caplog):
     async def send(message: dict) -> None:
         sent.append(message)
 
-    receiver = WebRTCMirrorReceiver(connect_timeout=3)
+    receiver = WebRTCMirrorReceiver(Windows(), connect_timeout=3)
     states = []
     receiver.subscribe(states.append)
     assert (await receiver.start("m1", send)).ok
@@ -271,31 +281,468 @@ async def test_a_phone_that_cannot_be_reached_is_told_why(need, caplog):
     await receiver._fail("m2", NO_OFFER)  # already gone: nothing happens
 
 
-async def test_a_turned_phone_changes_the_picture_size(need, caplog):
-    """Rotation mid-stream: the frames change size, the state and the journal follow."""
-    need(aiortc_available(), "aiortc is not installed")
+def pictures(size_of, *, still_after: int | None = None):
+    """A phone screen of 30 pictures a second whose size is ``size_of(n)``."""
+    import av
     from aiortc import VideoStreamTrack
 
-    class Turning(VideoStreamTrack):
-        def __init__(self) -> None:
-            super().__init__()
-            self.count = 0
+    class Screen(VideoStreamTrack):
+        count = 0
 
         async def recv(self):
             pts, time_base = await self.next_timestamp()
             self.count += 1
-            portrait = self.count > 15
-            picture = frame(360, 640) if portrait else frame(640, 360)
+            if still_after is not None and self.count > still_after:
+                await asyncio.Future()
+            picture = av.VideoFrame(*size_of(self.count), "rgb24")
             picture.pts, picture.time_base = pts, time_base
             return picture
 
+    return Screen()
+
+
+async def test_a_turned_phone_changes_the_picture_not_the_window(need, caplog):
+    need(aiortc_available(), "aiortc is not installed")
     caplog.set_level(logging.INFO)
-    sink = NullSink()
-    receiver = WebRTCMirrorReceiver(lambda: sink, connect_timeout=20)
-    phone, _reply, _answers, _offer = await connect_phone(receiver, "m1", Turning(), need)
+    windows = Windows()
+    receiver = WebRTCMirrorReceiver(windows, connect_timeout=20)
+    screen = pictures(lambda n: (360, 640) if n > 15 else (640, 360))
+    phone, *_ = await connect_phone(receiver, "m1", screen, need)
     await until_state(receiver, lambda: receiver.state("m1").height == 640)
-    assert sink.sizes == [(640, 360), (360, 640)]
-    assert "Mirror m1: first frame after" in caplog.text and "640x360" in caplog.text
+    assert len(windows.made) == 1 and windows.made[0].sizes == [(640, 360), (360, 640)]
+    assert "Mirror m1: first picture after" in caplog.text and "640x360" in caplog.text
     assert "Mirror m1: picture now 360x640" in caplog.text
     await phone.close()
     await until_state(receiver, lambda: receiver.state("m1") is None)
+    assert windows.made[0].closed
+
+
+async def test_a_stalled_window_costs_pictures_not_delay_and_then_shows_the_present(need, caplog):
+    need(aiortc_available(), "aiortc is not installed")
+    from aiortc import VideoStreamTrack
+
+    caplog.set_level(logging.INFO)
+    windows = Windows()
+    receiver = WebRTCMirrorReceiver(windows, connect_timeout=20)
+    phone, *_ = await connect_phone(receiver, "m1", VideoStreamTrack(), need)
+    await until_state(receiver, lambda: receiver.state("m1").state == "live")
+    session, window = receiver.sessions["m1"], windows.made[0]
+    window.open.clear()
+    await asyncio.sleep(0.1)
+    before = session.stats.decoded
+    pending, waiting = [], []
+    for _ in range(75):
+        await asyncio.sleep(0.02)
+        waiting.append(session.slot.pending)
+        pending.append((await receiver.stats("m1"))["video"]["pending"])
+    assert max(waiting) == 1
+    assert max(pending) <= 2  # one waits; another may be on its way from the decoder this very moment
+    assert session.stats.decoded - before > 25  # receiving and decoding went on meanwhile
+    during = (await receiver.stats("m1"))["video"]
+    assert during["renderer"] == {"backpressure": True, "restarts": 0}
+    assert during["presented_fps"] < 15 < during["decoded_fps"] and during["dropped"] > 20
+    newest = session.stats.decoded
+    window.open.set()
+    freed = time.monotonic()
+    count = len(window.shown)
+    async with asyncio.timeout(5):
+        while len(window.shown) < count + 3:
+            await asyncio.sleep(0.005)
+    # The picture that was being taken, then the newest one, then live again: nothing is caught up on.
+    assert window.shown[count + 2][0] - freed < 0.5
+    assert session.stats.decoded - newest <= 4
+    assert "the picture stood still for 1." in caplog.text
+    stats = (await receiver.stats("m1"))["video"]
+    assert 1.4 < stats["longest_stall"] < 3 and stats["codec"] == "VP8"
+    assert stats["packets_lost"] == 0 and stats["jitter"] is not None
+    await phone.close()
+    await receiver.stop("m1")
+
+
+@pytest.mark.parametrize("codec", ["VP8", "H264"])
+async def test_a_still_screen_is_not_a_stall_and_its_last_picture_is_shown(need, codec):
+    """The last picture before a screen stands still is not kept back until the next one comes."""
+    need(aiortc_available(), "aiortc is not installed")
+    windows = Windows()
+    receiver = WebRTCMirrorReceiver(windows, connect_timeout=20)
+    screen = pictures(lambda n: (320, 240) if n < 10 else (240, 320), still_after=10)
+    phone, *_ = await connect_phone(receiver, "m1", screen, need, codec=codec)
+    await until_state(receiver, lambda: receiver.state("m1").height == 320, 5)
+    await asyncio.sleep(1.5)
+    video = (await receiver.stats("m1"))["video"]
+    assert video["codec"] == codec and video["longest_stall"] < 1
+    assert receiver.state("m1").state == "live"
+    await phone.close()
+    await receiver.stop("m1")
+
+
+def android_offer(*codecs: tuple[int, str, str]) -> str:
+    """A video offer as libwebrtc on Android writes it: payload type, codec, parameters."""
+    lines = [
+        "v=0",
+        "o=- 1 2 IN IP4 127.0.0.1",
+        "s=-",
+        "t=0 0",
+        "a=group:BUNDLE 0",
+        "m=video 9 UDP/TLS/RTP/SAVPF " + " ".join(str(payload) for payload, _, _ in codecs),
+        "c=IN IP4 0.0.0.0",
+        "a=ice-ufrag:abcd",
+        "a=ice-pwd:" + "a" * 24,
+        "a=fingerprint:sha-256 " + ":".join(["AB"] * 32),
+        "a=setup:actpass",
+        "a=mid:0",
+        "a=sendonly",
+        "a=rtcp-mux",
+    ]
+    for payload, name, parameters in codecs:
+        lines.append(f"a=rtpmap:{payload} {name}/90000")
+        if parameters:
+            lines.append(f"a=fmtp:{payload} {parameters}")
+    # A sound section the phone switched off again.
+    lines += ["m=audio 0 UDP/TLS/RTP/SAVPF 111", "c=IN IP4 0.0.0.0", "a=ice-ufrag:abcd"]
+    lines += ["a=ice-pwd:" + "a" * 24, "a=fingerprint:sha-256 " + ":".join(["AB"] * 32), "a=setup:actpass"]
+    lines += ["a=mid:1", "a=inactive", "a=rtcp-mux", "a=rtpmap:111 opus/48000/2"]
+    return "\r\n".join([*lines, ""])
+
+
+async def test_the_answer_keeps_the_phones_order_of_codecs(need):
+    need(aiortc_available(), "aiortc is not installed")
+    h264 = "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id="
+    high, baseline = (96, "H264", h264 + "640c1f"), (98, "H264", h264 + "42e02a")
+    vp8, vp9 = (100, "VP8", ""), (101, "VP9", "profile-id=0")
+    for offered, expected in (
+        ((high, baseline, vp8, vp9), "98 100"),  # a hardware encoder: H.264, constrained baseline
+        ((vp8, vp9, baseline), "100 98"),
+        ((high, vp9, vp8), "100"),
+    ):
+        sent = []
+
+        async def send(message: dict, sent=sent) -> None:
+            sent.append(message)
+
+        receiver = WebRTCMirrorReceiver(Windows())
+        assert (await receiver.start("m1", send)).ok
+        await receiver.signal("m1", {"sdp": {"type": "offer", "sdp": android_offer(*offered)}})
+        need("sdp" in sent[0], "this machine has no private network address to mirror over")
+        answer = sent[0]["sdp"]["sdp"]
+        assert f"UDP/TLS/RTP/SAVPF {expected}\r\n" in answer
+        assert "m=audio 0 " in answer
+        await receiver.stop("m1")
+
+
+@pytest.mark.parametrize("profile", ["baseline", "high"])
+def test_an_h264_encoders_pictures_come_out_one_by_one(need, profile):
+    """Decoded at once, not kept back for reordering: a phone's last picture may be the last for long."""
+    need(aiortc_available(), "aiortc is not installed")
+    from fractions import Fraction
+
+    import av
+    from aiortc.codecs.h264 import H264Decoder
+    from aiortc.jitterbuffer import JitterFrame
+
+    encoder = av.CodecContext.create("libx264", "w")
+    encoder.width, encoder.height, encoder.pix_fmt = 576, 1280, "yuv420p"
+    encoder.time_base = Fraction(1, 30)
+    encoder.options = {"tune": "zerolatency", "preset": "ultrafast", "profile": profile}
+    decoder = H264Decoder()
+    for n in range(10):
+        frame = av.VideoFrame(576, 1280, "yuv420p")
+        frame.pts = n
+        data = b"".join(bytes(packet) for packet in encoder.encode(frame))
+        out = decoder.decode(JitterFrame(data=data, timestamp=n * 3000))
+        assert [(f.width, f.height, f.pts) for f in out] == [(576, 1280, n * 3000)]
+
+
+async def test_a_window_that_dies_is_replaced_once(need, caplog):
+    need(aiortc_available(), "aiortc is not installed")
+    from aiortc import VideoStreamTrack
+
+    caplog.set_level(logging.INFO)
+    windows = Windows()
+    receiver = WebRTCMirrorReceiver(windows, connect_timeout=20)
+    states = []
+    receiver.subscribe(states.append)
+    phone, _reply, answers, _offer = await connect_phone(receiver, "m1", VideoStreamTrack(), need)
+    await until_state(receiver, lambda: receiver.state("m1").state == "live")
+    windows.made[0].broken = True
+    async with asyncio.timeout(5):
+        while len(windows.made) < 2 or not windows.made[1].shown:
+            await asyncio.sleep(0.01)
+    assert windows.made[0].closed and receiver.state("m1").state == "live"
+    assert (await receiver.stats("m1"))["video"]["renderer"]["restarts"] == 1
+    windows.made[1].open.clear()  # this one hangs instead
+    receiver.window_timeout = 0.2
+    await until_state(receiver, lambda: receiver.state("m1") is None)
+    assert states[-1].problem is NO_WINDOW and windows.made[1].closed and len(windows.made) == 2
+    problem = {"code": "internal", "message": "The TV could not show the phone's screen"}
+    assert (await asyncio.wait_for(answers.get(), 5))["problem"] == problem
+    assert "the window failed (mpv stopped); opening another" in caplog.text
+    assert "the window failed again (it stopped taking pictures)" in caplog.text
+    await phone.close()
+
+
+async def test_a_window_that_never_opens_is_not_blamed_on_the_phone(need):
+    need(aiortc_available(), "aiortc is not installed")
+    from aiortc import VideoStreamTrack
+
+    receiver = WebRTCMirrorReceiver(Windows(lambda window: window.open.clear()), connect_timeout=2)
+    states = []
+    receiver.subscribe(states.append)
+    phone, *_ = await connect_phone(receiver, "m1", VideoStreamTrack(), need)
+    await until_state(receiver, lambda: receiver.state("m1") is None)
+    assert [state.state for state in states] == ["failed", "failed"]  # it was never live
+    assert states[-1].problem is NO_WINDOW
+    await phone.close()
+
+
+async def test_nothing_is_left_after_a_session(need):
+    need(aiortc_available(), "aiortc is not installed")
+    from aiortc import VideoStreamTrack
+
+    windows, outputs = Windows(), []
+
+    def output():
+        outputs.append(FakeOutput())
+        return outputs[-1]
+
+    receiver = WebRTCMirrorReceiver(windows, output=output, connect_timeout=20)
+    before = asyncio.all_tasks()
+    phone, *_ = await connect_phone(
+        receiver, "m1", VideoStreamTrack(), need, offer_audio=True, audio=True, profile="movie"
+    )
+    await until_state(receiver, lambda: receiver.state("m1").audio == "playing")
+    session = receiver.sessions["m1"]
+    windows.made[0].open.clear()  # ended while the window is busy
+    await asyncio.sleep(0.05)
+    started = time.monotonic()
+    await receiver.stop("m1")
+    assert time.monotonic() - started < 2
+    assert outputs[0].closed.is_set() and windows.made[0].closed
+    assert session.pc.connectionState == "closed" and all(task.done() for task in session.tasks)
+    await phone.close()
+    async with asyncio.timeout(5):
+        while asyncio.all_tasks() - before:
+            await asyncio.sleep(0.01)
+    assert not [thread for thread in threading.enumerate() if thread.name.startswith("mirror")]
+
+
+# -- sound -----------------------------------------------------------------------------------------
+
+
+async def test_the_phones_sound_is_played_in_step(need, caplog):
+    need(aiortc_available(), "aiortc is not installed")
+    from aiortc import VideoStreamTrack
+
+    caplog.set_level(logging.INFO)
+    output = FakeOutput()
+    receiver = WebRTCMirrorReceiver(Windows(), output=lambda: output, connect_timeout=20)
+    receiver.reports = (0.2,)
+    receiver.report_every = 0.5
+    phone, reply, *_ = await connect_phone(
+        receiver, "m1", VideoStreamTrack(), need, offer_audio=True, audio=True, profile="movie"
+    )
+    sound = reply["sdp"]["sdp"].split("m=audio")[1].split("m=")[0]
+    assert "a=recvonly" in sound and "opus/48000/2" in sound and "PCMU" not in sound
+    assert "stereo=1" in sound
+    await until_state(receiver, lambda: receiver.state("m1").audio == "playing")
+    async with asyncio.timeout(10):  # both streams' first sender reports
+        while (stats := await receiver.stats("m1"))["audio"]["drift"] is None:
+            await asyncio.sleep(0.05)
+    assert stats["audio"]["state"] == "playing" and stats["audio"]["codec"] == "OPUS"
+    assert abs(stats["audio"]["drift"]) < 0.5
+    assert output.played > 960
+    await asyncio.sleep(0.6)
+    assert "sound wanted, profile movie" in caplog.text and "Mirror m1: sound playing" in caplog.text
+    assert "ms behind the picture" in caplog.text and not privacy_findings(caplog.text)
+    await phone.close()
+    await receiver.stop("m1")
+    assert output.closed.is_set()
+
+
+async def test_a_lost_packet_of_sound_is_not_waited_for(need):
+    need(aiortc_available(), "aiortc is not installed")
+    from aiortc import VideoStreamTrack
+
+    output = FakeOutput()
+    receiver = WebRTCMirrorReceiver(Windows(), output=lambda: output, connect_timeout=20)
+    phone, *_ = await connect_phone(
+        receiver, "m1", VideoStreamTrack(), need, offer_audio=True, audio=True, profile=None
+    )
+    track = receiver.sessions["m1"].audio
+    deliver, count = track._handle_rtp_packet, 0
+
+    async def lossy(packet, arrival_time_ms: int) -> None:
+        nonlocal count
+        count += 1
+        if count % 25:
+            await deliver(packet, arrival_time_ms=arrival_time_ms)
+
+    track._handle_rtp_packet = lossy
+    await until_state(receiver, lambda: receiver.state("m1").audio == "playing")
+    await asyncio.sleep(2)
+    gaps = [b - a for a, b in pairwise(output.times)]
+    assert count > 75 and max(gaps) < 0.2, max(gaps)
+    await phone.close()
+    await receiver.stop("m1")
+
+
+async def test_mirroring_goes_on_without_sound(need):
+    """The TV has none, the phone's offer has none, or the output cannot be opened."""
+    need(aiortc_available(), "aiortc is not installed")
+    from aiortc import VideoStreamTrack
+
+    def refuse():
+        raise AudioError("no sound output (PulseAudio error 6)")
+
+    for options, offered, expected in (
+        ({}, True, "unavailable"),
+        ({"output": refuse, "sound": lambda: False}, True, "unavailable"),
+        ({"output": refuse}, True, "unavailable"),
+        ({"output": FakeOutput}, False, "unavailable"),  # Android refused to capture it after all
+    ):
+        receiver = WebRTCMirrorReceiver(Windows(), connect_timeout=20, **options)
+        phone, *_ = await connect_phone(
+            receiver, "m1", VideoStreamTrack(), need, offer_audio=offered, audio=True
+        )
+        await until_state(
+            receiver, lambda receiver=receiver: receiver.state("m1").state == "live"
+        )  # the picture does not wait for the sound
+        await until_state(
+            receiver,
+            lambda receiver=receiver, expected=expected: receiver.state("m1").audio == expected,
+        )
+        stats = await receiver.stats("m1")
+        assert stats["audio"]["state"] == expected and stats["audio"]["drift"] is None
+        await phone.close()
+        await receiver.stop("m1")
+
+
+async def test_what_this_tv_can_do(need):
+    need(aiortc_available(), "aiortc is not installed")
+    silent = WebRTCMirrorReceiver(Windows())
+    assert silent.capabilities() == {"audio": False, "video_codecs": ["VP8", "H264"], "stats": True}
+    there = True
+    receiver = WebRTCMirrorReceiver(Windows(), output=FakeOutput, sound=lambda: there)
+    assert receiver.capabilities()["audio"] is True
+    there = False  # the sound server went away
+    assert receiver.capabilities()["audio"] is False
+    # No player to show anything in: said before the phone starts, not after a black screen.
+    blind = WebRTCMirrorReceiver()
+    refused = await blind.start("m1", lambda _m: asyncio.sleep(0))
+    assert blind.capabilities() is None and not refused.ok and "mpv" in refused.problem.message
+
+
+# -- the network -----------------------------------------------------------------------------------
+
+
+async def test_a_tv_without_a_home_address_says_so(need):
+    need(aiortc_available(), "aiortc is not installed")
+    from aiortc import RTCConfiguration, RTCPeerConnection, VideoStreamTrack
+
+    sent = []
+
+    async def send(message: dict) -> None:
+        sent.append(message)
+
+    receiver = WebRTCMirrorReceiver(Windows(), interfaces=lambda: [("eno1", "2001:db8::43")])
+    assert (await receiver.start("m1", send)).ok
+    phone = RTCPeerConnection(RTCConfiguration(iceServers=[]))
+    phone.addTrack(VideoStreamTrack())
+    await phone.setLocalDescription(await phone.createOffer())
+    offer = phone.localDescription.sdp
+    await phone.close()
+    await receiver.signal("m1", {"sdp": {"type": "offer", "sdp": offer}})
+    assert receiver.state("m1") is None
+    assert [m.get("problem", {}).get("message") for m in sent] == [NO_NETWORK.message]
+
+
+async def test_the_answer_stays_in_the_port_range(need, caplog):
+    need(aiortc_available(), "aiortc is not installed")
+    from aiortc import VideoStreamTrack
+
+    caplog.set_level(logging.INFO)
+    ports = (47800, 47819)
+    receiver = WebRTCMirrorReceiver(Windows(), ports=ports, connect_timeout=20)
+    phone, reply, *_ = await connect_phone(receiver, "m1", VideoStreamTrack(), need)
+    candidates = [
+        line.split() for line in reply["sdp"]["sdp"].splitlines() if line.startswith("a=candidate:")
+    ]
+    assert candidates and all(ports[0] <= int(c[5]) <= ports[1] for c in candidates)
+    assert all(lan_address(c[4]) for c in candidates)
+    await until_state(receiver, lambda: receiver.state("m1").state == "live")
+    ice = receiver.sessions["m1"].video.transport.transport._connection
+    ice.request_received(None, ("8.8.8.8", 9), None)  # dropped before anyone looks at it
+    await phone.close()
+    await receiver.stop("m1")
+    assert "Mirror m1: 1 check(s) from outside the home network ignored" in caplog.text
+
+
+@pytest.fixture
+async def lan_connection(need):
+    """An aioice connection as a session has it, held to the home network."""
+    need(aiortc_available(), "aiortc is not installed")
+    from aioice import Connection
+
+    made = []
+
+    def make(**options):
+        made.append(Connection(ice_controlling=False))
+        keep_to_lan(made[-1], **options)
+        return made[-1]
+
+    yield make
+    for connection in made:
+        await connection.close()
+
+
+async def test_a_full_port_range_offers_nothing(lan_connection, need, caplog):
+    address = next(iter(lan_addresses(interface_addresses())), None)
+    need(address is not None, "this machine has no private network address")
+    loop = asyncio.get_running_loop()
+    taken, _ = await loop.create_datagram_endpoint(asyncio.DatagramProtocol, local_addr=(address, 0))
+    port = taken.get_extra_info("sockname")[1]
+    connection = lan_connection(ports=(port, port), interfaces=lambda: [("eno1", address)])
+    await connection.gather_candidates()
+    assert connection.local_candidates == [] and "No free port in" in caplog.text
+    assert address not in caplog.text
+    taken.close()
+
+
+async def test_nobody_outside_the_home_network_becomes_a_candidate(lan_connection, need):
+    """A check with the right password from a public address (peer-reflexive), and a ``.local`` name
+    that points at one."""
+    from aioice import Candidate, stun
+
+    address = next(iter(lan_addresses(interface_addresses())), None)
+    need(address is not None, "this machine has no private network address")
+    refused = []
+    connection = lan_connection(interfaces=lambda: [("eno1", address)], refused=lambda: refused.append(1))
+    await connection.gather_candidates()
+    assert [c.host for c in connection.local_candidates] == [address]
+    connection.remote_username, connection.remote_password = "phone", "a password of the phone"
+    connection._early_checks_done = True
+    protocol = connection._protocols[0]
+    answered = []
+    protocol.send_stun = lambda message, addr: answered.append(addr)
+
+    def check(host: str) -> None:
+        request = stun.Message(message_method=stun.Method.BINDING, message_class=stun.Class.REQUEST)
+        request.attributes["USERNAME"] = f"{connection.local_username}:phone"
+        request.attributes["PRIORITY"] = 1845501695
+        request.attributes["ICE-CONTROLLING"] = 1
+        request.add_message_integrity(connection.local_password.encode())
+        protocol.datagram_received(bytes(request), (host, 50000))
+
+    for outside in ("8.8.8.8", "2001:4860:4860::8888", "100.64.0.7"):
+        check(outside)
+        protocol.datagram_received(b"\x80media", (outside, 50000))
+    assert answered == [] and connection.remote_candidates == [] and len(refused) == 3
+    assert connection._queue.empty()
+    check("192.168.1.40")  # the phone, before its own candidates arrived
+    assert answered[0] == ("192.168.1.40", 50000)
+    assert [(c.host, c.type) for c in connection.remote_candidates] == [("192.168.1.40", "prflx")]
+    named = Candidate.from_sdp("7 1 udp 2130706431 phone.local 50002 typ host")
+    connection._add_remote_candidate(named, "203.0.113.9")
+    assert len(refused) == 4 and len(connection.remote_candidates) == 1
+    connection._add_remote_candidate(named, "192.168.1.41")
+    assert len(connection.remote_candidates) == 2

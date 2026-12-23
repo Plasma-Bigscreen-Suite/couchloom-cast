@@ -2,20 +2,22 @@
 ``ffmpeg``, through the ``FilteringProxy``: the first URL, every HLS segment and every redirect
 hop go through the address rules. A playlist whose second segment points at ``127.0.0.1`` and a
 redirect to ``127.0.0.1`` never reach the local server, and a playlist cannot read local files.
-Also the mirroring window: the Y4M stream the sink writes is decoded by the real mpv."""
+Also the mirroring window: the pictures it writes are shown by the real mpv, each as it arrives."""
 
 from __future__ import annotations
 
 import asyncio
+import random
 import re
 import shutil
 import subprocess
+import time
 
 import pytest
 from couchloom_adapters.testing.network import policy_for
 from couchloom_adapters.testing.web import Sites
 
-from couchloom_media.mirror import MpvY4MSink
+from couchloom_media.mirror_video import MpvWindow
 from couchloom_media.mpv import DirectPlayer, MpvProcess
 from couchloom_media.proxy import FilteringProxy
 
@@ -132,21 +134,68 @@ async def test_playlist_cannot_read_local_files(real_player, real_sites):
     assert state.status == "failed" and state.position is None
 
 
-async def test_mirroring_window_decodes_every_frame(tmp_path):
+def picture(width: int, height: int, shade: int = 90):
     import av
 
-    log = tmp_path / "mpv.log"
-    sink = MpvY4MSink(shutil.which("mpv"), extra_args=("--vo=null", "--ao=null", f"--log-file={log}"))
-    # A portrait size whose chroma lines FFmpeg pads (24 bytes wide, stored 32): padding written
-    # into the stream breaks the Y4M framing ("error reading packet: Invalid data").
-    for _ in range(5):
-        await sink.video(av.VideoFrame(width=48, height=64, format="rgb24"))
-    proc = sink.proc
-    await sink.close()
-    assert proc.returncode == 0
-    text = log.read_text()
-    # mpv 0.35 writes "Video --vid=1 (rawvideo 48x64 ..." and "video EOF reached"; 0.41 pads the
-    # track line with spaces and ends the stream with "[vf] filter output EOF".
-    assert re.search(r"Video\s+--vid=1\s+\(rawvideo 48x64", text)
-    assert re.search(r"video EOF reached|\[vf\] filter output EOF", text)
-    assert "error reading packet" not in text and "Invalid data" not in text
+    frame = av.VideoFrame(width, height, "yuv420p")
+    for plane, value in zip(frame.planes, (shade, 128, 128), strict=True):
+        plane.update(bytes([value]) * plane.buffer_size)
+    return frame
+
+
+def flips(stats) -> list[float]:
+    """When mpv put a picture on the screen, from ``--dump-stats``."""
+    return [int(line.split()[0]) / 1e9 for line in stats.read_text().splitlines() if "end video-flip" in line]
+
+
+def mirroring_window(folder, *arguments: str) -> MpvWindow:
+    extra = ("--vo=null", f"--log-file={folder}/mpv.log", f"--dump-stats={folder}/stats", *arguments)
+    return MpvWindow(shutil.which("mpv"), extra_args=extra)
+
+
+async def write_out(window: MpvWindow, size: tuple[int, int]) -> None:
+    """mpv does not flush its stats when it is ended: push what matters out with more of them."""
+    for _ in range(80):
+        await window.show(picture(*size))
+        await asyncio.sleep(0.005)
+
+
+async def test_one_mirroring_window_shows_every_size(tmp_path):
+    window = mirroring_window(tmp_path)
+    # A portrait size whose chroma lines FFmpeg pads (24 bytes wide, stored 32), and turned.
+    sizes = [(48, 64)] * 5 + [(64, 48)] * 5 + [(1280, 720)] * 5
+    for size in sizes:
+        await window.show(picture(*size))
+        await asyncio.sleep(0.05)
+    await write_out(window, sizes[-1])
+    assert window.proc.poll() is None  # the same mpv, still there
+    await window.close()
+    assert window.proc.poll() is not None
+    assert len(flips(tmp_path / "stats")) >= len(sizes)
+    log = (tmp_path / "mpv.log").read_text()
+    turned = re.findall(r"VO: \[null\] (\d+x\d+)", log)
+    assert turned == ["48x64", "64x48", "1280x720"]
+    assert "error reading packet" not in log and "Invalid" not in log
+
+
+async def test_mirrored_pictures_are_shown_as_they_arrive(tmp_path):
+    """A slow, uneven sender: no picture waits for others to come. (A pipe that claims 30 pictures a
+    second made mpv pause until 30 of them were there: 5 seconds at this rate.)"""
+    window = mirroring_window(tmp_path)
+    rhythm = random.Random(7)
+    given = []
+    for n in range(48):
+        given.append(time.monotonic())
+        await window.show(picture(576, 1280, 40 + n))
+        # about six a second; then a still screen that is repeated once a second
+        await asyncio.sleep(rhythm.uniform(0.05, 0.3) if n < 42 else 1.0)
+    await write_out(window, (576, 1280))
+    await window.close()
+    shown = flips(tmp_path / "stats")[: len(given)]
+    assert len(shown) == len(given)
+    # mpv's clock is its own, so distances are compared. Its start holds back the first pictures.
+    for n in range(5, len(given)):
+        waited, seen = given[n] - given[n - 1], shown[n] - shown[n - 1]
+        assert seen < waited + 0.25, (
+            f"picture {n} came {waited:.2f} s after the last, shown after {seen:.2f} s"
+        )
