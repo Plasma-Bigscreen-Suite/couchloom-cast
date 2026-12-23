@@ -12,7 +12,7 @@ is put down. Everything stays on the home network.
 | Android | [couchloom-cast-android](https://github.com/Plasma-Bigscreen-Suite/couchloom-cast-android) | Kotlin and Compose app in its own repository; no Google Play services; works on GrapheneOS. |
 | Browser | [web/](web/README.md) | Safari web app and guest page, served by the receiver behind your own HTTPS name. |
 | Apple Shortcut | [shortcuts/](shortcuts/README.md) | `Cast to Couchloom` for the iPhone Share Sheet. |
-| Players and sources | [adapters/](adapters/README.md), [media/](media/README.md) | VacuumTube, Stremio TV, Couchside and Music Assistant, read-only Immich, direct playback with mpv, file transfers, mirroring, optional AirPlay. |
+| Players and sources | [adapters/](adapters/README.md), [media/](media/README.md) | VacuumTube, Stremio TV, Couchside and Music Assistant, read-only Immich, direct playback with mpv, file transfers, mirroring, AirPlay (UxPlay, in the Flatpak). |
 | Suite glue | [integrations/](integrations/README.md) | Couchloom Remote (CEC, volume, navigation keys), Home Assistant, Glance. Changes in the other suite repositories: [UPSTREAM.md](integrations/UPSTREAM.md). |
 | Packaging | [packaging/](packaging/) | Installer, service unit, launch entry, release files, doctor, the [updater](#updates), [diagnostics](packaging/docs/DIAGNOSTICS.md), the [Flatpak](packaging/flatpak/README.md). |
 
@@ -96,15 +96,35 @@ Pairings, settings and connections stay. What each release changes for an upgrad
 The same switch is **Automatic updates** in TV preferences; `install.sh --no-auto-update`
 installs with the timer off, and a reinstall keeps it the way it was.
 
-A new installation starts private: no phones, no guest invite, no history, AirPlay off, no
-browser access until you give the TV an HTTPS name ([web/docs/DEPLOY.md](web/docs/DEPLOY.md)).
+A new installation starts private: no phones, no guest invite, no history, no browser
+access until you give the TV an HTTPS name ([web/docs/DEPLOY.md](web/docs/DEPLOY.md)).
 
 ## Phones
 
 - **Android and GrapheneOS**: the app from [couchloom-cast-android](https://github.com/Plasma-Bigscreen-Suite/couchloom-cast-android).
 - **iPhone and iPad**: the web app from the TV's QR code, the Shortcut once you have signed it on
-  an Apple device, or AirPlay where `uxplay` is installed.
+  an Apple device, or [AirPlay](#airplay).
 - **Guests**: scan the guest QR; nothing to install.
+
+## AirPlay
+
+The Flatpak brings [UxPlay](https://github.com/FDH2/UxPlay) 1.73.7, a separate program under the
+GPL-3.0 that the receiver starts and watches; its licence is in the Flatpak. AirPlay is on after the
+install, under the TV's name. With the per-user install, install the distribution's packages
+(Debian, Ubuntu, KDE neon: `uxplay gstreamer1.0-libav avahi-daemon`) and turn it on.
+
+| From an iPhone, iPad or Mac | |
+|---|---|
+| The screen, with sound | Control Center, **Screen Mirroring**, then the TV |
+| Music and other sound | AirPlay in the music app; title, artist and cover show on the TV and phones |
+| Videos | AirPlay in the **YouTube** app. It is the only app whose videos UxPlay supports. Netflix, Disney+, Apple TV and other protected apps cannot send theirs, and mirror as a black picture |
+| Links | not through AirPlay: use the Shortcut or the web app, which need the browser address in Settings |
+
+**Who can use it**: on the TV, Settings, Connections, **AirPlay receiver**: Off, Anyone on this
+network, **PIN shown on the TV** (the default: once for each new device) or Password. The PIN keeps
+ordinary iPhones, iPads and Macs out until someone reads it off the TV, but UxPlay lets a purpose-made
+sender on your network past it; the password is checked before any mirroring or sound. Changing it while a phone is
+connected asks first. Ports and problems: [DIAGNOSTICS](packaging/docs/DIAGNOSTICS.md#airplay).
 
 ## Share links from a phone
 

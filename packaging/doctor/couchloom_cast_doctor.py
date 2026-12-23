@@ -151,6 +151,52 @@ def ui_answers(sock: Path, timeout: float = 2.0) -> bool:
         return False
 
 
+def ui_snapshot(sock: Path, timeout: float = 5.0) -> dict:
+    """The receiver's own state: the first line it sends on ui.sock."""
+    try:
+        with socket.socket(socket.AF_UNIX) as client:
+            client.settimeout(timeout)
+            client.connect(str(sock))
+            data = json.loads(client.makefile("rb").readline())
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+# Why AirPlay does not work (`receiver.airplay.reason`, protocol/CONTRACT.md section 14): what to do.
+AIRPLAY_ADVICE = {
+    "codecs": "Install GStreamer's libav plugins (gst-libav, or gstreamer1.0-libav)",
+    "password_missing": "Set a password: TV settings, Connections, AirPlay receiver",
+    "access_unsupported": "Update uxplay, or choose another access in TV settings, Connections",
+    "port_in_use": "See which program has the ports: ss -lntup | grep -E ':710[0-2]'",
+    "no_mdns": "Start Avahi: sudo systemctl enable --now avahi-daemon",
+    "starting": "Run this again in a minute",
+    "stopped": f"journalctl --user -u {UNIT} | grep -i airplay",
+    "not_visible": "Phones must be on the same network (not a guest network or another VLAN)",
+}
+AIRPLAY_PORTS = "TCP and UDP 7100-7102, and UDP 5353 for finding the TV"
+
+
+def check_airplay(places: Places) -> list[Finding]:
+    """AirPlay as the receiver sees it. Nothing to say when it does not answer (reported above)."""
+    receiver = ui_snapshot(places.runtime / "ui.sock").get("receiver")
+    airplay = receiver.get("airplay") if isinstance(receiver, dict) else None
+    if not isinstance(airplay, dict) or "available" not in airplay:
+        return []
+    if not airplay["available"]:
+        return [Finding("ok", "AirPlay is not installed (optional: the distribution's uxplay package)")]
+    if not airplay.get("enabled"):
+        return [Finding("ok", "AirPlay is off (TV settings, Connections, AirPlay receiver)")]
+    if airplay.get("reachable"):
+        return [Finding("ok", f"AirPlay is on; a firewall must let in {AIRPLAY_PORTS}")]
+    reason = airplay.get("reason") or "unknown"
+    return [
+        Finding(
+            "warn", f"AirPlay does not work ({reason})", AIRPLAY_ADVICE.get(reason, AIRPLAY_ADVICE["stopped"])
+        )
+    ]
+
+
 def check_service(kind: str = NATIVE, places: Places | None = None) -> list[Finding]:
     if kind == SANDBOX:
         # systemd is the host's; from inside, a receiver that answers on ui.sock is running.
@@ -1098,6 +1144,7 @@ def run(argv: list[str] | None = None) -> int:
         *check_service(kind, places),
         *check_running_version(kind),
         *check_ports(places, args.native_port, args.browser_port),
+        *check_airplay(places),
         *check_identity(places),
         *check_browser(places, args.offline),
         *check_ui_module(kind=kind),

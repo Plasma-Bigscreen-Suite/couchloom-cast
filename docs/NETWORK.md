@@ -13,6 +13,7 @@ the lock. What still has to be tried on a real routed VLAN is in [DEVICE-TESTS.m
 |---|---|---|---|
 | Phones: pairing, casts, remote, file transfers, mirroring's signalling | TCP 8771 (TLS, IPv4, every interface) | the phone | yes, with a rule |
 | Mirroring's picture and sound | UDP, one port per TV address, for each mirror: any the system picks (Linux's default range: 32768-60999), or one of [your own range](#a-smaller-udp-range) | both ends, at the same time | yes, with a rule |
+| AirPlay from an iPhone, while it is on | TCP and UDP 7100-7102 | the phone | no: iPhones find it by mDNS only ([DIAGNOSTICS.md](../packaging/docs/DIAGNOSTICS.md#airplay)) |
 | Finding the TV (mDNS, `_couchloom-cast._tcp`) | UDP 5353, multicast 224.0.0.251 | both ends | no: multicast stays on one network |
 | Browser access (Safari, guests) | TCP 8772 on 127.0.0.1 only, behind your own reverse proxy | the proxy | the proxy's port, not 8772 |
 | The same, for a reverse proxy on another computer; off unless its address is set on the TV | TCP 8773 (TLS) on the home network | the proxy | from the proxy only |

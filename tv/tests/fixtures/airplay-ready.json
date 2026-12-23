@@ -1,0 +1,36 @@
+{
+  "_comment": "Sample data for TV app screenshots and tests only. T13 and T19 with AirPlay's own state: on, a PIN for new devices.",
+  "extends": "household-owner",
+  "receiver": {
+    "state": "ready",
+    "browser_origin": "https://cast.home.example",
+    "airplay": {
+      "enabled": true,
+      "reachable": true,
+      "name": "Living Room TV",
+      "available": true,
+      "running": true,
+      "reason": null,
+      "access": "pin",
+      "password_set": false,
+      "active": false
+    },
+    "cec": {
+      "connected": true,
+      "tv_power": "on",
+      "active_source": true
+    }
+  },
+  "settings": {
+    "tv.name": "Living Room TV",
+    "cec.wake_and_switch": true,
+    "guest.decision": "ask",
+    "history.enabled": true,
+    "artwork.colors": "artwork",
+    "airplay.enabled": true,
+    "browser.origin": "https://cast.home.example",
+    "setup.done": true,
+    "update.auto": true,
+    "airplay.access": "pin"
+  }
+}

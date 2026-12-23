@@ -19,6 +19,10 @@ PROTOCOL = 1
 __all__ = [
     "ACTIONS",
     "ACTIVE_STATUSES",
+    "AIRPLAY_ACCESS",
+    "AIRPLAY_KINDS",
+    "AIRPLAY_PASSWORD_PATTERN",
+    "AIRPLAY_REASONS",
     "AVAILABILITIES",
     "BROWSER_REASONS",
     "BROWSER_STATES",
@@ -129,12 +133,13 @@ EVENTS = (
     "devices",
     "history",
     "update",  # added 2026-12-23: the host updater's progress (CONTRACT section 12)
+    "airplay_pin",  # added 2026-12-23: the PIN an iPhone asks for (CONTRACT section 14)
     "browser",  # added 2026-12-23: browser access and its test (CONTRACT section 13)
     # a revision this viewer may not see; it keeps revisions gap-free per viewer
     "revision",
 )
 
-SURFACES = ("incoming_cast", "pairing_request", "match", "recovery", "mirror")
+SURFACES = ("incoming_cast", "pairing_request", "match", "recovery", "mirror", "airplay_pin")
 PAIRING_STATES = ("pending", "approved", "declined", "expired", "canceled")
 QUEUE_PAUSED_REASONS = ("awaiting_person", "player_unavailable", "stopped")
 TRANSFER_STATES = ("receiving", "validating", "ready", "failed", "canceled")
@@ -170,6 +175,7 @@ SETTINGS_DEFAULTS = {
     "history.enabled": False,
     "artwork.colors": "artwork",
     "airplay.enabled": False,
+    "airplay.access": "pin",  # added 2026-12-23: who may use AirPlay (CONTRACT section 14)
     "browser.origin": None,
     "setup.done": False,
     "shortcut.url": None,  # added 2026-12-21: the owner's iCloud link to the signed Shortcut
@@ -181,7 +187,24 @@ SETTINGS_DEFAULTS = {
 # What a phone with the "configure" permission may read and change (GET and PUT /api/v1/settings).
 DEVICE_SETTINGS = ("browser.origin", "browser.proxy_address", "shortcut.url")
 SHORTCUT_URL_PATTERN = r"https://www\.icloud\.com/shortcuts/[0-9a-f]{32}"
+# AirPlay (CONTRACT section 14, added 2026-12-23).
+AIRPLAY_ACCESS = ("anyone", "pin", "password")
+AIRPLAY_KINDS = ("screen", "audio", "video")
+# Printable ASCII without spaces, quotes or backslashes, and not starting with a dash (UxPlay's rules).
+AIRPLAY_PASSWORD_PATTERN = r"(?!-)[!#-&(-\[\]-~]{6,64}"
+AIRPLAY_REASONS = (
+    "not_installed",  # no UxPlay on this TV (the per-user install without the distribution's package)
+    "codecs",  # GStreamer lacks the H.264 or AAC decoders
+    "password_missing",  # password access without a password
+    "access_unsupported",  # the installed UxPlay is too old for this kind of access
+    "port_in_use",  # another program holds the AirPlay ports
+    "no_mdns",  # Avahi is not running, so phones cannot find the TV
+    "starting",
+    "stopped",  # it ended by itself and is being started again
+    "not_visible",  # it runs, but its name does not show up on the network
+)
 SETTINGS_CHOICES = {
+    "airplay.access": AIRPLAY_ACCESS,
     "guest.decision": ("ask", "queue_only", "block"),
     "artwork.colors": ("artwork", "theme"),
 }

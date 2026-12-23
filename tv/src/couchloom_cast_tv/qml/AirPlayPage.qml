@@ -4,18 +4,18 @@ import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 import org.kde.bigscreen.ui as BigscreenUI
 
-// T19 AirPlay guide for iPhone and iPad: how to send video or audio and how to mirror the
-// whole screen. The TV is called available only when the receiver says its AirPlay receiver is
-// on and reachable; otherwise the screen says what is wrong and Receiver settings fixes it.
+// T19 AirPlay guide for iPhone, iPad and Mac: one line each on mirroring, music, videos from an app
+// and links (which AirPlay cannot carry). The TV is called available only when the receiver says
+// phones can find it, with who may use it; otherwise the screen says what is wrong and Receiver
+// settings fixes it.
 BigscreenUI.Page {
     id: page
     objectName: "airplayPage"
     readonly property string screenName: "airplay"
     readonly property string screenId: "T19"
-    readonly property var airplay: (cast.snapshot.receiver || {}).airplay || {}
-    readonly property string tvName: airplay.name || (cast.snapshot.settings || {})["tv.name"] || (cast.snapshot.tv || {}).name || ""
-    readonly property bool enabledHere: !!airplay.enabled
-    readonly property bool available: enabledHere && !!airplay.reachable
+    readonly property string tvName: airplay.airplay.name || (cast.snapshot.settings || {})["tv.name"] || (cast.snapshot.tv || {}).name || ""
+
+    AirPlayStatus { id: airplay }
 
     padding: 0
     background: SetupBackground {}
@@ -24,8 +24,8 @@ BigscreenUI.Page {
 
     ColumnLayout {
         x: 90
-        y: 186
-        width: 560
+        y: 142
+        width: 580
         spacing: 0
         Eyebrow { text: i18n("iPhone and iPad") }
         BigscreenUI.Label {
@@ -38,27 +38,31 @@ BigscreenUI.Page {
             font.letterSpacing: -1
             Accessible.role: Accessible.Heading
         }
-        BigscreenUI.Label {
-            Layout.fillWidth: true
-            Layout.topMargin: 26
-            text: i18n("For video or audio, open AirPlay in the app and choose %1.", page.tvName)
-            color: Theme.text
-            opacity: 0.9
-            font.pixelSize: 21
-            lineHeight: 1.2
-            wrapMode: Text.Wrap
-        }
-        BigscreenUI.Label {
-            Layout.fillWidth: true
-            Layout.topMargin: 30
-            text: i18n("To show your whole screen, open Control Center and choose Screen Mirroring, then this TV.")
-            color: Theme.secondary
-            font.pixelSize: 21
-            lineHeight: 1.2
-            wrapMode: Text.Wrap
+        Repeater {
+            model: [
+                { name: "mirror", icon: "monitor-symbolic",
+                  text: i18n("Show your screen: open Control Center, Screen Mirroring, then choose %1.", page.tvName) },
+                { name: "music", icon: "music-note-16th-symbolic",
+                  text: i18n("Play music: tap AirPlay in the music app, then choose this TV.") },
+                { name: "video", icon: "media-playback-start-symbolic",
+                  text: i18n("Play a video: tap AirPlay in the YouTube app. Netflix and other protected apps cannot send theirs.") },
+                { name: "links", icon: "internet-services-symbolic",
+                  text: i18n("Share a link: use the Shortcut or the web app. They need the browser address in Settings.") }
+            ]
+            delegate: InfoLine {
+                required property var modelData
+                required property int index
+                objectName: "airplay_" + modelData.name
+                Layout.fillWidth: true
+                Layout.topMargin: index === 0 ? 28 : 18
+                iconName: modelData.icon
+                text: modelData.text
+                pixelSize: Theme.body
+                bold: false
+            }
         }
         RowLayout {
-            Layout.topMargin: 52
+            Layout.topMargin: 40
             spacing: 22
             BigscreenUI.KeyNavigationGroup.orientation: Qt.Horizontal
             CastButton {
@@ -88,7 +92,7 @@ BigscreenUI.Page {
             Layout.alignment: Qt.AlignHCenter
             implicitWidth: 150
             implicitHeight: 136
-            color: page.available ? Theme.mint : Theme.secondary
+            color: airplay.ready ? Theme.mint : Theme.secondary
         }
         BigscreenUI.Label {
             Layout.fillWidth: true
@@ -105,10 +109,21 @@ BigscreenUI.Page {
             Layout.fillWidth: true
             Layout.topMargin: 14
             horizontalAlignment: Text.AlignHCenter
-            text: page.available ? i18n("Available on this Wi-Fi network")
-                  : page.enabledHere ? i18n("Not reachable right now. Check that the TV is on the same network.")
+            text: airplay.problem !== "" ? airplay.problem
+                  : airplay.ready ? i18n("Available on this Wi-Fi network")
                   : i18n("AirPlay is off on this TV. Turn it on in Receiver settings.")
-            color: page.available ? Theme.secondary : Theme.warning
+            color: airplay.ready || airplay.starting ? Theme.secondary : Theme.warning
+            font.pixelSize: 18
+            wrapMode: Text.Wrap
+        }
+        BigscreenUI.Label {
+            objectName: "airplayAccessLine"
+            Layout.fillWidth: true
+            Layout.topMargin: 8
+            visible: airplay.ready && text !== ""
+            horizontalAlignment: Text.AlignHCenter
+            text: airplay.accessText
+            color: Theme.secondary
             font.pixelSize: 18
             wrapMode: Text.Wrap
         }

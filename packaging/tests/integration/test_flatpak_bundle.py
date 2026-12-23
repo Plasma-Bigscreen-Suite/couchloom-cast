@@ -338,6 +338,27 @@ def test_the_bundled_mpv_plays_a_file(installed):
     assert done.returncode == 0, done.stdout + done.stderr
 
 
+AIRPLAY_ELEMENTS = (
+    # UxPlay's pipelines (H.264 and H.265 screens, AAC-ELD and ALAC sound), then YouTube's HLS
+    "appsrc h264parse h265parse avdec_h264 avdec_h265 decodebin videoconvert waylandsink"
+    " avdec_aac avdec_alac audioconvert audioresample volume level pulsesink autoaudiosink"
+    " playbin3 hlsdemux2 souphttpsrc tsdemux aacparse"
+)
+
+
+def test_uxplay_runs_inside_with_its_gstreamer_elements_and_licences(installed):
+    helped = in_app("uxplay", "-h")
+    assert "UxPlay 1.73" in helped.stdout + helped.stderr
+    for option in ("-pin", "-reg", "-pw", "-hls", "-p "):  # what couchloom_media.airplay passes
+        assert option in helped.stdout, option
+    check = f'for e in {AIRPLAY_ELEMENTS}; do gst-inspect-1.0 --exists "$e" || echo "missing $e"; done'
+    done = in_app("sh", "-c", check)
+    assert done.returncode == 0 and "missing" not in done.stdout, done.stdout + done.stderr
+    licences = in_app("sh", "-c", f"cd /app/share/licenses/{APP_ID} && head -3 uxplay/LICENSE && ls").stdout
+    assert "GNU GENERAL PUBLIC LICENSE" in licences
+    assert {"uxplay", "libplist", "avahi"} <= set(licences.split())
+
+
 def test_the_host_service_file_runs_the_flatpak(installed):
     done = in_app("cat", "/app/share/couchloom-cast/couchloom-castd.service")
     assert done.stdout == (PACKAGING / "flatpak/couchloom-castd.service").read_text()

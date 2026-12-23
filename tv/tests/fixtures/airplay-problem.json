@@ -1,0 +1,24 @@
+{
+  "_comment": "Sample data for TV app screenshots and tests only. T13 and T19: AirPlay is on, but another program holds its ports.",
+  "extends": "airplay-ready",
+  "receiver": {
+    "state": "ready",
+    "browser_origin": "https://cast.home.example",
+    "airplay": {
+      "enabled": true,
+      "reachable": false,
+      "name": "Living Room TV",
+      "available": true,
+      "running": false,
+      "reason": "port_in_use",
+      "access": "pin",
+      "password_set": false,
+      "active": false
+    },
+    "cec": {
+      "connected": true,
+      "tv_power": "on",
+      "active_source": true
+    }
+  }
+}

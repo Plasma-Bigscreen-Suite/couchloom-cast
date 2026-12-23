@@ -35,6 +35,12 @@ finish-args:
   - --talk-name=org.bigscreen.Remote
   # Glance: the toasts for new requests.
   - --talk-name=org.bigscreen.Glance
+  # AirPlay: UxPlay announces the TV through the host's avahi-daemon, and the receiver looks there
+  # whether the name is out. The only system bus name; the sandbox cannot answer mDNS for AirPlay
+  # by itself, because UxPlay registers through Avahi's DNS-SD library.
+  - --system-talk-name=org.freedesktop.Avahi
+  # The screen stays on while an iPhone mirrors or plays (Inhibit and UnInhibit).
+  - --talk-name=org.freedesktop.ScreenSaver
   # The bridge's token, read-only: one folder of the host's config, never written.
   - --filesystem=xdg-config/bigscreen-bridge:ro
   # The person's colour scheme (a high-contrast theme wins over the app's colours).
@@ -175,6 +181,79 @@ modules:
       - type: git
         url: https://github.com/KDE/bigscreen-ui.git
         commit: ef7d939b8de6485ae2a64a7bce21182cd7991df6
+
+  # UxPlay, the AirPlay receiver (GPL-3.0-or-later): a separate program that couchloom-castd starts
+  # and watches (media/src/couchloom_media/airplay.py), never linked into Couchloom Cast. The
+  # runtime has OpenSSL, D-Bus and every GStreamer element it uses (libav, VA-API, playbin3, HLS,
+  # waylandsink, PulseAudio); libplist and Avahi's DNS-SD library are built here for it.
+  - name: uxplay
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      # Without it the build is tuned to the build machine's processor and may not run on the TV.
+      - -DNO_MARCH_NATIVE=ON
+    cleanup:
+      - /bin/uxplay-beacon.py
+      - /bin/uxplay_beacon_module_*
+    post-install:
+      - install -Dm644 LICENSE ${FLATPAK_DEST}/share/licenses/${FLATPAK_ID}/uxplay/LICENSE
+      - install -Dm644 lib/llhttp/LICENSE-MIT ${FLATPAK_DEST}/share/licenses/${FLATPAK_ID}/uxplay/LICENSE-llhttp
+    sources:
+      - type: git
+        url: https://github.com/FDH2/UxPlay.git
+        tag: v1.73.7
+        commit: df67c212a433cf6dda3676dd40c097900d24e645
+    modules:
+      - name: libplist
+        config-opts:
+          - --disable-static
+          - --without-cython
+          - --without-tools
+        post-install:
+          - install -Dm644 COPYING.LESSER ${FLATPAK_DEST}/share/licenses/${FLATPAK_ID}/libplist/COPYING.LESSER
+        cleanup:
+          - /lib/libplist++*
+        sources:
+          - type: archive
+            url: https://github.com/libimobiledevice/libplist/releases/download/2.8.1/libplist-2.8.1.tar.bz2
+            sha256: 2a1792e5820e1657c173735fde75baeebd6dd967d2ac47be1e3891ddc64ebefa
+      # Only libdns_sd: it registers AirPlay with the host's avahi-daemon over the system bus. The
+      # runtime has libavahi-client and libavahi-common of this same version, but not this library.
+      - name: avahi-compat-libdns_sd
+        config-opts:
+          - --with-distro=none
+          - --disable-static
+          - --disable-nls
+          - --enable-compat-libdns_sd
+          - --disable-libdaemon
+          - --disable-libevent
+          - --disable-gdbm
+          - --disable-glib
+          - --disable-gobject
+          - --disable-introspection
+          - --disable-qt3
+          - --disable-qt4
+          - --disable-qt5
+          - --disable-gtk
+          - --disable-gtk3
+          - --disable-mono
+          - --disable-monodoc
+          - --disable-python
+          - --disable-manpages
+          - --disable-xmltoman
+          - --disable-doxygen-doc
+        post-install:
+          - install -Dm644 LICENSE ${FLATPAK_DEST}/share/licenses/${FLATPAK_ID}/avahi/LICENSE
+        cleanup:
+          - /bin
+          - /etc
+          - /lib/libavahi-*
+          - /lib/avahi
+          - /share/avahi
+        sources:
+          - type: archive
+            url: https://github.com/avahi/avahi/releases/download/v0.8/avahi-0.8.tar.gz
+            sha256: 060309d7a333d38d951bc27598c677af1796934dbd98e1024e7ad8de798fedda
 
   # The Python dependencies, from the hashed lock (requirements.txt): written by pydeps.py at
   # build time, one file per package and architecture, each checked against the lock.

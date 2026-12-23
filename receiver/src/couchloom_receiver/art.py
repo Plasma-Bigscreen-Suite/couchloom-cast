@@ -11,7 +11,7 @@ from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
 
-from .util import mac
+from .util import digest, mac
 
 PREFIX = "/api/v1/art/"
 MAX_ENTRIES = 2000
@@ -21,7 +21,7 @@ MAX_BYTES = 5 * 1024 * 1024
 
 @dataclass(frozen=True)
 class ArtEntry:
-    kind: str  # url | immich | fixture
+    kind: str  # url | immich | fixture | airplay
     value: str
     scope: str
 
@@ -47,6 +47,17 @@ class ArtRegistry:
             self.entries.popitem(last=False)
         return PREFIX + opaque
 
+    def picture(self, kind: str, body: bytes | None) -> str | None:
+        """Register a picture that exists only in memory (an AirPlay cover, JPEG or PNG)."""
+        if not body:
+            return None
+        path = self.register(kind, digest(body.hex()))
+        assert path is not None
+        self.remember(
+            path.removeprefix(PREFIX), body, "image/png" if body[:4] == b"\x89PNG" else "image/jpeg"
+        )
+        return path
+
     def get(self, opaque: str) -> ArtEntry | None:
         return self.entries.get(opaque)
 
@@ -68,7 +79,8 @@ class ArtRegistry:
         return path if path.is_file() else None
 
     def export(self) -> list[list[str]]:
-        return [[k, e.kind, e.value, e.scope] for k, e in self.entries.items() if e.kind != "fixture"][-500:]
+        kept = [(k, e) for k, e in self.entries.items() if e.kind not in ("fixture", "airplay")]
+        return [[k, e.kind, e.value, e.scope] for k, e in kept][-500:]
 
     def restore(self, rows: list[list[str]] | None) -> None:
         for row in rows or []:

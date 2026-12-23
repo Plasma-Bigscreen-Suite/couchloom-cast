@@ -38,7 +38,8 @@ The **rendered** and **emulator** columns belong to the TV, web and Android suit
 | Transfer cancelled at 42% leaves no file | `test_photos` | | | | |
 | Direct mp4 and HLS go to the direct player (mpv stand-in) | `test_streams_mirror` | | | | real mpv output on the TV screen |
 | Honest problems: sign-in page, gone file, local and rebinding addresses, DRM; current show survives; invalid URL | `test_streams_mirror` | | | | |
-| AirPlay availability is honest (UxPlay unavailable) | `test_streams_mirror` | | | | UxPlay and an iPhone |
+| AirPlay availability is honest (UxPlay unavailable) | `test_streams_mirror` | | | | |
+| AirPlay with a stand-in `uxplay`: the PIN on the TV, mirroring as T12, Stop, music as what plays, a cast in between, changing access | `test_airplay` | | | | an iPhone, iPad or Mac: PIN entry, mirroring with sound, music, a YouTube video |
 | Home Assistant: redacted `cast` view, no updates from progress alone, control only when allowed, stop works | `test_room_controls`; bridge and HA worktrees' own suites (UPSTREAM.md) | | | | a real Home Assistant with the patched integration |
 | Private session: Home Assistant sees nothing identifying | `test_room_controls` | | | | |
 | History: off by default, deletable; revoked device gets 401 | `test_room_controls` | | | | |

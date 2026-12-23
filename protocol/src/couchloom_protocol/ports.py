@@ -496,6 +496,48 @@ class Connection(Protocol):
     ) -> Mapping[str, Any]: ...  # field list for the setup form; secrets marked, never echoed
 
 
+@dataclass(frozen=True, slots=True)
+class AirPlaySession:
+    """What an iPhone, iPad or Mac sends to the TV now (added 2026-12-23)."""
+
+    session_id: str
+    kind: str  # one of AIRPLAY_KINDS: screen (mirroring) | audio | video (an app handed over a stream)
+    device: str | None = None  # the name the phone gives itself
+    paused: bool = False
+    title: str | None = None  # title to duration: audio only, when the app says them
+    artist: str | None = None
+    album: str | None = None
+    artwork: bytes | None = None  # JPEG or PNG
+    position: float | None = None
+    duration: float | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class AirPlayState:
+    """Added 2026-12-23. ``reason`` is one of AIRPLAY_REASONS, or None when all is well or off."""
+
+    available: bool  # the AirPlay program is there
+    running: bool = False
+    visible: bool = False  # phones can find the TV
+    reason: str | None = None
+    pin: str | None = None  # to show on the TV now
+    session: AirPlaySession | None = None
+
+
+@runtime_checkable
+class AirPlayReceiver(Protocol):
+    """Optional extra of the ``airplay`` connection (added 2026-12-23). The receiver subscribes at
+    start, then turns it on or off with ``configure``; the connection keeps the program running."""
+
+    bundled: bool  # part of this install (the Flatpak): AirPlay starts turned on
+
+    def airplay_state(self) -> AirPlayState: ...
+    def password_set(self) -> bool: ...
+    def subscribe(self, listener: Callable[[AirPlayState], None]) -> Callable[[], None]: ...
+    async def end_session(self) -> None: ...  # disconnects the phone; AirPlay stays on
+    async def close(self) -> None: ...
+
+
 @runtime_checkable
 class StatePublisher(Protocol):
     """Home Assistant and similar: receives redacted snapshots (private sessions already removed)."""

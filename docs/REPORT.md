@@ -87,7 +87,7 @@ Uncommitted, each in a worktree beside the existing checkout, branch `feat/couch
 | Android on a device: Sharesheet, discovery, QR scanning, lock-screen controls, MediaProjection consent, TalkBack, GrapheneOS | A phone. About 45 checks in `docs/DEVICE-CHECKS.md` in `couchloom-cast-android`. |
 | Mirroring from a real phone (WebRTC has only run in loopback; Android may hide local addresses behind `.local` names) | A phone and the TV |
 | iPhone: camera pairing, the signed Shortcut, Home Screen web app, VoiceOver | An iPhone. 26 checks in `web/docs/DEVICE-CHECKS.md`. |
-| AirPlay | `uxplay` and `gstreamer1.0-libav` on the television; today it reports itself unsupported |
+| AirPlay | An iPhone, iPad or Mac. The Flatpak brings UxPlay; the per-user install needs the distribution's `uxplay` and GStreamer libav packages, and says so without them |
 
 ## Known gaps
 

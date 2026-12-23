@@ -232,6 +232,36 @@ def test_artwork_and_history_replay_from_the_receiver(qapp, castd):
     assert not ok and error["code"] == "invalid_request"
 
 
+def test_airplay_access_goes_round_through_the_receiver(qapp, castd):
+    """The settings row's own words follow the receiver, and its commands are ones it knows."""
+    from PySide6.QtCore import Q_ARG, QMetaObject, QObject
+
+    from couchloom_cast_tv.app import QML_DIR, build, parse_args
+
+    receiver = castd("household-owner")
+    _app, engine, model, _backend = build(parse_args(["--socket", str(receiver.socket), "--windowed"]))
+    finished: list[tuple] = []
+    model.commandFinished.connect(lambda *args: finished.append(args))
+    engine.load(str(QML_DIR / "Main.qml"))
+    window = engine.rootObjects()[0].property("window")
+    model.start()
+    assert pump(10, lambda: model.ready and model.connection == "online")
+    assert model.snapshot["receiver"]["airplay"]["access"] == "pin"  # the default
+    _id, _c, ok, _r, error = result_of(
+        finished, model.send("settings.set", {"key": "airplay.access", "value": "anyone"})
+    )
+    assert ok, error
+    assert pump(5, lambda: model.snapshot["receiver"]["airplay"]["access"] == "anyone")
+    assert result_of(finished, model.send("airplay.close_pin", {"pin_id": "ap-none"}))[2]
+    QMetaObject.invokeMethod(window, "openSettings", Q_ARG("int", 0))
+    assert pump(5, lambda: window.findChild(QObject, "connectionsPane") is not None)
+    row = window.findChild(QObject, "connection_airplay")
+    assert row is not None and row.property("value") == "On"  # as the sample household says
+    assert result_of(finished, model.send("settings.set", {"key": "airplay.enabled", "value": False}))[2]
+    assert pump(5, lambda: row.property("value") == "Off")
+    engine.deleteLater()
+
+
 def test_browser_access_is_set_up_tested_and_turned_off(qapp, castd):
     """The Browser access section's commands, answered and followed by the real receiver."""
     receiver = castd("household-owner")

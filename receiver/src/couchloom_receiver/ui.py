@@ -173,14 +173,16 @@ class UiServer:
             return await r.photos_control(sub.principal, payload)
 
         async def settings_set(sub: Subscriber, d: dict[str, Any]) -> Any:
-            return await r.settings_set(_arg(d, "key"), d.get("value"))
+            return await r.settings_set(_arg(d, "key"), d.get("value"), force=d.get("force") is True)
 
         async def rename(sub: Subscriber, d: dict[str, Any]) -> Any:
             return await r.settings_set("tv.name", d.get("name"))
 
         async def connections(sub: Subscriber, d: dict[str, Any]) -> Any:
             action = d["command"].split(".", 1)[1]
-            return await r.connection_call(d.get("connection"), action, d.get("values"))
+            return await r.connection_call(
+                d.get("connection"), action, d.get("values"), force=d.get("force") is True
+            )
 
         async def connections_list(sub: Subscriber, d: dict[str, Any]) -> Any:
             return await r.connections_list()
@@ -257,6 +259,7 @@ class UiServer:
             **{f"photos.{a}": photos for a in ("next", "previous", "goto", "play", "pause", "options")},
             "mirror.stop": lambda s, d: r.mirror_stop(p(s), d.get("mirror_id")),
             "mirror.stats": lambda s, d: r.mirror_stats(p(s), d.get("mirror_id")),
+            "airplay.close_pin": sync(lambda s, d: r.airplay.close_pin(_arg(d, "pin_id"))),
             "recovery.choose": sync(
                 lambda s, d: r.recovery_choose(p(s), _arg(d, "recovery_id"), _arg(d, "choice"))
             ),

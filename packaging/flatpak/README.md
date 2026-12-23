@@ -3,7 +3,7 @@
 One sandboxed app, `io.github.plasmabigscreensuite.CouchloomCast`, with everything Couchloom
 Cast runs on a TV: the receiver (`couchloom-castd`), the TV app (`couchloom-cast`, the default
 command), the web app the receiver serves, the doctor (`couchloom-cast-doctor`), mpv for the
-direct player, KDE Bigscreen UI at the suite's pinned commit and layer-shell-qt. Each release
+direct player, UxPlay for AirPlay, KDE Bigscreen UI at the suite's pinned commit and layer-shell-qt. Each release
 attaches `couchloom-cast-X.Y.Z-x86_64.flatpak` and its `.sha256`.
 
 ## Install
@@ -164,6 +164,14 @@ seven-day cooldown, the update is auto-merged once CI passes, and every merge to
 release that the nightly updater installs. A broken yt-dlp never breaks a cast: the link opens in
 the browser as it would without yt-dlp, with the reason. The doctor prints the bundled version.
 
+**AirPlay.** UxPlay 1.73.7 (pinned tag and commit, GPL-3.0-or-later) is built from source as a program
+of its own: the receiver starts it and reads its output, nothing links to it, and Couchloom Cast's code
+stays MIT. Its licence, and those of llhttp (MIT, inside it), libplist (LGPL-2.1-or-later) and Avahi's
+DNS-SD library (LGPL-2.1-or-later), are in `/app/share/licenses/<app id>/`. The runtime lacks only those
+two libraries. It has OpenSSL and every GStreamer element UxPlay uses: H.264, H.265, AAC and ALAC from
+gst-libav, VA-API (`vah264dec`, used when the GPU offers it), playbin3 with HLS, `waylandsink` and
+`pulsesink`. `-DNO_MARCH_NATIVE=ON` keeps the build from being tuned to the build machine's processor.
+
 **The background receiver.** The receiver must keep a cast alive when the TV view closes and
 start with the TV's session. A Flatpak cannot install a systemd unit, so the host's user unit
 (`couchloom-castd.service`, shipped in the Flatpak at `/app/share/couchloom-cast/`) runs
@@ -212,18 +220,20 @@ service is judged by its socket answering, since `systemctl` is out of reach).
 ## Permissions
 
 Each permission in the manifest and why it is needed. Nothing else of the host is visible: no home
-folder, no devices beyond the GPU, no system bus.
+folder, no devices beyond the GPU, and one name on the system bus.
 
 | Permission | Why |
 |---|---|
-| `--share=network` | Phones connect to the receiver (TLS on 8771, every interface); the browser upstream on 127.0.0.1:8772, and TLS on 8773 only while the owner has set a reverse proxy on another computer; mDNS announcements; Bigscreen Bridge's loopback WebSocket; Music Assistant, Immich and Home Assistant; the media the direct player streams. Listening needs the host's network namespace. |
-| `--socket=wayland`, `--socket=fallback-x11`, `--share=ipc` | The TV app's window and mpv's video. X11 only where there is no Wayland. |
-| `--device=dri` | Qt Quick and mpv render on the GPU; mpv decodes with VA-API. |
-| `--socket=pulseaudio` | The direct player's sound and a mirrored phone's, the latter through the runtime's own `libpulse-simple` (PipeWire's PulseAudio server). |
+| `--share=network` | Phones connect to the receiver (TLS on 8771, every interface); AirPlay (TCP and UDP 7100-7102); the browser upstream on 127.0.0.1:8772, and TLS on 8773 only while the owner has set a reverse proxy on another computer; mDNS announcements; Bigscreen Bridge's loopback WebSocket; Music Assistant, Immich and Home Assistant; the media the direct player streams. Listening needs the host's network namespace. |
+| `--socket=wayland`, `--socket=fallback-x11`, `--share=ipc` | The TV app's window, mpv's and UxPlay's video. X11 only where there is no Wayland. |
+| `--device=dri` | Qt Quick and mpv render on the GPU; mpv and UxPlay decode with VA-API. |
+| `--socket=pulseaudio` | The direct player's, AirPlay's and a mirrored phone's sound, the last through the runtime's own `libpulse-simple` (PipeWire's PulseAudio server). |
 | `--own-name=org.bigscreen.Cast` | The session-bus name Home Assistant's bridge and the suite use to reach Couchloom Cast. |
 | `--talk-name=org.bigscreen.Bridge` | Opening and controlling the TV apps, focus around decision surfaces, and starting Couchside and Stremio TV from the TV app. |
 | `--talk-name=org.bigscreen.Remote` | Couchloom Remote: CEC wake and input switch, volume, the allow-listed navigation keys. |
 | `--talk-name=org.bigscreen.Glance` | Glance toasts for new requests. |
+| `--system-talk-name=org.freedesktop.Avahi` | UxPlay registers `_airplay._tcp` and `_raop._tcp` with the host's `avahi-daemon`; the receiver asks it whether the name is really on the network before it says so. Avahi can also browse the network's services, which `--share=network` allows anyway. |
+| `--talk-name=org.freedesktop.ScreenSaver` | Keeps the screen on while an iPhone mirrors or plays a video (`Inhibit`, `UnInhibit`). |
 | `--filesystem=xdg-config/bigscreen-bridge:ro` | Bigscreen Bridge's token (`config.json`), read only. |
 | `--filesystem=xdg-config/kdeglobals:ro` | The person's colour scheme, so a high-contrast theme wins over the app's colours. Read only. |
 
@@ -234,9 +244,10 @@ Transfers, settings, pairings, history and the TV identity live in the sandbox's
 
 ## What differs from the per-user install
 
-- **AirPlay** needs `uxplay`, which is not in the Flatpak; the AirPlay switch stays unavailable.
-- **Avahi.** mDNS is announced by the receiver itself over the network (zeroconf), not through
-  the host's Avahi daemon.
+- **AirPlay** is part of the Flatpak and on after the install, with a PIN for each new device; the
+  per-user install uses the distribution's `uxplay` when there is one, and starts with AirPlay off.
+- **Avahi.** The receiver announces `_couchloom-cast._tcp` itself over the network (zeroconf), as in
+  the per-user install; only AirPlay goes through the host's Avahi daemon. Both share UDP 5353.
 - **Updates** come from a newer bundle installed by the host's updater ([Updates](#updates)),
   not `flatpak update` (no Flatpak remote is published).
 - **Architectures.** Releases carry an x86_64 bundle. `build.sh --arch aarch64` builds one for
@@ -264,9 +275,10 @@ COUCHLOOM_CAST_FLATPAK_BUNDLE=OUT/couchloom-cast-dev-x86_64.flatpak \
 They install the bundle into a private user installation and check: `couchloom-castd
 --version`; the imports and the three plugins; Kirigami, KDE Bigscreen UI and layer-shell-qt
 loading offscreen; the receiver in fixture mode answering on its socket and over HTTP; the TV app
-running offscreen; the doctor inside and from the host; the bundled mpv playing a file and taking a mirrored screen's
-pictures; `couchloom-cast-connect` reaching the receiver; the web app, icons and licences inside; `appstreamcli validate` and `desktop-file-validate` on the
-installed metainfo and desktop entry.
+running offscreen; the doctor inside and from the host; the bundled mpv playing a file and taking a
+mirrored screen's pictures; `couchloom-cast-connect` reaching the receiver; UxPlay starting, its
+GStreamer elements and licences; the web app, icons and licences inside; `appstreamcli validate` and
+`desktop-file-validate` on the installed metainfo and desktop entry.
 
 One of them runs the receiver's unit in your own `systemd --user`, because `flatpak run` talks to no
 other: the unit of 0.3.0 leaving its receiver behind, the update from it, restarting, stopping, and

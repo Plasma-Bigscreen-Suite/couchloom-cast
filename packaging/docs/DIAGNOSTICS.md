@@ -153,8 +153,50 @@ missing: the connection, or this TV's speaker. Set them on the TV under Settings
 **Photos from a private album are refused.** The phone needs the private albums permission,
 given to that device on the TV.
 
-**Mirroring (AirPlay) is not offered.** AirPlay needs UxPlay installed and enabled in Settings;
-when it is not, phones are told it is unavailable instead of being shown a broken option.
+## AirPlay
+
+The TV says what is wrong under Settings, Connections, **AirPlay receiver**; the doctor says the same
+with the command that helps.
+
+**What it needs.** The phone and the TV on the same network: AirPlay finds the TV by mDNS, which does
+not cross into a guest network or another VLAN, and which "client isolation" on an access point
+blocks. The host's `avahi-daemon` running. These ports open when a firewall runs:
+
+| Port | What |
+|---|---|
+| UDP 5353 | mDNS: finding the TV |
+| TCP 7100, 7101, 7102 | connecting, mirroring, music (7101 is the announced one) |
+| UDP 7100, 7101, 7102 | sound and timing |
+
+With ufw, for a home network of 192.168.1.0/24:
+`sudo ufw allow from 192.168.1.0/24 to any port 7100:7102 proto tcp`, the same with `proto udp`, and
+`sudo ufw allow 5353/udp`. The receiver never changes a firewall. UDP from the TV to the phone must
+get out too.
+
+| The TV says | Reason | What to do |
+|---|---|---|
+| Not installed | `not_installed` | per-user install: `sudo apt install uxplay gstreamer1.0-libav avahi-daemon`, then restart the receiver |
+| lacks the decoders | `codecs` | install GStreamer's libav plugins |
+| Set a password | `password_missing` | choose one there |
+| uxplay is too old | `access_unsupported` | another kind of access, or a newer `uxplay` |
+| Another program uses the ports | `port_in_use` | <code>ss -lntup &#124; grep -E ':710[0-2]'</code>; often a second UxPlay |
+| Avahi is not running | `no_mdns` | `sudo systemctl enable --now avahi-daemon` |
+| stopped and is being started again | `stopped` | the journal, below |
+| Not reachable | `not_visible` | `avahi-browse -rt _airplay._tcp` on another computer must list the TV |
+
+**In the journal** (<code>journalctl --user -u couchloom-castd &#124; grep -i airplay</code>): each start
+and stop of the program with its reason, and each session by a random id and kind. Never a device's
+name or address, the PIN, the password or what is played.
+
+**The phone connects and nothing shows.** UDP is blocked, or the app's video is protected: Netflix,
+Disney+ and the Apple TV app mirror as a black picture. Of the apps that send a video by themselves,
+only YouTube works.
+
+**The PIN is asked for again.** The TV remembers devices in its state folder (`airplay/registered`);
+a reinstall that deleted the data forgot them.
+
+**Sharing a link from an iPhone** is not AirPlay: use the Shortcut or the web app, which need the
+browser address in Settings.
 
 ## Unavailable optional services
 
