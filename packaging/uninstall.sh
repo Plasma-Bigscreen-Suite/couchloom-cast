@@ -40,7 +40,11 @@ stop_unit() {
     command -v systemctl >/dev/null 2>&1 && systemctl --user daemon-reload 2>/dev/null || true
 }
 if [ "$flatpak_mode" = 1 ]; then
-    [ "$unit_is_flatpak" = 1 ] && stop_unit
+    if [ "$unit_is_flatpak" = 1 ]; then
+        stop_unit
+        # The unit of 0.3.0 and older leaves the receiver running.
+        sh "$(dirname "$0")/flatpak/stop-receiver.sh" || true
+    fi
     if command -v flatpak >/dev/null 2>&1; then
         if [ "$purge" = 1 ]; then
             flatpak uninstall --user -y --noninteractive --delete-data "$app_id" || true

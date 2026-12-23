@@ -169,7 +169,25 @@ start with the TV's session. A Flatpak cannot install a systemd unit, so the hos
 (`couchloom-castd.service`, shipped in the Flatpak at `/app/share/couchloom-cast/`) runs
 `flatpak run --command=couchloom-castd io.github.plasmabigscreensuite.CouchloomCast`, with
 `Restart=on-failure`. It is wanted by `graphical-session.target`, so the session's display and
-bus are known when the sandbox is made. The Background portal's autostart was not used: it
+bus are known when the sandbox is made.
+
+`flatpak run` moves itself out of the service into a scope of its own
+(`app-flatpak-<app id>-<pid>.scope`), so systemd alone cannot stop the receiver: it would signal only
+the outer `bwrap`, and the receiver would keep running and hold ports 8771 and 8772. The unit's
+`ExecStop=` therefore runs `stop-receiver.sh` out of the installed Flatpak. It finds the receiver's
+process by its name, its command line and the app id in its sandbox's `.flatpak-info`, sends it
+SIGTERM, and SIGKILL after 10 seconds. `ExecStartPre=` runs it too, so a receiver left behind (by the
+unit of 0.3.0 and older, which could not stop it) is ended before the new one needs the ports.
+The other ways were:
+
+| Way | Why not |
+|---|---|
+| `flatpak kill <app id>` | Kills every instance, the TV app's too. |
+| `flatpak kill <instance>` | SIGKILL at once, for the whole sandbox: no clean end, and a TV app the receiver opened in it goes too. |
+| `flatpak run --die-with-parent` | The same SIGKILL for the whole sandbox, also when the receiver ends by itself. |
+| Stopping the scope | SIGTERM to everything in it, a TV app the receiver opened included; the scope's name is flatpak's own business. |
+
+The Background portal's autostart was not used: it
 starts the app's default command at login, gives no restarts, and cannot run a second command.
 
 **Finding each other.** Flatpak gives every sandbox instance its own `XDG_RUNTIME_DIR`; only
@@ -249,5 +267,10 @@ loading offscreen; the receiver in fixture mode answering on its socket and over
 running offscreen; the doctor inside and from the host; the bundled mpv playing a file; the web
 app, icons and licences inside; `appstreamcli validate` and `desktop-file-validate` on the
 installed metainfo and desktop entry.
+
+One of them runs the receiver's unit in your own `systemd --user`, because `flatpak run` talks to no
+other: the unit of 0.3.0 leaving its receiver behind, the update from it, restarting, stopping, and
+a receiver that hangs. It is skipped unless `COUCHLOOM_CAST_TEST_USER_MANAGER=1` is set. Never set
+that on a TV: it takes the place of `couchloom-castd.service`.
 
 To update the Python lock: edit `requirements.in`, then `sh packaging/flatpak/lock.sh`.

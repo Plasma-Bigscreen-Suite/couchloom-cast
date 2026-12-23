@@ -12,6 +12,7 @@ couchloom-cast-doctor --offline  # skip the browser certificate check
 | Check | What it looks at |
 |---|---|
 | Receiver | `systemctl --user is-active / is-enabled couchloom-castd.service` |
+| Running version (Flatpak, from the host) | the running receiver is the installed Flatpak's, not one left from before an update |
 | Phones | something listens on the native TLS port (8771 unless `receiver.json` says otherwise) |
 | Browser upstream | something listens on `127.0.0.1:8772` (only a failure when browser access is on) |
 | Local socket | `$XDG_RUNTIME_DIR/couchloom-cast/ui.sock` exists and only you can open it |
@@ -150,6 +151,16 @@ casts the owner marked private) are never published to Home Assistant, by design
   settings and paired devices; `uninstall.sh --purge` removes those too.
 - A failed upgrade can be rolled back by pointing `~/.local/share/couchloom-cast/current` at the
   previous folder in `releases/` and restarting the service.
+
+## The Flatpak's receiver does not start after an update
+
+`journalctl --user -u couchloom-castd` repeats `address already in use`: the receiver of 0.3.0 or
+older is still running, because its service could not stop it. Releases after that end it by
+themselves. By hand:
+
+```sh
+pkill -x couchloom-castd; systemctl --user restart couchloom-castd
+```
 
 ## Updates
 
