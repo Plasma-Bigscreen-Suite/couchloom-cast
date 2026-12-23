@@ -189,6 +189,109 @@ async def test_known_ids_are_checked_in_both_kinds_and_episodes_must_exist():
     assert (await resolver.lookup(bad_video)).problem.code == "invalid_url"
 
 
+ID = "tt9100001"
+DATED = {"released": "2021-02-04T00:00:00.000Z"}
+SHOW = {**SERIES, **DATED, "imdb_id": ID}
+UNDATED_SHOW = {**SERIES, "imdb_id": ID}
+OTHER_FILM = {"id": ID, "imdb_id": ID, "name": "Coast by Rail", "releaseInfo": "1975"}
+STUB = {"id": ID, "name": "Harbour Lights", "releaseInfo": "2021–"}  # no imdb_id: typed "movie" for anything
+REAL_FILM = {**OTHER_FILM, **DATED}
+
+
+def both_kinds(film, series) -> FilmResolver:
+    answers = (("movie", film), ("series", series))
+    return FilmResolver(catalog(*(meta(f"/meta/{k}/{ID}.json", m) for k, m in answers if m is not None)))
+
+
+@pytest.mark.parametrize(
+    ("film", "series", "kinds"),
+    [
+        (STUB, SHOW, ["series"]),  # Game of Thrones, Stranger Things, Friends, Severance
+        (OTHER_FILM, SHOW, ["series"]),  # Breaking Bad → "Mirror", The Bear, The Witcher, Chernobyl
+        (REAL_FILM, None, ["movie"]),  # Inception
+        (OTHER_FILM, None, ["movie"]),  # Carmencita (1894): a real film without a date
+        (None, SHOW, ["series"]),
+        (REAL_FILM, UNDATED_SHOW, ["movie"]),  # the same mix-up the other way round
+        (STUB, UNDATED_SHOW, ["series"]),  # an announced series
+        ({**OTHER_FILM, "name": "Harbour Lights"}, UNDATED_SHOW, ["series"]),
+        ({**OTHER_FILM, "name": "Harbour Lights"}, {**UNDATED_SHOW, "videos": []}, ["movie", "series"]),
+        (OTHER_FILM, UNDATED_SHOW, ["series", "movie"]),
+        (REAL_FILM, SHOW, ["series", "movie"]),
+        ({**REAL_FILM, "imdb_id": "tt9000001"}, UNDATED_SHOW, ["series"]),  # says it is another title
+        ({**REAL_FILM, "id": "tt9000001"}, SHOW, ["series"]),
+    ],
+)
+async def test_what_an_imdb_id_is_comes_from_the_records_not_from_who_is_asked_first(film, series, kinds):
+    found = await both_kinds(film, series).lookup(FilmQuery(None, known_id=ID))
+    assert [c.media.type for c in found.candidates] == kinds and found.problem is None
+    assert found.ambiguous is (len(kinds) > 1)  # two: a person chooses
+    names = {"movie": (film or {}).get("name"), "series": "Harbour Lights"}
+    assert [c.media.title for c in found.candidates] == [names[k] for k in kinds]
+    assert all(c.media.ref == {"imdb_id": ID} and not c.notes for c in found.candidates)
+
+
+async def test_an_id_neither_kind_knows_is_no_match():
+    for film in (None, {**REAL_FILM, "id": "tt9000001"}):
+        found = await both_kinds(film, None).lookup(FilmQuery(None, known_id=ID))
+        assert found.problem.code == "no_match" and not found.candidates
+
+
+async def test_a_stub_alone_is_confirmed_by_a_person_or_told_by_imdb():
+    """An episode's id gives such a stub, and Stremio TV has no page for it."""
+    url = f"https://www.imdb.com/title/{ID}/"
+    resolver = both_kinds(STUB, None)
+    [candidate] = (await resolver.resolve(url, room=None)).candidates
+    assert candidate.media.type == "movie" and candidate.notes[0] == "confirm"
+    body = ld({"@type": "Movie", "name": "Harbour Lights", "datePublished": "2021"})
+    resolver.catalog.fetcher.pages[url] = page(body=body)
+    [candidate] = (await resolver.resolve(url, room=None)).candidates
+    assert candidate.media.type == "movie" and not candidate.notes
+
+
+async def test_two_records_are_settled_by_imdbs_own_page_when_it_can_be_read():
+    url = f"https://www.imdb.com/title/{ID}/"
+    resolver = both_kinds({**REAL_FILM, "poster": "https://images.example/coast.jpg"}, SHOW)
+    assert (await resolver.resolve(url, room=None)).ambiguous
+    resolver.catalog.fetcher.pages[url] = page(body=ld({"@type": "Movie", "name": "Coast by Rail"}))
+    found = await resolver.resolve(url, room=None)
+    [candidate] = found.candidates
+    assert candidate.media.type == "movie" and candidate.media.artwork_url and not found.ambiguous
+
+
+@pytest.mark.parametrize(
+    ("film", "series", "kind"),
+    [
+        (REAL_FILM, None, "movie"),
+        (None, SHOW, "series"),
+        (OTHER_FILM, None, None),
+        (None, UNDATED_SHOW, None),
+    ],
+)
+async def test_half_an_answer_counts_only_when_it_is_a_dated_record(film, series, kind):
+    resolver = both_kinds(film, series)
+    down = "series" if film else "movie"
+    resolver.catalog.fetcher.pages[f"{CINEMETA}/meta/{down}/{ID}.json"] = page(status=500, body="{}")
+    found = await resolver.lookup(FilmQuery(None, known_id=ID))
+    if kind is None:
+        assert found.problem.code == "provider_unavailable" and not found.candidates
+    else:
+        assert [c.media.type for c in found.candidates] == [kind]
+
+
+async def test_an_episode_number_asks_for_the_series_only():
+    found = await both_kinds(REAL_FILM, SHOW).lookup(FilmQuery(None, known_id=ID, season=1, episode=1))
+    assert found.candidates[0].media.ref["video_id"] == "tt9100001:1:1"
+
+
+async def test_with_lookups_disabled_an_id_of_unknown_kind_is_a_choice():
+    found = await FilmResolver(Catalog(StubFetcher(), None)).lookup(FilmQuery(None, known_id=ID))
+    assert [(c.media.type, c.media.subtitle) for c in found.candidates] == [
+        ("movie", "As a film"),
+        ("series", "As a series"),
+    ]
+    assert found.ambiguous
+
+
 async def test_with_lookups_disabled_explicit_ids_open_unchecked():
     resolver = FilmResolver(Catalog(StubFetcher(), None))
     episode = await resolver.resolve("stremio:///detail/series/tt9100001/tt9100001:2:3", room=None)

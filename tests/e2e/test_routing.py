@@ -17,7 +17,8 @@ from couchloom_adapters.testing.fake_bridge import AppError
 from harness.clients import ApiFailure
 
 FILM = "https://www.imdb.com/title/tt9000002/?ref_=ext_shr_lnk"
-SERIES = "https://m.imdb.com/title/tt9100001/"
+SERIES = "https://m.imdb.com/title/tt9100001/"  # the catalog also has a film for this id, a wrong one
+STUBBED = "https://www.imdb.com/title/tt9100002/"  # and for this one the series again, called a film
 
 
 async def paired(world):
@@ -46,11 +47,17 @@ async def until_detail(world, phone, sent, check):
 
 
 @pytest.mark.parametrize(
-    ("link", "kind", "item"), [(FILM, "movie", "tt9000002"), (SERIES, "series", "tt9100001")]
+    ("link", "kind", "item", "title"),
+    [
+        (FILM, "movie", "tt9000002", "The Crossing"),
+        (SERIES, "series", "tt9100001", "Harbour Lights"),
+        (STUBBED, "series", "tt9100002", "Night Ferry"),
+    ],
 )
-async def test_an_imdb_link_starts_stremio_tv_and_opens_its_details(world, link, kind, item):
+async def test_an_imdb_link_starts_stremio_tv_and_opens_its_details(world, link, kind, item, title):
     phone = await paired(world)
     [candidate] = (await phone.resolve(link))["candidates"]
+    assert (candidate["media"]["type"], candidate["media"]["title"]) == (kind, title)
     [player] = candidate["players"]
     assert (player["id"], player["availability"], player["default"]) == ("stremio", "launchable", True)
     assert not world.apps.stremio.running
