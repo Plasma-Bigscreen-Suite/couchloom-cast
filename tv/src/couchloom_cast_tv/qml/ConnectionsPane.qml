@@ -7,7 +7,9 @@ import org.kde.bigscreen.ui as BigscreenUI
 // T13 Connections: the services the receiver uses (Immich, Music Assistant, Home Assistant) and
 // the AirPlay receiver, each with its state. OK opens what can be done in a ContextDrawer:
 // test it, disconnect it (after a question), or for AirPlay turn it on or off and see the guide.
-// Setting a service up (addresses, tokens) happens on a phone, never by typing on the TV.
+// Nothing is typed here. Music Assistant's address and token come from Couchside's sign-in on this
+// TV, which the receiver reads itself (`connections.import`; the token never reaches this app), and
+// its speaker is picked from a list. Immich is set up in a terminal; the menu shows the command.
 SettingsPane {
     id: pane
     objectName: "connectionsPane"
@@ -18,6 +20,7 @@ SettingsPane {
     property string requestId: ""
     property var menuFor: null
     property Item menuOpener: null
+    property string checking: ""     // the service whose settings are being tried
     readonly property var airplay: (cast.snapshot.receiver || {}).airplay || {}
 
     function load(): void {
@@ -26,25 +29,38 @@ SettingsPane {
         if (requestId === "")
             listError = i18n("The receiver isn’t reachable.")
     }
-    Component.onCompleted: load()
+    // Settings is made with the window, before the receiver is reached: ask when it is looked at.
+    readonly property bool shown: visible && !!pane.Window.window
+    onShownChanged: if (shown) load()
 
     Connections {
         target: cast
         function onCommandFinished(id, command, ok, result, error) {
             if (id === pane.requestId) {
-                if (ok)
+                if (ok) {
                     // the receiver answers a plain list; AirPlay has its own row from receiver.airplay
                     pane.list = Array.from((result && result.connections) || result || []).filter(c => c.id !== "airplay")
-                else
+                    pane.refreshMenu()
+                } else {
                     pane.listError = (error && error.message) || i18n("Couldn’t load the connections.")
-            } else if (ok && command === "connections.test") {
-                pane.Window.window.notify(result && result.state === "connected" ? i18n("%1 works.", result.name || "")
-                                          : (result && result.detail) || i18n("%1 isn’t working.", (result || {}).name || ""),
-                                          result && result.state === "connected" ? "dialog-ok-symbolic" : "dialog-warning-symbolic")
-                pane.load()
-            } else if (ok && (command === "connections.disconnect" || command === "connections.configure")) {
+                }
+            } else if (command.startsWith("connections.") && command !== "connections.list") {
+                pane.checking = ""
+                if (!ok)
+                    return pane.refreshMenu()   // the window shows the receiver's reason
+                const state = (result || {}).state
+                // settings that don't work are not kept, so that is always said
+                if (command === "connections.test" || command === "connections.import" || state === "error")
+                    pane.Window.window.notify(state === "connected" ? i18n("%1 works.", result.name || "")
+                                              : (result && result.detail) || i18n("%1 isn’t working.", (result || {}).name || ""),
+                                              state === "connected" ? "dialog-ok-symbolic" : "dialog-warning-symbolic")
                 pane.load()
             }
+        }
+        function onConnectionChanged() {
+            pane.checking = ""
+            if (pane.shown && cast.connection === "online")
+                pane.load()
         }
     }
 
@@ -58,9 +74,33 @@ SettingsPane {
                   home_assistant: "go-home-symbolic" })[kind] || Theme.icon("plug")
     }
     function openMenu(c: var, opener: Item): void {
-        menuFor = c
+        showInMenu(c)
         menuOpener = opener
         menu.open()
+    }
+    function showInMenu(c: var): void {
+        const state = c.state === "not_configured" ? i18n("Not set up") : stateText(c)
+        menuFor = c.airplay ? c : Object.assign({}, c, { message: [state, c.detail].filter(x => !!x).join(" · ") })
+        speakerRow.sync()
+        shareRow.checked = shareRow.shared
+    }
+    // The open menu follows the list: also a choice that was refused goes back.
+    function refreshMenu(): void {
+        const c = menuFor && !menuFor.airplay ? list.find(x => x.id === menuFor.id) : null
+        if (menu.visible && c)
+            showInMenu(c)
+    }
+    // Ask the receiver to try a service with these settings; the row says so until it answers.
+    function tryOut(command: string, args: var): void {
+        if (cast.send(command, args) !== "")
+            checking = args.connection
+        else
+            refreshMenu()
+    }
+    // One of the settings the receiver describes for the service in the menu, or null.
+    function field(key: string): var {
+        const fields = ((menuFor || {}).fields || {}).fields || []
+        return fields.find(f => f.key === key) || null
     }
 
     BigscreenUI.BusyIndicator {
@@ -80,21 +120,23 @@ SettingsPane {
         onClicked: pane.load()
     }
     Repeater {
-        model: pane.list || []
+        model: (pane.list || []).length      // a count: the rows, and the focus, outlive a new list
         delegate: CastRow {
             id: row
-            required property var modelData
+            required property int index
+            readonly property var modelData: pane.list[index] || {}
+            readonly property string state: pane.checking === modelData.id ? "checking" : modelData.state || ""
             objectName: "connection_" + modelData.id
             Layout.fillWidth: true
             Layout.preferredHeight: 85
             iconName: pane.iconFor(modelData.kind || modelData.id)
             text: modelData.name || ""
             description: modelData.detail || modelData.summary || ""
-            value: pane.stateText(modelData)
-            valueIcon: modelData.state === "connected" ? Theme.icon("check-circle")
-                       : modelData.state === "error" ? "dialog-warning-symbolic" : ""
-            valueColor: modelData.state === "connected" ? Theme.mint
-                        : modelData.state === "error" ? Theme.warning : Theme.secondary
+            value: pane.stateText({ state: state })
+            valueIcon: state === "connected" ? Theme.icon("check-circle")
+                       : state === "error" ? "dialog-warning-symbolic" : ""
+            valueColor: state === "connected" ? Theme.mint
+                        : state === "error" ? Theme.warning : Theme.secondary
             onClicked: pane.openMenu(modelData, row)
         }
     }
@@ -128,8 +170,14 @@ SettingsPane {
             spacing: 6
             BigscreenUI.KeyNavigationGroup.orientation: Qt.Vertical
             readonly property bool isAirplay: !!(pane.menuFor && pane.menuFor.airplay)
-            readonly property bool configured: !!pane.menuFor && pane.menuFor.state !== "not_configured"
-            onActiveFocusChanged: if (activeFocus) (isAirplay ? airplayToggle : testRow).forceActiveFocus()
+            readonly property string service: pane.menuFor && !isAirplay ? pane.menuFor.id : ""
+            readonly property bool configured: !!pane.menuFor && !["not_configured", "off"].includes(pane.menuFor.state)
+            // The first row that is there: which ones are depends on the service and its state.
+            onActiveFocusChanged: {
+                if (activeFocus)
+                    Array.from(children).find(c => c.visible && c.enabled && c.focusPolicy > Qt.NoFocus).forceActiveFocus()
+            }
+            DrawerKeys { target: menu }
             CastRow {
                 id: testRow
                 objectName: "testConnection"
@@ -138,22 +186,69 @@ SettingsPane {
                 iconName: "network-connect-symbolic"
                 text: i18n("Test connection")
                 chevron: false
-                onClicked: { cast.send("connections.test", { connection: pane.menuFor.id }); menu.close() }
+                onClicked: { pane.tryOut("connections.test", { connection: pane.menuFor.id }); menu.close() }
+            }
+            CastComboRow {
+                id: speakerRow
+                objectName: "musicSpeaker"
+                Layout.fillWidth: true
+                readonly property var setting: menuColumn.service === "music_assistant" ? pane.field("player_id") : null
+                readonly property var speakers: {
+                    const known = Array.from((setting || {}).choices || [])
+                    const chosen = (setting || {}).value || ""
+                    if (chosen && !known.some(c => c.id === chosen))
+                        known.push({ id: chosen, name: i18n("Not in Music Assistant") })
+                    return [{ id: "", name: i18n("This TV’s own speaker") }].concat(known)
+                }
+                visible: menuColumn.configured && speakers.length > 1
+                iconName: "audio-volume-high-symbolic"
+                text: i18n("Speaker")
+                model: speakers
+                textRole: "name"
+                valueRole: "id"
+                function sync(): void {
+                    currentIndex = speakers.findIndex(c => c.id === ((setting || {}).value || ""))
+                }
+                // only what is given changes: the address and the token stay
+                onActivated: (index) => pane.tryOut("connections.configure",
+                    { connection: "music_assistant", values: { player_id: speakers[index].id } })
             }
             CastRow {
-                objectName: "configureOnPhone"
+                objectName: "couchsideSignIn"
                 Layout.fillWidth: true
-                visible: !menuColumn.isAirplay
-                iconName: "smartphone-symbolic"
-                text: menuColumn.configured ? i18n("Change on a phone") : i18n("Set up on a phone")
-                description: i18n("Open Couchloom Cast on a paired phone, then Settings, Connections.")
+                visible: menuColumn.service === "music_assistant"
+                iconName: "music-note-16th-symbolic"
+                text: i18n("Use Couchside’s sign-in")
+                description: i18n("Connects the way Couchside on this TV does.")
                 chevron: false
-                // Setting up needs addresses and keys typed on a phone; the TV says where.
                 onClicked: {
+                    pane.tryOut("connections.import", { connection: "music_assistant", source: "couchside" })
                     menu.close()
-                    pane.Window.window.notify(i18n("On a paired phone, open Couchloom Cast, then Settings, Connections."),
-                                              "smartphone-symbolic")
                 }
+            }
+            CastSwitchRow {
+                id: shareRow
+                objectName: "shareWithHomeAssistant"
+                Layout.fillWidth: true
+                readonly property bool shared: !!(pane.field("enabled") || {}).value
+                visible: menuColumn.service === "home_assistant" && !!pane.field("enabled")
+                iconName: "go-home-symbolic"
+                text: i18n("Share with Home Assistant")
+                description: i18n("Through Bigscreen Bridge")
+                onToggled: pane.tryOut("connections.configure",
+                                       { connection: "home_assistant", values: { enabled: checked ? "true" : "false" } })
+            }
+            BigscreenUI.Label {
+                objectName: "setupHint"
+                Layout.fillWidth: true
+                Layout.margins: 16
+                visible: menuColumn.service === "immich"
+                text: (menuColumn.configured ? i18n("To use another address or key, run this in a terminal on this TV:")
+                                             : i18n("To enter Immich’s address and an API key, run this in a terminal on this TV:"))
+                      + "\n\n" + cast.connectCommand + " immich"
+                color: Theme.secondary
+                font.pixelSize: Theme.body - 1
+                wrapMode: Text.Wrap
             }
             CastRow {
                 objectName: "disconnect"
@@ -198,7 +293,11 @@ SettingsPane {
         id: disconnectConfirm
         objectName: "disconnectConfirm"
         title: i18n("Disconnect %1?", pane.menuFor ? pane.menuFor.name || "" : "")
-        message: i18n("Casts that need it stop working until it is set up again on a phone.")
+        message: ({
+            music_assistant: i18n("Music can’t be cast to this TV until you use Couchside’s sign-in again."),
+            immich: i18n("Photos can’t be cast to this TV until Immich is set up again in a terminal."),
+            home_assistant: i18n("Home Assistant can’t cast to this TV until you share it again here.")
+        })[(pane.menuFor || {}).id] || i18n("Casts that need it stop working until it is connected again.")
         confirmText: i18n("Disconnect")
         onConfirmed: cast.send("connections.disconnect", { connection: pane.menuFor.id })
     }

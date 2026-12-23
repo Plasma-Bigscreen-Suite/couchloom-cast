@@ -271,3 +271,93 @@ def test_mirroring_from_the_receiver_to_the_end(qapp, castd):
     assert not surface.isVisible()
     assert pump(5, lambda: model.snapshot.get("mirror") is None and model.surface is None), failed
     engine.deleteLater()
+
+
+def call(socket: Path, command: str, **arguments) -> dict:
+    """One command on a second connection to the receiver, like another local program."""
+    import socket as sockets
+
+    with sockets.socket(sockets.AF_UNIX) as client:
+        client.settimeout(10)
+        client.connect(str(socket))
+        client.sendall(json.dumps({"id": 1, "command": command, **arguments}).encode() + b"\n")
+        for line in client.makefile():
+            answer = json.loads(line)
+            if answer.get("id") == 1 and "ok" in answer:
+                assert answer["ok"], answer
+                return answer["result"]
+    raise AssertionError("no answer")
+
+
+def start_app(receiver: Receiver, screen: str):
+    """The real app on one screen, and a way to press the remote's keys in it."""
+    from PySide6.QtCore import Q_ARG, QMetaObject
+    from PySide6.QtTest import QTest
+
+    from couchloom_cast_tv.app import QML_DIR, build, parse_args
+
+    _app, engine, model, _backend = build(parse_args(["--socket", str(receiver.socket), "--windowed"]))
+    engine.load(str(QML_DIR / "Main.qml"))
+    window = engine.rootObjects()[0].property("window")
+    finished: list[tuple] = []
+    model.commandFinished.connect(lambda *args: finished.append(args))
+    model.start()
+    assert pump(10, lambda: model.ready and window.isVisible())
+    assert "connections.list" not in [f[1] for f in finished]  # asked for when Settings shows them
+    assert QMetaObject.invokeMethod(window, "showScreen", Q_ARG("QString", screen))
+    pump(1)
+
+    def press(*keys) -> str:
+        for key in keys:
+            window.requestActivate()
+            pump(0.1)
+            QTest.keyClick(window, key)
+            pump(0.6)
+        item = window.activeFocusItem()
+        return item.objectName() if item is not None else ""
+
+    return engine, model, finished, press
+
+
+def test_music_assistant_is_tested_and_connected_from_its_row(qapp, castd):
+    from PySide6.QtCore import Qt
+
+    receiver = castd("household-owner")
+    engine, _model, finished, press = start_app(receiver, "T13")
+    assert pump(10, lambda: any(f[1] == "connections.list" for f in finished))
+    listed = next(f for f in finished if f[1] == "connections.list")
+    assert "music_assistant" in [c["id"] for c in listed[3]]
+    # the only row before the receiver's list came was AirPlay's, the last one
+    assert press(Qt.Key.Key_Up, Qt.Key.Key_Up) == "connection_music_assistant"
+    assert press(Qt.Key.Key_Return) == "testConnection"
+    assert press(Qt.Key.Key_Return) == "connection_music_assistant"
+    assert pump(5, lambda: any(f[1] == "connections.test" and f[2] for f in finished))
+    assert press(Qt.Key.Key_Return, Qt.Key.Key_Down) == "couchsideSignIn"
+    assert press(Qt.Key.Key_Return) == "connection_music_assistant"
+    assert pump(5, lambda: any(f[1] == "connections.import" for f in finished))
+    # this fixture has no Couchside to read; a receiver older than the command doesn't know it
+    done = next(f for f in finished if f[1] == "connections.import")
+    assert done[2] or done[4]["message"], done
+    assert press(Qt.Key.Key_Down) != ""  # and the remote goes on
+    engine.deleteLater()
+
+
+def test_couchsides_screen_is_opened_again_for_the_music_that_plays(qapp, castd):
+    import uuid
+
+    receiver = castd("household")
+    link = {"kind": "url", "url": "https://music.apple.com/us/album/sample/1?i=2"}
+    preview = call(receiver.socket, "resolve", input=link)
+    tv = call(receiver.socket, "info")["tv_id"]
+    command = {"command_id": uuid.uuid4().hex, "tv_id": tv, "preview_id": preview["preview_id"]}
+    call(receiver.socket, "commands.submit", **command, action="play_now")
+    engine, model, finished, _press = start_app(receiver, "T18")
+    assert pump(5, lambda: (model.snapshot["now_playing"] or {}).get("command_id") == command["command_id"])
+    assert pump(5, lambda: model.commandDetail.get("shown") == "now_playing"), model.commandDetail
+    _id, _c, ok, shown, error = result_of(
+        finished, model.send("commands.show", {"command_id": command["command_id"]})
+    )
+    assert ok and shown["detail"]["phase"] == "opening_app", error
+    assert pump(5, lambda: model.commandDetail.get("shown") == "now_playing")
+    assert "partial" not in model.commandDetail
+    engine.deleteLater()
