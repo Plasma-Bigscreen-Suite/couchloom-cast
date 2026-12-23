@@ -6,6 +6,7 @@ Registers, all on the one session-bus connection of this process:
 - ``StatePublisher``: the Home Assistant view on ``org.bigscreen.Cast`` (``home_assistant``) and
   the Glance queue notices (``glance``);
 - ``Connection`` ``home_assistant`` for T13;
+- the sound output (``sound``), when the registry offers ``set_sound_output``;
 - the surface coordinator (``focus``), when the receiver's registry offers
   ``set_surface_coordinator`` (an additive request, see ``integrations/README.md``); it is also
   reachable as ``registry.couchloom_integrations.surfaces`` until then.
@@ -29,6 +30,7 @@ from .glance import GlanceToasts
 from .home_assistant import CastCore, CastService, HomeAssistantConnection, HomeAssistantPublisher
 from .receiver_client import UiSocketReceiver
 from .remote import RemoteRoomControl
+from .sound import SoundOutput
 
 log = logging.getLogger(__name__)
 
@@ -41,6 +43,7 @@ class Integrations:
     home_assistant: HomeAssistantConnection
     toasts: GlanceToasts
     surfaces: SurfaceCoordinator
+    sound: SoundOutput
 
 
 def build(
@@ -56,6 +59,7 @@ def build(
         home_assistant=HomeAssistantConnection(cast, config_dir),
         toasts=GlanceToasts(bus),
         surfaces=SurfaceCoordinator(bus, ensure_owner=cast.ensure),
+        sound=SoundOutput(bus, ensure_owner=cast.ensure),
     )
 
 
@@ -68,5 +72,8 @@ def register(registry: Any) -> None:
     setter = getattr(registry, "set_surface_coordinator", None)
     if callable(setter):
         setter(built.surfaces)
+    setter = getattr(registry, "set_sound_output", None)
+    if callable(setter):
+        setter(built.sound)
     with contextlib.suppress(AttributeError):  # a registry with __slots__
         registry.couchloom_integrations = built
