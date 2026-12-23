@@ -291,6 +291,14 @@ PERMISSIONS = Obj(
         "configure": Bool(),  # added 2026-12-23
     },
 )
+# How the AirPlay receiver does (CONTRACT section 14, added 2026-12-23): optional in `info.airplay` and
+# `receiver.airplay`.
+AIRPLAY_FIELDS = {
+    "available": Bool(),
+    "running": Bool(),
+    "reason": Maybe(Str(enum=C.AIRPLAY_REASONS)),
+    "access": Str(enum=C.AIRPLAY_ACCESS),
+}
 SENDER = Obj(
     {"name": Maybe(NAME), "role": Str(enum=C.SENDER_ROLES)},
     {"id": Maybe(ID), "device": Maybe(NAME)},
@@ -441,7 +449,7 @@ INFO = Obj(
                 },
             )
         ),
-        "airplay": Obj({"enabled": Bool(), "reachable": Bool(), "name": Maybe(NAME)}),
+        "airplay": Obj({"enabled": Bool(), "reachable": Bool(), "name": Maybe(NAME)}, AIRPLAY_FIELDS),
     },
     extra=True,
 )
@@ -574,7 +582,12 @@ MIRROR = Obj(
         "kind": Str(enum=("webrtc", "airplay")),
         "state": Str(enum=C.MIRROR_STATES),
     },
-    {"width": Maybe(Int(0)), "height": Maybe(Int(0)), "started_at": INSTANT},
+    {
+        "width": Maybe(Int(0)),
+        "height": Maybe(Int(0)),
+        "started_at": INSTANT,
+        "content": Str(enum=("screen", "video")),  # added 2026-12-23: AirPlay only
+    },
     extra=True,
 )
 TRANSFER = Obj(
@@ -591,7 +604,11 @@ RECEIVER = Obj(
     {
         "state": Str(enum=("ready", "starting", "degraded")),
         "browser_origin": Maybe(URL),
-        "airplay": Obj({"enabled": Bool(), "reachable": Bool()}, {"name": Maybe(NAME)}, extra=True),
+        "airplay": Obj(
+            {"enabled": Bool(), "reachable": Bool()},
+            {"name": Maybe(NAME), **AIRPLAY_FIELDS, "password_set": Bool(), "active": Bool()},
+            extra=True,
+        ),
         "cec": Obj(
             {
                 "connected": Bool(),
@@ -668,6 +685,8 @@ RECOVERY = Obj(
     {"command_id": Maybe(ID), "sender": SENDER, "preserved": Maybe(TEXT)},
     extra=True,
 )
+# The PIN an iPhone asks for, to show on the TV (owner snapshot and `airplay_pin` event).
+AIRPLAY_PIN = Obj({"pin_id": ID, "pin": Str(4, 4, r"[0-9]{4}"), "expires_at": INSTANT}, extra=True)
 SETTINGS = Obj(
     optional={
         "tv.name": NAME,
@@ -676,6 +695,7 @@ SETTINGS = Obj(
         "history.enabled": Bool(),
         "artwork.colors": Str(enum=("artwork", "theme")),
         "airplay.enabled": Bool(),
+        "airplay.access": Str(enum=C.AIRPLAY_ACCESS),
         "browser.origin": Maybe(URL),
         "setup.done": Bool(),
         "shortcut.url": Maybe(Str(80, 1, C.SHORTCUT_URL_PATTERN)),
@@ -854,6 +874,7 @@ SNAPSHOT = Obj(
         "surface": Maybe(SURFACE),
         "match": Maybe(MATCH),
         "recovery": Maybe(RECOVERY),
+        "airplay_pin": Maybe(AIRPLAY_PIN),
         "devices": Arr(DEVICE, 64),
         "settings": SETTINGS,
         "text_input": TEXT_INPUT,
@@ -891,6 +912,7 @@ EVENT_DATA: dict[str, Schema] = {
     "surface": Obj({"surface": Maybe(SURFACE)}, {"closed": Maybe(SURFACE)}, extra=True),
     "match": Obj({"match": Maybe(MATCH)}, extra=True),
     "recovery": Obj({"recovery": Maybe(RECOVERY)}, extra=True),
+    "airplay_pin": Obj({"airplay_pin": Maybe(AIRPLAY_PIN)}, extra=True),
     "devices": Obj({"devices": Arr(DEVICE, 64)}, extra=True),
     "history": Obj({"changed": Bool()}, extra=True),
     "revision": Obj(),

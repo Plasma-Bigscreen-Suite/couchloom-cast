@@ -244,6 +244,8 @@ test('mirror on iPhone: AirPlay steps when reachable, the reason when not', asyn
   page = await openMockApp(mock, { path: '/mirror', ua: 'iphone' });
   await page.see('Screen Mirroring');
   await page.see('For sound only, use the AirPlay button in the music app and choose Living Room TV.');
+  await page.see('If the TV shows a code, type it on your iPhone.');
+  await page.see('AirPlay in the YouTube app sends its video.');
   await page.see('Mirroring cannot start from Safari');
   await page.see('Turn on a Focus or Do Not Disturb first.');
   await page.close();
@@ -260,6 +262,25 @@ test('mirror on iPhone: AirPlay steps when reachable, the reason when not', asyn
   delete mock.snap().receiver.airplay;
   page = await openMockApp(mock, { path: '/mirror', ua: 'iphone', reset: false });
   await page.see('AirPlay is turned off on Living Room TV.');
+});
+
+test('mirror on iPhone: who may use AirPlay, and a TV without it', async () => {
+  const open = async (airplay) => {
+    mock.reset();
+    mock.snap().receiver.airplay = { enabled: true, reachable: true, name: 'Living Room TV', available: true, ...airplay };
+    page = await openMockApp(mock, { path: '/tvs', ua: 'iphone', reset: false });
+    await page.see('Allowed for this phone');
+    await page.go('/mirror');
+  };
+  await open({ access: 'password' });
+  await page.see('Type the AirPlay password the TV owner chose.');
+  await page.close();
+  await open({ access: 'anyone' });
+  await page.see('Stop Mirroring');
+  assert.ok(!page.text().includes('If the TV shows a code') && !page.text().includes('AirPlay password'));
+  await page.close();
+  await open({ available: false, enabled: false, reachable: false });
+  await page.see('AirPlay is not installed on Living Room TV.');
 });
 
 test('mirror on Android and in a desktop browser', async () => {

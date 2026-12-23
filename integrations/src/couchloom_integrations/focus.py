@@ -1,6 +1,7 @@
 """Raising a decision surface over another application, and giving the focus back afterwards.
 
-A decision (T05 incoming cast, T17 pairing request, T08 matches, T20 recovery, T12 mirror) is the
+A decision (T05 incoming cast, T17 pairing request, T08 matches, T20 recovery, T12 mirror, the
+AirPlay PIN) is the
 TV app's own focusable window, shown over whatever plays. Two things go wrong without care:
 
 - an application that pauses itself when it loses focus (Stremio TV does) stays paused after the
@@ -48,7 +49,7 @@ INTERRUPTIONS = "org.bigscreen.Bridge.Interruptions"
 CONTROL = "org.bigscreen.Bridge.Control"
 STATUS = "org.bigscreen.Bridge.Status"
 OWNER = "cast"
-SURFACES = ("incoming_cast", "pairing_request", "match", "recovery", "mirror")
+SURFACES = ("incoming_cast", "pairing_request", "match", "recovery", "mirror", "airplay_pin")
 APPS = ("couchside", "stremio", "flimmer", "vacuumtube")  # the bridge's fixed application list
 FOCUS_TIMEOUT_S = 12.0  # the bridge waits for KWin to confirm the window; give it time
 

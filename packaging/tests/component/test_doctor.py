@@ -1,5 +1,6 @@
 """couchloom-cast-doctor against a private HOME, a stub systemctl and local sockets."""
 
+import contextlib
 import datetime as dt
 import json
 import os
@@ -439,3 +440,54 @@ def test_updates_the_units_the_setting_and_the_last_run(places, monkeypatch):
         ("ok", "Automatic updates are off in TV preferences; Update now still works"),
         ("ok", "Version ?; last update check: not checked yet"),
     ]
+
+
+def speaking_socket(folder, line):
+    """A ui.sock that greets with ``line``, like the receiver's snapshot."""
+    folder.mkdir(parents=True, exist_ok=True)
+    server = socket.socket(socket.AF_UNIX)
+    server.bind(str(folder / "ui.sock"))
+    server.listen()
+
+    def greet():
+        with contextlib.suppress(OSError):
+            while True:
+                client, _ = server.accept()
+                with client:
+                    client.sendall(line)
+
+    threading.Thread(target=greet, daemon=True).start()
+    return server
+
+
+@pytest.mark.parametrize(
+    "airplay, level, words",
+    [
+        ({"available": False}, "ok", "not installed"),
+        ({"available": True, "enabled": False}, "ok", "AirPlay is off"),
+        ({"available": True, "enabled": True, "reachable": True}, "ok", "7100-7102"),
+        (
+            {"available": True, "enabled": True, "reachable": False, "reason": "no_mdns"},
+            "warn",
+            "avahi-daemon",
+        ),
+        ({"available": True, "enabled": True, "reachable": False, "reason": None}, "warn", "journalctl"),
+    ],
+)
+def test_airplay_as_the_receiver_sees_it(places, airplay, level, words):
+    server = speaking_socket(places.runtime, json.dumps({"receiver": {"airplay": airplay}}).encode() + b"\n")
+    try:
+        (finding,) = doctor.check_airplay(places)
+    finally:
+        server.close()
+    assert finding.level == level and words in finding.what + finding.advice
+
+
+@pytest.mark.parametrize("line", [b"[]\n", b"not json\n", b'{"receiver": {"airplay": {"enabled": true}}}\n'])
+def test_a_receiver_that_does_not_say_is_left_alone(places, line):
+    assert doctor.check_airplay(places) == []  # nothing listens
+    server = speaking_socket(places.runtime, line)
+    try:
+        assert doctor.check_airplay(places) == []
+    finally:
+        server.close()

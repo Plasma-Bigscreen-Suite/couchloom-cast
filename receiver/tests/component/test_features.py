@@ -566,7 +566,7 @@ async def test_settings_validation_and_airplay(rx):
     assert rx.settings["browser.origin"] == "https://cast.example.org"
     await rx.settings_set("airplay.enabled", True)
     airplay = rx.snapshot(rx.owner())["receiver"]["airplay"]
-    assert airplay == {"enabled": True, "reachable": True, "name": "Den TV"}
+    assert airplay == {"enabled": True, "reachable": True, "name": "Den TV", "access": "pin"}
     await rx.settings_set("airplay.enabled", False)
     assert rx.snapshot(rx.owner())["receiver"]["airplay"]["reachable"] is False
     await rx.settings_set("history.enabled", True)

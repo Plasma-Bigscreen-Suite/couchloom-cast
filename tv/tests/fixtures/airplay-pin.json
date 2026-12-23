@@ -1,0 +1,13 @@
+{
+  "_comment": "Sample data for TV app screenshots and tests only. The PIN an iPhone asks for the first time.",
+  "extends": "airplay-ready",
+  "airplay_pin": {
+    "pin_id": "ap-1",
+    "pin": "0420",
+    "expires_at": "2026-12-21T20:44:00Z"
+  },
+  "surface": {
+    "kind": "airplay_pin",
+    "id": "ap-1"
+  }
+}

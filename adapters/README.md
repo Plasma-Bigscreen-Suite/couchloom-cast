@@ -142,8 +142,9 @@ $T --config ~/.config/couchloom-cast couchside 'https://music.apple.com/<country
 $T --config ~/.config/couchloom-cast immich_viewer 'https://<immich host>/albums/<album id>'
 # 5. Direct player on the real screen and speakers
 $T direct 'https://<public test stream>/index.m3u8'
-# 6. AirPlay: needs uxplay and gstreamer1.0-libav installed by the owner, then
-#    Settings -> Connections -> AirPlay on, and an iPhone on the same network.
+# 6. AirPlay: on by itself in the Flatpak; the per-user install needs uxplay and
+#    gstreamer1.0-libav installed by the owner, then Settings -> Connections -> AirPlay receiver.
+#    And an iPhone on the same network.
 ```
 
 `try_open` resolves the link, opens it once with a new command id, prints the state every

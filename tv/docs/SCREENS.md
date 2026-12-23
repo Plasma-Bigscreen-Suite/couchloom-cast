@@ -32,15 +32,16 @@ Fixtures named without a folder are looked up in `tests/fixtures/` first, then i
 | T09 | Immich gallery | `PhotosPage.qml` | `photos` | D-pad walk |
 | T10 | Slideshow | `SlideshowPage.qml` | `photos` | reduced motion |
 | T11 | Slideshow options | `SlideshowOptions.qml` | `photos` | Back closes the drawer, focus returns to Options |
-| T12 | Screen mirror | `MirrorView.qml` | `mirror-frame` (`mirror` in tests) | Back asks first, Stop sends `mirror.stop` |
-| T13 | Connections | `ConnectionsPane.qml` | `household-owner` + `responses.json` | D-pad walk; real receiver list shapes |
+| T12 | Screen mirror | `MirrorView.qml` | `mirror-frame` (`mirror` in tests; `airplay-mirror` for an iPhone) | Back asks first, Stop sends `mirror.stop`; AirPlay: the panel goes away and any key brings it back |
+| T13 | Connections | `ConnectionsPane.qml` | `household-owner` + `responses.json` (also `airplay-ready`, `airplay-problem`) | D-pad walk; real receiver list shapes; who can use AirPlay, its password, the question while a phone uses it, every reason it does not work |
 | T14 | Default players | `PlayersPane.qml` | `household-owner` + `responses.json` | D-pad walk; real receiver list shapes |
 | T15 | Phone permissions | `PermissionsPane.qml` | `household-owner` | D-pad walk |
 | T16 | TV preferences | `PreferencesPane.qml` | `household-owner` (also `update-idle`, `update-running`, `update-unavailable`) | D-pad walk to Update now, long strings, Update now (asks while something plays), the 1080p picture |
 | T17 | Pairing request | `PairingRequestView.qml` | `pairing-pending` | allow, Back declines; real receiver `pairing.decide` |
 | T18 | Couchside hand-off | `CouchsidePage.qml` | `music` | D-pad walk |
-| T19 | AirPlay guide | `AirPlayPage.qml` | `household-owner` | D-pad walk |
+| T19 | AirPlay guide | `AirPlayPage.qml` | `airplay-ready` (also `household-owner`, `airplay-problem`) | D-pad walk; what it carries, state and access |
 | T20 | Playback recovery | `RecoveryView.qml` | `recovery` | first way forward, Back closes |
+| – | AirPlay PIN | `AirPlayPinView.qml` | `airplay-pin` | the PIN, Back puts it away |
 | T21 | Phones | `DevicesPage.qml` | `household-owner` | `test_every_screen_opens` |
 | T22 | Cast history | `HistoryPage.qml` | `household-owner` (also `history-off`) | confirm dialog Back keeps history |
 | T23 | Browser access | `BrowserPane.qml` | `browser-ready` (also `browser-off`, `browser-untested`, `browser-problem`) | D-pad walk; address, proxy's place, Turn off asks first; the 1080p picture; real receiver commands |
@@ -79,6 +80,9 @@ States with a way forward:
 - **Library text.** `PlayerOverlay`'s title is Light and its seek buttons and progress line are
   the library's own, so T06 has no round knob on its progress line. Recent casts on Home draw
   their own titles under the `MediaCard` (the card's labels cannot be made bolder).
+- **T19.** The reference has two paragraphs; the screen has one line each for mirroring, music,
+  videos and links, and says who may use AirPlay.
+- **AirPlay PIN.** No reference: it follows T17 (dialog, glyph, large code).
 - **T11 header.** `ContextDrawerHeader` shows a large centred icon and title.
 - **Switches.** The `SwitchIndicator` is a little smaller than in the reference.
 - **T09.** Location lines come from the fixture data.

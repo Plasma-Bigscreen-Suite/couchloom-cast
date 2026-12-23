@@ -113,14 +113,14 @@ sessions show as `{"private": true}` to everyone else). See `protocol/fixtures/*
 ```jsonc
 {"type":"snapshot","protocol":1,"session_id":"…","revision":412,
  "tv":{"id","name","version"},
- "receiver":{"state":"ready"|"starting"|"degraded","browser_origin":…,"airplay":{"enabled":false,"reachable":false,"name":…},"cec":{"connected":bool,"tv_power":"on"|"standby"|"unknown","active_source":bool}},
+ "receiver":{"state":"ready"|"starting"|"degraded","browser_origin":…,"airplay":{"enabled":false,"reachable":false,"name":…, … section 14},"cec":{"connected":bool,"tv_power":"on"|"standby"|"unknown","active_source":bool}},
  "now_playing": null | {"item_id","command_id","status","media":Media,"player":{"id","name"},"sender":{"id","name","role"},
      "position":734.0,"position_at":"…Z","duration":2707.0,"rate":1.0,"capabilities":["play","pause","seek","stop","next","previous","captions","shuffle","repeat"],
      "volume":{"mode":"absolute"|"step"|"none","level":0.36|null,"muted":false,"target":"Living Room speaker"},"detail":…},
  "queue":{"items":[{"item_id","command_id","status":"queued","media":Media,"player":…,"sender":…,"added_at","can":["move","remove","retry"]}],"contributors":3,"paused_reason":null|"awaiting_person"|"player_unavailable"},
  "requests":[{"request_id","command_id","sender":…,"media":Media,"will_pause":"Alpine Light"|null,"expires_at","default_action":"queue"}],
  "photos": null | {"album":{"id","title","count"},"items":[{"asset_id","kind":"photo"|"video","duration":…,"thumb":"/api/v1/art/…","location":…}],"index":3,"playing":true,"options":{"duration":8,"transition":"crossfade","loop":true,"fit":"fit","live":false}},
- "mirror": null | {"mirror_id","sender":…,"kind":"webrtc"|"airplay","state":"connecting"|"live","width","height"},
+ "mirror": null | {"mirror_id","sender":…,"kind":"webrtc"|"airplay","state":"connecting"|"live","width","height","content"?:"screen"|"video"},
  "transfers":[{"transfer_id","name","size","received","state":"receiving"|"validating"|"ready"|"failed"|"canceled"}],
  "you":{"role","id","name","permissions":…,"private_session":false}}
 ```
@@ -164,11 +164,14 @@ previous app's focus through the bridge when the surface closes.
 
 Settings keys (per TV): `tv.name`, `cec.wake_and_switch` (false), `guest.decision`
 (`ask`|`queue_only`|`block`), `history.enabled` (false), `artwork.colors` (`artwork`|`theme`),
-`airplay.enabled` (false), `browser.origin` (null), `browser.proxy_address` (null; section 13), `setup.done` (false).
+`airplay.enabled` (false; the Flatpak starts with it on, section 14), `airplay.access`
+(`anyone`|`pin`|`password`, default `pin`), `browser.origin` (null), `browser.proxy_address` (null;
+section 13), `setup.done` (false).
 
 ## 9. Fresh install
 
-Private access, public invites, history and AirPlay are off; no devices; no queue; `setup.done`
+Private access, public invites, history and AirPlay are off (the Flatpak, which brings its AirPlay
+program, starts with AirPlay on and a PIN for every new device: section 14); no devices; no queue; `setup.done`
 false so the TV app opens T01. Sample titles, rooms, codes and pictures exist only in
 `protocol/fixtures/` and are loaded only with `couchloom-castd --fixture <name>` (refused
 unless `COUCHLOOM_CAST_TEST=1`).
@@ -228,7 +231,7 @@ fixture in `fixtures/responses/` (`{"_comment","_schema","value"}`; `value` vali
   `artwork` (always null in version 1: this answer needs no sign-in, so it never shows what is
   playing), `android_apk` (`{"version","sha256","size","url","signer_sha256"?,"min_android"?,"package"?}`
   with `url` = `/downloads/<file>.apk` on the browser origin, or null when the TV offers no APK)
-  and `airplay` (`{"enabled","reachable","name"}`; `name` is null while AirPlay is off).
+  and `airplay` (`{"enabled","reachable","name"}`; `name` is null while AirPlay is off; more in section 14).
   Fixture `responses/info.json`.
 - **Web app.** The browser listener serves the web app (`web/src`, installed under
   `share/couchloom-cast/web`) at `/` once `browser.origin` is set; before that every path answers
@@ -334,3 +337,62 @@ the TV (T23) or by a phone the owner allows to.
   - `GET /api/v1/browser` → [`browser`]; `DELETE /api/v1/browser` turns it off.
   - `POST /api/v1/browser/test` → `{"check": browser_check}`, answered when the test ends (up to 45 s).
   - `GET /api/v1/browser/config?proxy=caddy|nginx` → [`browser_config`].
+
+## 14. AirPlay (2026-12-23)
+
+The receiver runs UxPlay, an AirPlay receiver, as a program of its own and watches it. The Flatpak
+brings it; the per-user install uses the distribution's `uxplay` when there is one. AirPlay carries
+an iPhone's, iPad's or Mac's screen, its sound, and the videos of the YouTube app. It carries no
+links: those come through the Shortcut and the web app.
+
+**State.** `receiver.airplay` and `GET /api/v1/info`'s `airplay` gain optional keys (a receiver whose
+AirPlay part cannot say leaves them out):
+
+```jsonc
+{"enabled":true,"reachable":true,"name":"Living Room TV",   // as before; reachable: phones can find it
+ "available":true,                                          // the AirPlay program is on this TV
+ "running":true,
+ "reason":null|"not_installed"|"codecs"|"password_missing"|"access_unsupported"|"port_in_use"
+          |"no_mdns"|"starting"|"stopped"|"not_visible",     // why it is on and not reachable
+ "access":"anyone"|"pin"|"password",
+ "password_set":false,"active":false}                       // receiver.airplay only, never in info
+```
+
+`active` is true while a phone is connected. The password itself is never sent.
+
+**Who may use it.** `airplay.enabled` and `airplay.access` are settings. `pin`: a device that
+connects for the first time enters the four digits the TV shows; UxPlay remembers it afterwards.
+`password`: every device enters the password (`AIRPLAY_PASSWORD_PATTERN`: 6 to 64 printable ASCII
+characters without spaces, quotes or backslashes, not starting with a dash). `settings.set` changes
+the settings; `connections.configure {"connection":"airplay","values":{"access"?,"password"?,
+"enabled"?:"true"|"false"}}` changes several at once, so a password and its access never disagree.
+Each change restarts UxPlay, which disconnects the phone: while `active` it is refused with
+`conflict`, unless the command has `"force": true`.
+
+**The PIN.** Owner snapshot key and owner-only event `airplay_pin`:
+`{"airplay_pin": null | {"pin_id","pin":"0420","expires_at"}}`, with the surface
+`{"kind":"airplay_pin","id":pin_id}`. It goes when the phone is in or leaves, after two minutes, or
+with the UI socket command `airplay.close_pin {pin_id}`. No other viewer gets it.
+
+**A session** is what plays, like a cast: `now_playing` with `player.id` `"airplay"`,
+`capabilities` `["stop"]` and a sender without an id (the name the phone gives itself).
+
+| What the phone sends | `now_playing.media` | `mirror` |
+|---|---|---|
+| Its screen | type `mirror`, live | `kind` `"airplay"`, `content` `"screen"`; `width` and `height` null |
+| A video from an app (YouTube) | type `mirror`, live | the same with `content` `"video"` |
+| Sound | type `music_track`, `ref` `{"provider":"airplay","item_id"}`, with title, artist, album, cover and position when the app says them | – |
+
+- A picture raises the `mirror` surface over what is on the TV. UxPlay draws it over the whole
+  screen; the surface only says whose it is and offers Stop.
+- What played before goes to the front of the queue and goes on when the phone leaves, as for any
+  Play now. A Play now cast ends the AirPlay session, which never goes back to the queue: only the
+  phone can start it again. Other casts queue or ask as usual. The TV shows one mirror at a time:
+  while another phone mirrors, an AirPlay picture is refused, and the reverse is a `conflict`.
+- `mirror.stop`, `DELETE /api/v1/mirror/{id}` and `control` `stop` end it. The iPhone is not paired,
+  so any paired device may stop it, as with other playback.
+- History, when it is on, gets one row per track with a title, and never the PIN, the device's
+  address or its screen. An iPhone has no private session of its own, so nothing is written while
+  any paired phone has one. A row cannot be played again (`unsupported`).
+- `update.status` is busy during a session, so the nightly update waits.
+- AirPlay does not wake the TV.

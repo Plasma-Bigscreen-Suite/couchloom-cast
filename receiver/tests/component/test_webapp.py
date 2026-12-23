@@ -132,7 +132,7 @@ async def test_info_additions(rx, aiohttp_client, site):
     client = await browser_for(rx, aiohttp_client, site)
     info = await (await client.get("/api/v1/info", headers=GOOD)).json()
     assert info["shortcut_url"] is None and info["artwork"] is None and info["android_apk"] is None
-    assert info["airplay"] == {"enabled": False, "reachable": False, "name": None}
+    assert info["airplay"] == {"enabled": False, "reachable": False, "name": None, "access": "pin"}
     link = "https://www.icloud.com/shortcuts/" + "0123456789abcdef" * 2
     await rx.settings_set("shortcut.url", link)
     await rx.settings_set("airplay.enabled", True)

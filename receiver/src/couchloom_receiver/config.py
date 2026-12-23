@@ -229,6 +229,7 @@ class Settings:
         self.allow_ip_origin = allow_ip_origin
         stored = read_json(path, {})
         self.values: dict[str, Any] = dict(SETTINGS_DEFAULTS)
+        self.stored = set(stored) if isinstance(stored, dict) else set()  # what a person or start chose
         if defaults:
             self.values.update(defaults)
         if isinstance(stored, dict):

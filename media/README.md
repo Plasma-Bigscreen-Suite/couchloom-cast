@@ -21,7 +21,7 @@ it sets the photo source, the transfer store and the mirror receiver, and adds t
 | `immich` | Read-only by construction: an allow-list of GET paths plus `POST /api/search/metadata` with a key allow-list, checked **before** any I/O (`ReadOnlyViolation`); same-origin redirects only; `x-api-key` header never logged. Albums, exact asset lists in order, shared links, thumbnails, originals, video playback. `ImmichConnection`: address + key stored 0600, tested before saving, never echoed | Fake Immich recording every request |
 | `music_assistant` | `MAClient` for the Music Assistant WebSocket API (server info, `auth` from schema 28, commands, partial results, events). `MusicAssistantConnection`: address, token, the TV's speaker and room → player map, stored 0600, tested before saving, rolled back on failure | Fake MA |
 | `mirror` | `WebRTCMirrorReceiver` on aiortc: one session at a time, LAN-only candidates (RFC 1918, link-local, IPv6 ULA, `.local`; srflx/relay dropped), receive-only answer, frames to a sink (`MpvY4MSink` in production), audio reported as unsupported, closed on timeout, failure or the phone hanging up | **aiortc loopback** (a real WebRTC peer, VP8 frames over the LAN address) on macOS and on the build host |
-| `airplay` | `UxPlayConnection`: off by default; detects the `uxplay` binary and the GStreamer decoders; unique name (`"<room> 2"` when the name is taken); `-pin`, `-reg`, `-restrict/-allow`, `-block`, `-nohold`; `connected` only while our child runs **and** Avahi resolves the name as `_airplay._tcp` | Fake uxplay + fake advertisement |
+| `airplay` | `UxPlayConnection`: finds `uxplay` and the GStreamer decoders, runs one UxPlay on a pseudo-terminal, starts it again after 1, 2, 5, 10, 30 and then 60 seconds, and reads its output for the PIN and the session (`airplay_output.py`); unique name (`"<room> 2"` when the name is taken); access by `-pin -reg`, `-pw` or none; `connected` only while our child runs **and** Avahi resolves the name as `_airplay._tcp` | Stub uxplay, fake advertisement, Avahi and screen saver on a private bus |
 
 ### Nested playlist, segment and redirect enforcement
 
@@ -56,15 +56,26 @@ couchloom-media[mirror]`) and is used when importable; without it `start` return
 decodes them). Showing the frames on the real screen (`MpvY4MSink`) and a real phone browser
 (Safari/Chrome getDisplayMedia, H.264 vs VP8 negotiation) are **not verified**.
 
-### AirPlay notes (shown in the setup screen)
+### AirPlay notes
 
-- Protected video (Apple TV app and other DRM services) cannot be shown; UxPlay cannot decrypt it.
-- AirPlay mirrors the picture: the TV never learns the link, the YouTube video or the app, so it
-  never hands them to VacuumTube or Stremio. Use the Couchloom Shortcut for that.
-- Audio-only AirPlay and Screen Mirroring work; "AirPlay video" hand-off depends on the app.
-- Open TCP and UDP 7100–7102 (base port configurable) and UDP 5353 if a firewall runs.
-- `uxplay` and `gstreamer1.0-libav` are **not installed** on the television; the receiver says
-  so (`unsupported`) instead of pretending.
+- UxPlay 1.73.7 is what the Flatpak has. Options an older `uxplay` does not list in `-h` are left
+  out; a kind of access it lacks is reported (`access_unsupported`), never silently weakened.
+- It carries the screen (H.264) with sound, sound alone (ALAC, AAC) and, with `-hls`, the YouTube
+  app's videos. Protected video (Netflix, the Apple TV app) cannot be shown.
+- AirPlay mirrors the picture: the TV never learns the link or the app, so it never hands them to
+  VacuumTube or Stremio. Use the Couchloom Shortcut for that.
+- TCP and UDP 7100-7102 (`port` in `airplay.json` is the first) and UDP 5353.
+- The password is in a private file UxPlay reads (`UXPLAYRC`), never in its arguments. Its output is
+  not logged: it holds device names, addresses and the PIN.
+- **PIN limit.** UxPlay accepts the older transient pairing also with `-pin`, so a purpose-made sender
+  gets in without the PIN. Apple's own devices always ask for it. The password is checked when a
+  mirroring or sound session is set up, whichever pairing was used (not again for a video address).
+- `-scrsv` is not used: UxPlay 1.73.7 ends itself when the screen saver service refuses. The
+  receiver holds the screen on instead (`org.freedesktop.ScreenSaver`).
+- Verified with the Flatpak's build and a small test sender (not in the repository): Avahi
+  registration from the sandbox, encrypted H.264 mirroring in landscape and portrait, ALAC sound with
+  title, cover and position, the PIN on screen, the password refusing a sender without it. **Not
+  verified** without an Apple device: entering the PIN, mirroring's AAC-ELD sound, YouTube's video.
 
 ## Diagnostics for a failed playback
 

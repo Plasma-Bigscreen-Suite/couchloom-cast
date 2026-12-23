@@ -1,0 +1,62 @@
+{
+  "_comment": "Sample data for TV app screenshots and tests only. T12 for an iPhone's AirPlay mirroring: UxPlay fills the screen under the panel.",
+  "extends": "mirror-frame",
+  "mirror": {
+    "mirror_id": "airplay-1",
+    "sender": {
+      "id": null,
+      "name": "Sample iPhone",
+      "role": "device"
+    },
+    "kind": "airplay",
+    "content": "screen",
+    "state": "live",
+    "width": null,
+    "height": null,
+    "started_at": "2026-12-21T20:40:00Z"
+  },
+  "surface": {
+    "kind": "mirror",
+    "id": "airplay-1"
+  },
+  "now_playing": {
+    "item_id": "i-mirror",
+    "command_id": "c-mirror",
+    "status": "playing",
+    "media": {
+      "type": "mirror",
+      "ref": {
+        "mirror_id": "airplay-1"
+      },
+      "title": "Screen mirroring",
+      "subtitle": "AirPlay",
+      "source": "AirPlay",
+      "artwork": null,
+      "duration": null,
+      "live": true
+    },
+    "player": {
+      "id": "airplay",
+      "name": "AirPlay"
+    },
+    "sender": {
+      "id": null,
+      "name": "Sample iPhone",
+      "role": "device"
+    },
+    "position": null,
+    "position_at": "2026-12-21T20:42:00Z",
+    "duration": null,
+    "rate": 1.0,
+    "capabilities": [
+      "stop"
+    ],
+    "volume": {
+      "mode": "absolute",
+      "level": 0.36,
+      "muted": false,
+      "target": "Living Room TV"
+    },
+    "detail": null
+  }
+}

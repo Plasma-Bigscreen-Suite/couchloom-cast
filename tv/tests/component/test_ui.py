@@ -634,6 +634,203 @@ def test_the_preferences_picture_with_the_update_rows(tmp_path):
     assert len(colours) > 3
 
 
+# -- AirPlay (T12, T13, T19 and the PIN) ----------------------------------------------------------------
+
+
+def airplay_now(app, **changes) -> None:
+    """The receiver reports another AirPlay state."""
+    snapshot = app.model.snapshot
+    airplay = {**snapshot["receiver"]["airplay"], **changes}
+    app.backend.message.emit(
+        {
+            "type": "event",
+            "event": "receiver",
+            "revision": snapshot["revision"] + 1,
+            "data": {"airplay": airplay},
+        }
+    )
+    pump(0.3)
+
+
+def settles_on(app, name: str) -> bool:
+    """Focus ends on ``name`` once the menu has slid away and the question is open."""
+    return pump(4, lambda: app.focus_name() == name)
+
+
+def airplay_menu(app):
+    """Open what can be done with AirPlay from its row; focus is on who may use it."""
+    row = app.find("connection_airplay")
+    row.forceActiveFocus()
+    pump(0.2)
+    app.press("ok", settle=0.6)
+    assert settles_on(app, "airplayAccess")
+    return row
+
+
+def choose_access(app, choice: str) -> None:
+    from PySide6.QtCore import Q_ARG, QMetaObject
+
+    QMetaObject.invokeMethod(app.find("connectionsPane"), "chooseAccess", Q_ARG("QString", choice))
+    pump(0.6)
+
+
+def test_who_can_use_airplay_is_chosen_on_the_tv(run):
+    app = run("airplay-ready", "T13")
+    row = airplay_menu(app)
+    assert row.property("value") == "On"
+    combo = app.find("airplayAccess")
+    assert combo.property("displayText") == "PIN shown on the TV" and combo.property("count") == 4
+    app.press("ok", settle=0.6)  # the library's choice dialog, at the current choice
+    app.press("up", settle=0.3)
+    app.press("ok", settle=0.6)
+    sent = app.sent("connections.configure")[-1]
+    assert sent["connection"] == "airplay" and "force" not in sent
+    assert sent["values"] == {"access": "anyone", "enabled": "true"}
+    assert combo.property("displayText") == "PIN shown on the TV"  # until the receiver says so
+    airplay_now(app, access="anyone")
+    assert combo.property("displayText") == "Anyone on this network"
+    choose_access(app, "anyone")
+    assert len(app.sent("connections.configure")) == 1  # nothing to change
+    choose_access(app, "off")
+    assert app.sent("settings.set")[-1]["key"] == "airplay.enabled"
+    assert app.sent("settings.set")[-1]["value"] is False
+    airplay_now(app, enabled=False, reachable=False, running=False)
+    assert combo.property("displayText") == "Off" and row.property("value") == "Off"
+
+
+def test_an_airplay_password_is_asked_for_once_and_can_be_changed(run):
+    app = run("airplay-ready", "T13")
+    airplay_menu(app)
+    choose_access(app, "password")
+    assert settles_on(app, "dialogField")
+    app.focus().setProperty("text", "sample-pass-1")
+    app.press("ok", settle=0.6)
+    sent = app.sent("connections.configure")[-1]
+    assert sent["values"] == {"access": "password", "enabled": "true", "password": "sample-pass-1"}
+    assert settles_on(app, "connection_airplay")
+    airplay_now(app, access="password", password_set=True)
+    airplay_menu(app)
+    app.press("down", settle=0.3)
+    assert settles_on(app, "airplayPassword")
+    app.press("ok", settle=0.6)
+    assert settles_on(app, "dialogField") and app.focus().property("text") == ""
+    app.press("back", settle=0.6)
+    airplay_now(app, access="pin")
+    choose_access(app, "password")  # it still has one: no question
+    assert app.sent("connections.configure")[-1]["values"] == {"access": "password", "enabled": "true"}
+
+
+def test_changing_airplay_while_a_phone_uses_it_asks_first(run):
+    app = run("airplay-ready", "T13")
+    airplay_now(app, active=True)
+    row = airplay_menu(app)
+    assert row.property("value") == "In use"
+    choose_access(app, "anyone")
+    assert settles_on(app, "keepButton") and not app.sent("connections.configure")
+    app.press("back", settle=0.6)
+    assert settles_on(app, "connection_airplay") and not app.sent("connections.configure")
+    choose_access(app, "off")
+    app.press("left", settle=0.3)
+    assert settles_on(app, "confirmButton")
+    app.press("ok", settle=0.6)
+    assert app.sent("settings.set")[-1]["force"] is True
+
+
+def test_a_phone_that_connected_in_the_meantime_is_asked_about_too(run):
+    app = run("airplay-ready", "T13")
+    airplay_menu(app)
+    choose_access(app, "anyone")
+    request = app.sent("connections.configure")[-1]
+    app.model.commandFinished.emit(
+        request["id"], "connections.configure", False, None, {"code": "conflict", "message": "In use"}
+    )
+    pump(0.6)
+    assert settles_on(app, "keepButton")
+
+
+@pytest.mark.parametrize(
+    "state, value, words",
+    [
+        ({"available": False, "enabled": False}, "Not installed", "uxplay package"),
+        ({"reason": "starting"}, "Starting…", "is starting"),
+        ({"reason": "codecs"}, "Not working", "decoders"),
+        ({"reason": "password_missing"}, "Not working", "Set a password"),
+        ({"reason": "access_unsupported"}, "Not working", "too old"),
+        ({"reason": "port_in_use"}, "Not working", "network ports"),
+        ({"reason": "no_mdns"}, "Not working", "Avahi"),
+        ({"reason": "stopped"}, "Not working", "started again"),
+        ({"reason": "not_visible"}, "Not working", "same network"),
+        ({"reason": None}, "Not reachable", "same network"),
+    ],
+)
+def test_the_airplay_row_says_what_is_wrong(run, state, value, words):
+    app = run("airplay-problem", "T13")
+    airplay_now(app, **state)
+    row = app.find("connection_airplay")
+    assert row.property("value") == value and words in row.property("description")
+
+
+def test_the_airplay_guide_says_what_it_carries_and_who_may_use_it(run):
+    app = run("airplay-ready", "T19")
+    said = {n: app.find(f"airplay_{n}").property("text") for n in ("mirror", "music", "video", "links")}
+    assert "Screen Mirroring" in said["mirror"] and "Living Room TV" in said["mirror"]
+    assert "YouTube" in said["video"] and "Netflix" in said["video"]
+    assert "browser address in Settings" in said["links"]
+    state, access = app.find("airplayAvailability"), app.find("airplayAccessLine")
+    assert state.property("text") == "Available on this Wi-Fi network"
+    for name, words in (("pin", "PIN"), ("anyone", "Anyone"), ("password", "password")):
+        airplay_now(app, access=name)
+        assert words in access.property("text") and access.isVisible()
+    airplay_now(app, reachable=False, reason="port_in_use")
+    assert "network ports" in state.property("text") and not access.isVisible()
+    airplay_now(app, enabled=False, reason=None)
+    assert state.property("text").startswith("AirPlay is off")
+
+
+def test_the_airplay_pin_is_shown_large_and_back_puts_it_away(run):
+    app = decision(run, "airplay-pin")
+    assert app.focus_name() == "closePinButton"
+    code = next(i for i in app.items(app.surface) if i.objectName() == "airplayPinCode")
+    assert code.property("text") == "0420"
+    app.press("back", settle=0.5)
+    assert app.sent("airplay.close_pin")[-1]["pin_id"] == "ap-1"
+    assert not app.surface.isVisible()
+
+
+def test_airplay_mirroring_leaves_the_picture_alone_and_any_key_brings_the_panel_back(run):
+    app = decision(run, "airplay-mirror")
+    view = app.find("mirrorView", app.surface)
+    panel, frame = app.find("airplayPanel", app.surface), app.find("mirrorFrame", app.surface)
+    assert not frame.isVisible() and panel.isVisible()
+    assert app.find("mirrorTitle", app.surface).property("text") == "Sample iPhone"
+    assert app.focus_name() == "stopMirroring"
+    view.setProperty("panelSeconds", 1)
+    app.press("back", settle=1.6)  # the question stays although the time is over
+    assert settles_on(app, "keepButton") and not app.sent("mirror.stop")
+    app.press("back", settle=2.2)
+    assert not panel.isVisible() and app.focus_name() == "mirrorWake"
+    view.setProperty("panelSeconds", 30)
+    app.press("ok", settle=0.5)  # shows the panel, and nothing else
+    assert panel.isVisible() and app.focus_name() == "stopMirroring" and not app.sent("mirror.stop")
+    app.press("ok")
+    assert app.sent("mirror.stop")[-1]["mirror_id"] == "airplay-1"
+
+
+def test_a_video_from_an_app_is_named_as_one(run):
+    app = decision(run, "airplay-mirror")
+    snapshot = app.model.snapshot
+    app.backend.message.emit(
+        {
+            "type": "event",
+            "event": "mirror",
+            "revision": snapshot["revision"] + 1,
+            "data": {**snapshot["mirror"], "content": "video"},
+        }
+    )
+    pump(0.3)
+    assert app.find("stopMirroring", app.surface).property("text") == "Stop video"
+
+
 # -- T23-T26 Browser access: the address, the proxy, the test and the iPhone's first steps ---------------
 
 
