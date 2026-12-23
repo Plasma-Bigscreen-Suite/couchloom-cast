@@ -26,6 +26,7 @@ import logging
 import random
 import re
 import socket
+from collections import deque
 from collections.abc import Callable, Iterable
 from typing import Any
 
@@ -185,10 +186,16 @@ MAX_BITRATE = 16_000_000  # the answer's hint: what one mirrored screen may use 
 class LanBitrateEstimator:
     """What the TV tells the phone it may send (REMB), in place of aiortc's estimate.
 
-    ``overusing()`` is aiortc's own detector (packets arrive ever later than they were sent). When
-    it fires the estimate drops to 85% of what arrives, but never below ``FLOOR``: a screen cannot be
-    mirrored with less, and libwebrtc still slows down by itself when packets are lost. After a
-    second without queueing it grows again.
+    The link is full when aiortc's detector says so (packets arrive ever later than they were sent),
+    or when they arrive ``QUEUE_MS`` later than the quickest of the last seconds and it gets no
+    better: the detector takes the regular delay of large pictures for noise. Then the estimate drops
+    to 85% of what the link carries, but never below ``FLOOR``: a screen cannot be mirrored with less,
+    and libwebrtc still slows down by itself when packets are lost. After a second without queueing it
+    grows again.
+
+    What the link carries is measured while packets come without a pause, not over a fixed second:
+    the first large picture after a still screen would count as almost nothing, and the phone would be
+    held to a blurred picture for seconds.
     """
 
     START = 12_000_000
@@ -196,6 +203,12 @@ class LanBitrateEstimator:
     CEILING = 20_000_000
     INTERVAL_MS = 500  # between messages, and between two steps
     HOLD_MS = 1000  # after a cut, before growing
+    QUEUE_MS = 200  # more than Wi-Fi's own unevenness
+    QUICKEST_MS = 10_000
+    MEASURE_MS = 250
+    PAUSE_MS = 50  # nothing for this long: the phone had nothing to send
+    ENOUGH = 10  # packets, and
+    ENOUGH_MS = 20  # their time, to call it a measurement
 
     def __init__(self, inner: Any = None) -> None:
         if inner is None:
@@ -207,26 +220,63 @@ class LanBitrateEstimator:
         self.cuts = 0
         self._told: int | None = None
         self._cut: int | None = None
+        self._run: deque[tuple[int, int]] = deque()  # (arrival, bytes) without a pause
+        self._sent: int | None = None  # the last send time, of 24 bits
+        self._sent_ms = 0.0
+        self._delays: deque[tuple[int, float]] = deque()  # the quickest, for a sliding minimum
+        self._queue = 0.0  # ms this packet waited longer than the quickest
+        self._queue_at_cut = 0.0
 
     def overusing(self) -> bool:
         from aiortc.rate import BandwidthUsage
 
-        return self.inner.detector.state() == BandwidthUsage.OVERUSING
+        if self.inner.detector.state() == BandwidthUsage.OVERUSING:
+            return True
+        return self._queue > self.QUEUE_MS and self._queue >= self._queue_at_cut
+
+    def carried(self) -> float | None:
+        """Bits per second, over the packets that came without a pause; None: too few to tell."""
+        first, last = self._run[0], self._run[-1]
+        if len(self._run) < self.ENOUGH or last[0] - first[0] < self.ENOUGH_MS:
+            return None
+        return (sum(size for _, size in self._run) - first[1]) * 8000 / (last[0] - first[0])
+
+    def _measure(self, now: int, abs_send_time: int, size: int) -> None:
+        if self._run and now - self._run[-1][0] > self.PAUSE_MS:
+            self._run.clear()
+        self._run.append((now, size))
+        while now - self._run[0][0] > self.MEASURE_MS:
+            self._run.popleft()
+        if self._sent is not None:  # wraps every 64 s; an older packet counts backwards
+            self._sent_ms += ((abs_send_time - self._sent + (1 << 23)) % (1 << 24) - (1 << 23)) / 262.144
+        self._sent = abs_send_time
+        delay = now - self._sent_ms
+        while self._delays and self._delays[-1][1] >= delay:
+            self._delays.pop()
+        self._delays.append((now, delay))
+        while now - self._delays[0][0] > self.QUICKEST_MS:
+            self._delays.popleft()
+        self._queue = delay - self._delays[0][1]
+        if self._queue <= self.QUEUE_MS:
+            self._queue_at_cut = 0.0
 
     def add(
         self, arrival_time_ms: int, abs_send_time: int, payload_size: int, ssrc: int
     ) -> tuple[int, list[int]] | None:
         now = arrival_time_ms
         self.inner.add(arrival_time_ms=now, abs_send_time=abs_send_time, payload_size=payload_size, ssrc=ssrc)
+        self._measure(now, abs_send_time, payload_size)
         due = self._told is None or now - self._told >= self.INTERVAL_MS
         since_cut = None if self._cut is None else now - self._cut
-        if self.overusing() and (since_cut is None or since_cut >= self.INTERVAL_MS):
-            arriving = self.inner.incoming_bitrate.rate(now)
-            lower = max(self.FLOOR, 0.85 * arriving) if arriving else self.estimate
-            if lower < self.estimate:
-                self.estimate, self._cut, due = lower, now, True
-                self.cuts += 1
-        elif due and (since_cut is None or since_cut >= self.HOLD_MS):
+        if self.overusing():
+            carried = self.carried()
+            if carried is not None and (since_cut is None or since_cut >= self.INTERVAL_MS):
+                lower = max(self.FLOOR, 0.85 * carried)
+                if lower < self.estimate:
+                    self.estimate, self._cut, due = lower, now, True
+                    self._queue_at_cut = self._queue
+                    self.cuts += 1
+        elif due and (since_cut is None or since_cut >= self.HOLD_MS) and self._queue <= self.QUEUE_MS:
             self.estimate = min(self.CEILING, self.estimate * 1.15)
         if not due:
             return None

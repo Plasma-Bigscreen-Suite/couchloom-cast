@@ -7,10 +7,14 @@ the output changes, because the sound server moves it. ``libpulse-simple`` is us
 is there wherever mpv is, natively and in the Flatpak's runtime, and it reports its real latency,
 which a ``pacat`` or ``pw-cat`` child would not.
 
-**Buffer.** ``BUFFER`` seconds in the sound server; what waits here is bounded. The phone's sound
-clock and the TV's differ by some parts per million, so the buffer would slowly fill or run dry:
-``Level`` watches it and makes single packets three samples (0.3%) longer or shorter, which nobody
-hears. A backlog after a network pause is skipped, not played late.
+**Buffer.** Everything that arrives goes to the sound server at once, which plays on while this
+process or the network is late; what waits here is bounded. How much must be there depends on the
+network: ``Level`` starts with ``START`` seconds and then looks at what the latest packet of the last
+ten seconds still found. It keeps that at ``SPARE``: a phone on Wi-Fi, whose packets come up to 100 ms
+late, gets about 110 ms, a quiet link half of that. The same measure shows the drift between the
+phone's sound clock and the TV's. Corrections are single packets one sample (0.1%) longer or shorter,
+which nobody hears. Where the sound did run out, a little silence is added, so that it does not run
+out again; a backlog after a pause of the network is cut out once, not played late.
 
 **In step.** Sound sets the pace: it cannot be held or skipped without being heard. Both streams'
 RTCP sender reports map their timestamps to the phone's clock, so the delay from capture to the
@@ -38,7 +42,7 @@ LOG = logging.getLogger(__name__)
 RATE = 48000
 CHANNELS = 2
 FRAME_BYTES = 2 * CHANNELS  # signed 16-bit
-BUFFER = 0.06
+CAPACITY = 0.25  # seconds the sound server takes; ``Level`` decides how much of it is used
 MAX_WAITING = 25  # packets of 20 ms kept while the output is slow or away
 RETRY = 2.0  # between two tries to open the output
 
@@ -95,9 +99,10 @@ class PulseOutput:
     def __init__(self, lib: Any) -> None:
         self._lib = lib
         spec = _SampleSpec(self.S16LE, RATE, CHANNELS)
-        size = int(BUFFER * RATE) * FRAME_BYTES
+        size = int(CAPACITY * RATE) * FRAME_BYTES
+        request = RATE // 100 * FRAME_BYTES
         keep = 0xFFFFFFFF  # the server's default
-        attr = _BufferAttr(keep, size, size, size // 6, keep)
+        attr = _BufferAttr(keep, size, request, request, keep)  # plays as soon as there is anything
         error = ctypes.c_int(0)
         self._stream = lib.pa_simple_new(
             None,
@@ -148,36 +153,106 @@ def stretch(pcm: bytes, change: int) -> bytes:
 
 
 class Level:
-    """Keeps what is buffered where it was when the sound started."""
+    """How much sound to keep in the sound server: enough for the latest packet of this network, and
+    no more. See the module's text."""
 
-    SETTLE = 50  # packets (one second) that set the reference
-    SLACK = 0.010
-    SKIP = 0.12  # this much too late: skip instead of catching up inaudibly
-    STEP = 3  # samples
+    START = 0.1  # silence before the first packet
+    SPARE = 0.03  # what the latest packet should still find; the server takes up to 21 ms at a time
+    ROOM = 0.02  # this much more is left alone
+    REFILL = 0.02  # silence added where the sound ran out: this network needs more
+    EXCESS = 0.12  # this much too much for a second is a backlog, not jitter: cut to ``KEEP``
+    KEEP = 0.06
+    SETTLE = 1.0  # seconds that show how much of the latency is the device's own
+    WINDOW = 10  # seconds the latest packet is looked for in
+    JUMP = 0.01  # the latency is this far from what was written: the sound ran out, or moved
+    STEP = 1  # samples per packet, 0.1%: two hundredths of a semitone
 
     def __init__(self) -> None:
         self.restart()
 
     def restart(self) -> None:
-        self.reference: float | None = None
-        self.average: float | None = None
-        self._seen = 0
+        self.floor: float | None = None  # latency that is not ours: the device's own
+        self.gaps = 0
+        self._start: float | None = None
+        self._early: list[float] = []
+        self._fill = 0.0  # ours, by the clock, until ``floor`` is known
+        self._last = 0.0
+        self._expected = 0.0  # latency right after the last write
+        self._moved = 0.0  # what the corrections added since the start
+        self._lows: deque[tuple[int, float]] = deque()  # per second, less ``_moved`` of then
+        self._steer = 0
+        self._cut = 0
 
-    def correction(self, buffered: float) -> int | None:
-        """Samples to add to the next packet (negative: to take away); None: leave it out."""
-        self.average = buffered if self.average is None else self.average + 0.05 * (buffered - self.average)
-        self._seen += 1
-        if self.reference is None:
-            if self._seen >= self.SETTLE:
-                self.reference = self.average
-            return 0
-        late = self.average - self.reference
-        if buffered - self.reference > self.SKIP:
-            self.average = buffered
+    def plan(self, latency: float, waiting: float, now: float, seconds: float) -> tuple[float, int] | None:
+        """Before a packet of ``seconds`` is written, with ``waiting`` seconds more behind it: the
+        seconds of silence to put before it and the samples to add to it (negative: to take away).
+        None: leave the packet out."""
+        if self._start is None:
+            self._start = self._last = now
+            return self._write(latency, seconds, self.START, 0)
+        passed, self._last = now - self._last, now
+        expected = self._expected - passed
+        if self.floor is None:
+            self._fill = max(self._fill - passed, 0.0)
+            self._early.append(latency - self._fill)
+            empty = self._fill == 0.0
+            if now - self._start >= self.SETTLE:
+                self.floor = max(sorted(self._early)[len(self._early) // 2], 0.0)
+            return self._write(latency, seconds, self.REFILL if empty else 0.0, 0)
+        jump = latency - expected
+        if abs(jump) > self.JUMP:  # ran out: only the device's own is left; else another device
+            self.floor = max(latency if expected <= self.floor else self.floor + jump, 0.0)
+        silence = 0.0
+        if jump > self.JUMP or latency - self.floor < 0.002:
+            self.gaps += 1
+            silence = self.REFILL
+        self._note(latency - self.floor, now)
+        if self._too_much(waiting, seconds):
+            self._moved -= seconds
+            self._expected = latency
             return None
-        if abs(late) <= self.SLACK:
-            return 0
-        return -self.STEP if late > 0 else self.STEP
+        return self._write(latency, seconds, silence, self._correction(waiting))
+
+    def _write(self, latency: float, seconds: float, silence: float, change: int) -> tuple[float, int]:
+        written = seconds + silence + change / RATE
+        self._fill += written
+        self._expected = latency + written
+        self._moved += silence + change / RATE
+        return silence, change
+
+    def _note(self, fill: float, now: float) -> None:
+        second, low = int(now), fill - self._moved
+        if self._lows and self._lows[-1][0] == second:
+            low = min(low, self._lows.pop()[1])
+        self._lows.append((second, low))
+        while self._lows[0][0] < second - self.WINDOW:
+            self._lows.popleft()
+
+    def _low(self, seconds: int) -> float:
+        """The least a packet found in the last seconds, as it would be after the corrections since."""
+        return min(low for second, low in self._lows if second >= self._lows[-1][0] - seconds) + self._moved
+
+    def _too_much(self, waiting: float, seconds: float) -> bool:
+        if not self._cut and len(self._lows) > 1:
+            over = self._low(1) - self.SPARE
+            if over > self.EXCESS:
+                self._cut = int((over + waiting - self.KEEP) / seconds)
+        if not self._cut:
+            return False
+        self._cut -= 1
+        return True
+
+    def _correction(self, waiting: float) -> int:
+        over = self._low(self.WINDOW) - self.SPARE
+        if self._steer * over >= 0:  # there
+            self._steer = 0
+        if waiting:  # the server is full, or this process was held up: longer would only be later
+            self._steer = min(self._steer, 0)
+        elif over < -self.ROOM / 2:
+            self._steer = 1
+        if over > self.ROOM and len(self._lows) > self.WINDOW:
+            self._steer = -1
+        return self._steer * self.STEP
 
 
 class AudioPlayer:
@@ -263,11 +338,12 @@ class AudioPlayer:
                     continue
             seconds = len(pcm) / FRAME_BYTES / RATE
             try:
-                change = self.level.correction(output.latency() + (waiting + 1) * seconds)
-                if change is None:
+                plan = self.level.plan(output.latency(), waiting * seconds, time.monotonic(), seconds)
+                if plan is None:
                     self.skipped += 1
                     continue
-                output.write(stretch(pcm, change))
+                silence, change = plan
+                output.write(bytes(int(silence * RATE) * FRAME_BYTES) + stretch(pcm, change))
                 self._heard(timestamp, time.monotonic() + output.latency() - seconds)
             except AudioError as error:
                 LOG.info("Mirrored sound stopped: %s", error)
@@ -279,6 +355,11 @@ class AudioPlayer:
             self._set("playing")
         if output is not None:
             output.close()
+            LOG.info(
+                "Mirrored sound ended: ran out %d time(s), %d packet(s) left out",
+                self.level.gaps,
+                self.skipped,
+            )
 
 
 class SenderClock:
