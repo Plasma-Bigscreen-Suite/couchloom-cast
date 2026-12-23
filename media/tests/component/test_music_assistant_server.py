@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
+from pathlib import Path
 
 import pytest
 from aiohttp import web
 from couchloom_adapters.testing import fixtures as fx
 from couchloom_adapters.testing.web import start
 
+from couchloom_media import music_assistant
 from couchloom_media.music_assistant import MAClient, MAError, MusicAssistantConnection
 from couchloom_media.private import read_private_json, write_private_json
 
@@ -117,7 +120,9 @@ async def test_connection_configure_test_and_secrets(tmp_path, ma):
     missing = await conn.configure({"url": ma.url, "player_id": "attic"})  # token kept
     assert missing.state == "error" and "not in Music Assistant" in missing.detail
     assert read_private_json(conn.path)["player_id"] == fx.ROOM_PLAYER  # the failed change was rolled back
-    anywhere = await conn.configure({"url": ma.url})  # no speaker chosen: any server will do
+    same = await conn.configure({"url": ma.url})  # the speaker is not mentioned: it stays
+    assert same == ok and conn.players() == {"": fx.ROOM_PLAYER}
+    anywhere = await conn.configure({"url": ma.url, "player_id": ""})  # this TV's own
     assert anywhere.state == "connected" and anywhere.detail is None
     assert conn.players() == {}
     client = await conn.get_client()
@@ -213,3 +218,60 @@ async def test_stopping_while_it_connects_leaves_no_open_session():
         with pytest.raises(asyncio.CancelledError):
             await task
         assert session.closed and client._session is None
+
+
+def couchside_signed_in(url: str, token: str = fx.MA_TOKEN) -> None:
+    folder = Path(os.environ["HOME"]) / ".var/app/io.github.shreyasajj.Couchside/config/couchside"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "token").write_text(token)
+    (folder / "token_server.json").write_text(json.dumps({"base_url": url}))
+
+
+async def test_couchsides_sign_in_is_tried_first_and_kept_only_when_it_works(tmp_path, ma, caplog):
+    caplog.set_level(logging.DEBUG)
+    conn = MusicAssistantConnection(tmp_path / "c")
+    nothing = await conn.import_from("couchside")
+    assert (nothing.code, nothing.message) == (
+        "unavailable",
+        "Couchside is not signed in to Music Assistant.",
+    )
+    assert (await conn.import_from("kodi")).code == "invalid_request"
+    couchside_signed_in(ma.url)
+    done = await conn.import_from("couchside")
+    assert done.state == "connected" and conn.settings()["token"] == fx.MA_TOKEN
+    await conn.configure({"player_id": fx.KITCHEN_PLAYER})
+    assert (await conn.import_from("couchside")).detail == "Speaker: Kitchen"  # chosen before, still there
+    kept, in_use = conn.path.read_bytes(), conn.client
+    wrong = "wrong-couchside-token-0123456789"
+    for url, token, reason in (
+        (ma.url, wrong, "refused the token"),
+        ("http://127.0.0.1:9", fx.MA_TOKEN, "cannot be reached"),
+        ("ftp://music.home.example", fx.MA_TOKEN, "must be http"),
+    ):
+        couchside_signed_in(url, token)
+        failed = await conn.import_from("couchside")
+        assert failed.state == "error" and reason in failed.detail
+        assert conn.path.read_bytes() == kept and conn.client is in_use and in_use.connected
+        assert (await conn.status()).state == "connected"  # what was there goes on
+        assert token not in repr(failed)
+    assert fx.MA_TOKEN not in caplog.text and wrong not in caplog.text
+    await conn.close()
+
+
+async def test_a_speaker_the_server_does_not_have_gives_way_to_the_tvs_own(tmp_path, ma):
+    conn = MusicAssistantConnection(tmp_path / "c")
+    await conn.configure({"url": ma.url, "token": fx.MA_TOKEN, "player_id": fx.KITCHEN_PLAYER})
+    del ma.players[fx.KITCHEN_PLAYER]
+    couchside_signed_in(ma.url)
+    done = await conn.import_from("couchside")
+    assert done.state == "connected" and "this TV's own" in done.detail and conn.players() == {}
+    await conn.close()
+
+
+async def test_settings_that_get_no_answer_in_time_are_not_kept(tmp_path, scripted, monkeypatch):
+    monkeypatch.setattr(music_assistant, "CONFIGURE_TIMEOUT", 0.2)
+    conn = MusicAssistantConnection(tmp_path / "c")
+    url = await scripted({"server_id": "x", "schema_version": 27})  # then silence
+    late = await conn.configure({"url": url, "token": fx.MA_TOKEN})
+    assert late.state == "error" and "in time" in late.detail
+    assert conn.settings() is None and conn.client is None

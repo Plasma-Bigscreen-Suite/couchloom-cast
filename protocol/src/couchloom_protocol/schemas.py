@@ -908,6 +908,18 @@ REQUESTS: dict[str, Schema] = {
     "integration_submit": INTEGRATION_SUBMIT,
     "update_request": UPDATE_REQUEST,
 }
+# -- local UI socket: the answer of connections.test/configure/import/disconnect ------------------------
+
+CONNECTION_STATUS = Obj(
+    {
+        "id": ID,
+        "name": NAME,
+        "state": Str(enum=("connected", "off", "error", "not_configured", "unsupported")),
+        "detail": Maybe(TEXT),
+    },
+    extra=True,
+)
+
 RESPONSES: dict[str, Schema] = {
     "error": ERROR,
     "info": INFO,
@@ -925,6 +937,7 @@ RESPONSES: dict[str, Schema] = {
     "history": HISTORY_LIST,
     "stale_revision": STALE_REVISION,
     "mirror_signal_out": MIRROR_SIGNAL_OUT,
+    "connection_status": CONNECTION_STATUS,
     "update": UPDATE,
     "update_state": UPDATE_STATE,
     "update_status": UPDATE_STATUS,

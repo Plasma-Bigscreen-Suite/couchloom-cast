@@ -70,7 +70,13 @@ couchloom-cast-connect music_assistant --speaker "Living Room"
 
 It is a client of the running receiver (`tools/connect.py`): the settings are tested before they are kept,
 stored 0600, and the token is never an argument and never printed. Without a speaker the TV's own one is
-used, which the bridge names. In the Flatpak:
+used, which the bridge names. The command for the Flatpak is at the end of this section.
+
+On the TV itself, Settings, Connections, Music Assistant, "Use Couchside's sign-in" does the same as
+`--from-couchside` (UI-socket command `connections.import`). A speaker chosen before is kept.
+The Flatpak needs read-only access to Couchside's config folder for it
+(`--filesystem=~/.var/app/io.github.shreyasajj.Couchside/config/couchside:ro`); a folder that is made
+after the receiver started is seen after the receiver's next start.
 
 ```sh
 flatpak run --command=python3 \

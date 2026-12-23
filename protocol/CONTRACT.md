@@ -173,8 +173,19 @@ the owner snapshot on connect and then the same events plus owner-only ones
 `match.choose {command_id, candidate}`/`match.cancel`, `queue.*`, `control.*`, `photos.*`,
 `mirror.stop`, `recovery.choose`, `settings.get`, `settings.set {key, value}`,
 `devices.list`, `devices.set_permission`, `devices.revoke`, `connections.list`,
-`connections.test {id}`, `connections.configure`, `connections.disconnect`, `players.list`,
+`connections.test {connection}`, `connections.configure {connection, values}`,
+`connections.import {connection, source}`, `connections.disconnect {connection}`, `players.list`,
 `players.set_default`, `players.reset`, `history.*`, `tv.rename`.
+
+`connections.test`, `.configure`, `.import` and `.disconnect` answer `{"id","name","state","detail"}`
+(`connection_status`). `configure` and `import` try the new settings first and keep them only when the
+service accepts them; else `state` is `error`, `detail` says why, and what was there goes on. Values that
+are not given stay; for Music Assistant that includes the speaker, unless the server does not have it: then
+the TV's own is used and `detail` says so. `connections.import {"connection":"music_assistant",
+"source":"couchside"}` uses the address and token Couchside has on this TV. When Couchside is not signed
+in, or its sign-in cannot be read, the answer is `ok: false`, `unavailable`, with a `message` to show as it
+is; another connection or source is `invalid_request`. The token is in no answer, event or log. These
+commands exist on this socket only, never in the HTTP API.
 
 `surface` events tell the TV app which decision surface to raise over another app
 (`incoming_cast` T05, `pairing_request` T17, `match` T08, `recovery` T20, `mirror` T12). The

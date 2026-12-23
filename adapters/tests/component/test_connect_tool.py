@@ -120,13 +120,10 @@ async def test_reusing_what_couchside_is_signed_in_with(monkeypatch, capsys, rec
     couchside(home / ".config/couchside", {"server_url": None}, {"base_url": ma.url, "server_id": "x"})
     code, out = await tool(monkeypatch, capsys, receiver, "music_assistant", "--from-couchside")
     assert code == 0 and "music_assistant: connected" in out
-
-
-def test_couchside_settings_that_say_nothing_are_passed_over(tmp_path):
-    broken = couchside(tmp_path / "broken", "{", ["not", "an", "object"])
-    typed = couchside(tmp_path / "typed", {"server_url": "http://a.home.example"}, {"base_url": "http://b"})
-    folders = [tmp_path / "missing", broken, typed]
-    assert connect.from_couchside(folders) == {"url": "http://a.home.example", "token": fx.MA_TOKEN}
+    await tool(monkeypatch, capsys, receiver, "music_assistant", "--speaker", "Kitchen")
+    folder = str(home / ".config/couchside")
+    code, out = await tool(monkeypatch, capsys, receiver, "music_assistant", "--from-couchside", folder)
+    assert code == 0 and "connected (Speaker: Kitchen)" in out  # the speaker chosen before stays
 
 
 async def test_mistakes_are_explained(monkeypatch, capsys, receiver):

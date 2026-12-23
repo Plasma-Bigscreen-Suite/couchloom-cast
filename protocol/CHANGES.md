@@ -12,6 +12,8 @@ Read this before relying on anything not in the base contract.
 - receiver, adapters: **`music_search`** media type, `ref {"query"}`. Fixtures `responses/resolve-music-search.json`, `resolve-uncontrollable.json`, `command-opening.json`, `command-shown.json`, `command-partial.json`; `players.json`, `info.json`, `resolve-matched.json` extended.
 - receiver: `info.capabilities {"command_progress": true, "player_availability": true}`; an absent key means an older receiver.
 - receiver, adapters: optional `Resolver.label(url)` (service and kind, for the log only).
+- media, receiver: UI-socket command **`connections.import {connection, source}`** (section 8; `source` `couchside` for `music_assistant`), port `SignInSource.import_from`, schema `connection_status`, fixtures `responses/connection-imported.json`, `connection-import-failed.json`. Why: Music Assistant can be connected from the TV without a terminal, and the token never passes through the TV app.
+- media: `connections.configure` for Music Assistant keeps the speaker when `player_id` is not given (it was reset), and tries new settings on a connection of its own: one that fails, or is cut off, changes nothing (before, the refused token stayed in use until a restart).
 
 ### Earlier entries
 
