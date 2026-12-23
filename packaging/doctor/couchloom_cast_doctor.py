@@ -25,6 +25,7 @@ import errno
 import ipaddress
 import json
 import os
+import re
 import shutil
 import socket
 import ssl
@@ -425,17 +426,18 @@ def check_ui_module(env: dict[str, str] | None = None, kind: str = NATIVE, locat
     ]
 
 
+NO_MPV = "direct videos and files cannot play, and phones cannot mirror their screen"
+
+
 def check_players(kind: str = NATIVE, location=None) -> list[Finding]:
     if kind == FLATPAK:
         files = (location or flatpak_location)()
         if files is not None and (files / "files/bin/mpv").is_file():
-            return [Finding("ok", "mpv is in the Flatpak (direct videos and files)")]
-        return [
-            Finding("warn", "The Flatpak has no mpv: direct videos and files cannot play", "Install it again")
-        ]
+            return [Finding("ok", "mpv is in the Flatpak (direct videos, files and mirroring)")]
+        return [Finding("warn", f"The Flatpak has no mpv: {NO_MPV}", "Install it again")]
     if shutil.which("mpv"):
-        return [Finding("ok", "mpv is installed (direct videos and files)")]
-    return [Finding("warn", "mpv is not installed: direct videos and files cannot play", "Install mpv")]
+        return [Finding("ok", "mpv is installed (direct videos, files and mirroring)")]
+    return [Finding("warn", f"mpv is not installed: {NO_MPV}", "Install mpv")]
 
 
 def package_version(roots: list[Path], package: str) -> str | None:
@@ -474,14 +476,18 @@ def check_extractor(
 
 # -- mirroring and the network (docs/NETWORK.md) --------------------------------------------------
 #
-# Mirroring is WebRTC inside the home: the receiver offers the phone every address of the TV except
-# 127.0.0.1, ::1 and IPv6 link-local ones, each on a UDP port the system picks, and never asks a
-# server outside. These checks read what decides whether that can work. None of them can prove that
-# the phone's packets reach the TV; only a mirror that connects does.
+# Mirroring is WebRTC inside the home: the receiver offers the phone the TV's home-network addresses,
+# each on one UDP port, and never asks a server outside. These checks read what decides whether that
+# can work. None of them can prove that the phone's packets reach the TV; only a mirror that connects
+# does. The rules are couchloom_media.mirror_net's, copied: this script imports nothing of the project.
 
-LAN_NETWORKS = tuple(  # as couchloom_media.mirror: the phone's addresses the receiver accepts
+LAN_NETWORKS = tuple(  # the addresses mirroring uses, of the TV and of the phone
     ipaddress.ip_network(n)
     for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "fc00::/7", "fe80::/10")
+)
+VIRTUAL_INTERFACES = re.compile(  # no phone is behind these: offered only when there is no other
+    r"(docker|br-|veth|virbr|vnet|vmnet|vboxnet|lxc|lxd|podman|cni|flannel|cali|tun|tap|wg|tailscale|zt|ppp|utun)",
+    re.I,
 )
 IFF_UP = 0x1
 Address = ipaddress.IPv4Address | ipaddress.IPv6Address
@@ -567,6 +573,12 @@ def interfaces(sys_net: Path = Path("/sys/class/net")) -> list[Interface]:
     return list(found.values())
 
 
+def offered(cards: list[Interface]) -> list[Interface]:
+    """The interfaces whose home-network addresses the receiver offers to a phone that mirrors."""
+    lan = [card for card in cards if any(is_lan(a.ip) for a in card.addresses)]
+    return [card for card in lan if not VIRTUAL_INTERFACES.match(card.name)] or lan
+
+
 def describe_interface(card: Interface) -> str:
     """Home-network addresses by family; public ones only counted (this text gets shared)."""
     parts = []
@@ -576,7 +588,7 @@ def describe_interface(card: Interface) -> str:
         if lan:
             parts.append(f"IPv{version} {', '.join(lan)}")
         if public:
-            parts.append(f"{public} other IPv{version} address(es), not shown")
+            parts.append(f"{public} other IPv{version} address(es), not offered")
     return f"{card.name}: {'; '.join(parts)}"
 
 
@@ -585,7 +597,11 @@ def check_interfaces(cards: list[Interface]) -> list[Finding]:
         return [
             Finding("fail", "The TV has no network address", "Connect it to the network; see docs/NETWORK.md")
         ]
-    found = [Finding("ok", f"Mirroring offers phones {describe_interface(card)}") for card in cards]
+    used = offered(cards)
+    found = [Finding("ok", f"Mirroring offers phones {describe_interface(card)}") for card in used]
+    if not used:
+        what = "The TV has no home-network address: phones cannot mirror their screen"
+        found.append(Finding("warn", what, "Mirroring never uses a public address; see docs/NETWORK.md"))
     if not any(a.version == 4 and is_lan(a.ip) for card in cards for a in card.addresses):
         found.append(
             Finding(
@@ -594,7 +610,7 @@ def check_interfaces(cards: list[Interface]) -> list[Finding]:
                 "Phones reach the receiver over IPv4 only; give the TV a home-network IPv4 address",
             )
         )
-    virtual = [f"{card.name} ({card.kind})" for card in cards if card.kind != "network"]
+    virtual = [f"{card.name} ({card.kind})" for card in used if card.kind != "network"]
     if virtual:
         found.append(
             Finding(
@@ -604,7 +620,7 @@ def check_interfaces(cards: list[Interface]) -> list[Finding]:
                 "does not connect, try with containers, virtual machines and VPNs stopped",
             )
         )
-    real = [card.name for card in cards if card.kind == "network"]
+    real = [card.name for card in used if card.kind == "network"]
     if len(real) > 1:
         found.append(
             Finding(
@@ -635,35 +651,63 @@ def check_lan_listener(cards: list[Interface], port: int) -> list[Finding]:
     ]
 
 
-def udp_binds(address: Address) -> bool:
-    family = socket.AF_INET if address.version == 4 else socket.AF_INET6
+def mirror_ports(places: Places) -> tuple[str | None, list[Finding]]:
+    """The owner's port range in ``media/mirror.json``, as the receiver reads it when it starts: any
+    mistake there means no range at all, which a firewall set up for one would then block."""
+    path = places.config / "media" / "mirror.json"
+    if not path.exists():
+        return None, []
     try:
-        with socket.socket(family, socket.SOCK_DGRAM) as sock:
-            sock.bind((str(address), 0))
-            return True
-    except OSError:
-        return False
+        value = json.loads(path.read_text()).get("ports")
+        if value is None:
+            return None, []
+        first, last = (int(n) for n in re.fullmatch(r"\s*(\d{1,5})\s*-\s*(\d{1,5})\s*", value).groups())
+        if not 1024 <= first <= last <= 65535:
+            raise ValueError
+    except (OSError, ValueError, AttributeError, TypeError):
+        what = "media/mirror.json is not usable: mirroring takes any UDP port the system picks"
+        advice = 'It should read {"ports": "47800-47819"}, between 1024 and 65535; then restart the receiver'
+        return None, [Finding("warn", what, advice)]
+    return f"{first}-{last}", [Finding("ok", f"Mirroring uses UDP {first}-{last} (media/mirror.json)")]
 
 
-def check_udp(cards: list[Interface]) -> list[Finding]:
+def udp_binds(address: Address, ports: str | None = None) -> bool:
+    family = socket.AF_INET if address.version == 4 else socket.AF_INET6
+    first, last = (int(n) for n in ports.split("-")) if ports else (0, 0)
+    for port in range(first, last + 1):
+        try:
+            with socket.socket(family, socket.SOCK_DGRAM) as sock:
+                sock.bind((str(address), port))
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def check_udp(cards: list[Interface], ports: str | None = None) -> list[Finding]:
     """Bind a UDP port on each address as the receiver does for each mirror; nothing is sent."""
-    addresses = [(card.name, a.ip) for card in cards for a in card.addresses]
-    refused = sorted({name for name, address in addresses if not udp_binds(address)})
+    addresses = [(card.name, a.ip) for card in cards for a in card.addresses if is_lan(a.ip)]
+    refused = sorted({name for name, address in addresses if not udp_binds(address, ports)})
     if not addresses:
         return []  # check_interfaces has said so
     if not refused:
         return [Finding("ok", "UDP ports for mirroring can be opened on every address")]
+    advice = "An address that is still being set up refuses for a moment; run this again"
+    if ports:
+        advice += f". Or every port of {ports} is taken: choose others in media/mirror.json"
     return [
         Finding(
             "warn" if len(refused) < len({name for name, _ in addresses}) else "fail",
             f"No UDP port for mirroring could be opened on {', '.join(refused)}",
-            "An address that is still being set up refuses for a moment; run this again",
+            advice,
         )
     ]
 
 
-def udp_ports(proc: Path = Path("/proc")) -> str:
-    """The range the system picks mirroring's UDP ports from, as ``first-last``."""
+def udp_ports(proc: Path = Path("/proc"), ports: str | None = None) -> str:
+    """The range mirroring's UDP ports come from, as ``first-last``: the owner's, or the system's."""
+    if ports:
+        return ports
     try:
         first, last = (proc / "sys/net/ipv4/ip_local_port_range").read_text().split()
     except (OSError, ValueError):
@@ -697,10 +741,14 @@ def ufw_enabled(conf: Path = Path("/etc/ufw/ufw.conf")) -> bool | None:
 
 
 def check_firewall(
-    kind: str, port: int, conf: Path = Path("/etc/ufw/ufw.conf"), proc: Path = Path("/proc")
+    kind: str,
+    port: int,
+    conf: Path = Path("/etc/ufw/ufw.conf"),
+    proc: Path = Path("/proc"),
+    ports: str | None = None,
 ) -> list[Finding]:
     """Which firewall is on, as far as an ordinary user can tell. Its rules need root to read."""
-    needs = f"Phones need TCP {port} and UDP {udp_ports(proc)} into the TV"
+    needs = f"Phones need TCP {port} and UDP {udp_ports(proc, ports)} into the TV"
     rules = "sudo ufw status verbose, sudo firewall-cmd --list-all or sudo nft list ruleset"
     if kind == SANDBOX:
         what = "The TV's firewall cannot be checked from inside the Flatpak"
@@ -749,7 +797,7 @@ def check_webrtc(kind: str, places: Places, location=None, python: str = sys.exe
         Finding(
             "warn",
             "aiortc is missing or does not load: phones cannot mirror their screen",
-            "The Flatpak carries it: install the latest one with get.sh --flatpak",
+            "Install the latest release: couchloom-cast-update --now",
         )
     ]
 
@@ -766,6 +814,19 @@ def default_sink() -> str | None:
         if done.returncode == 0 and done.stdout.strip():
             return done.stdout.strip()
     return None
+
+
+def check_pulse(kind: str) -> list[Finding]:
+    """The library the receiver plays a mirroring phone's sound with. From the host, the Flatpak's is
+    its runtime's own; the picture is mirrored without it all the same."""
+    if kind == FLATPAK:
+        return []
+    try:
+        ctypes.CDLL("libpulse-simple.so.0")
+    except OSError:
+        what = "libpulse-simple is missing: a phone's screen is mirrored without its sound"
+        return [Finding("warn", what, "Install PulseAudio's client libraries (libpulse0 on KDE neon)")]
+    return [Finding("ok", "libpulse-simple loads: a phone's sound can play while it mirrors")]
 
 
 def check_sound() -> list[Finding]:
@@ -823,7 +884,9 @@ def ping(peer: Address) -> bool | None:
     return {0: True, 1: False}.get(done.returncode)
 
 
-def check_peer(text: str, cards: list[Interface], port: int, proc: Path = Path("/proc")) -> list[Finding]:
+def check_peer(
+    text: str, cards: list[Interface], port: int, proc: Path = Path("/proc"), ports: str | None = None
+) -> list[Finding]:
     """What the TV can tell about its way to one phone, and what it cannot."""
     try:
         peer = ipaddress.ip_address(text)
@@ -845,7 +908,7 @@ def check_peer(text: str, cards: list[Interface], port: int, proc: Path = Path("
         what = f"The phone is on another network, reached through a router (through {way})"
         advice = (
             "Finding the TV by itself does not cross a router: enter its address on the phone. The "
-            f"router must let the phone reach the TV on TCP {port} and UDP {udp_ports(proc)}; see "
+            f"router must let the phone reach the TV on TCP {port} and UDP {udp_ports(proc, ports)}; see "
             "docs/NETWORK.md"
         )
         found.append(Finding("warn", what, advice))
@@ -869,14 +932,16 @@ def check_peer(text: str, cards: list[Interface], port: int, proc: Path = Path("
     return [*found, Finding("warn", what, advice)]
 
 
-def check_network(kind: str, port: int, peer: str | None = None) -> list[Finding]:
+def check_network(kind: str, places: Places, port: int, peer: str | None = None) -> list[Finding]:
     cards = interfaces()
+    ports, configured = mirror_ports(places)
     return [
         *check_interfaces(cards),
         *check_lan_listener(cards, port),
-        *check_udp(cards),
-        *check_firewall(kind, port),
-        *(check_peer(peer, cards, port) if peer is not None else []),
+        *configured,
+        *check_udp(offered(cards), ports),
+        *check_firewall(kind, port, ports=ports),
+        *(check_peer(peer, cards, port, ports=ports) if peer is not None else []),
     ]
 
 
@@ -916,8 +981,9 @@ def run(argv: list[str] | None = None) -> int:
         *check_players(kind),
         *check_extractor(kind, places),
         *check_webrtc(kind, places),
+        *check_pulse(kind),
         *check_sound(),
-        *check_network(kind, native, args.peer),
+        *check_network(kind, places, native, args.peer),
         *check_updates(kind, places),
     ]
     if args.json:

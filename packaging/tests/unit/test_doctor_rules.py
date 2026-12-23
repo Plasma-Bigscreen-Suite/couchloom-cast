@@ -158,7 +158,7 @@ def test_the_flatpaks_own_ui_module_and_mpv(tmp_path):
         doctor.Finding("ok", "KDE Bigscreen UI is in the Flatpak")
     ]
     assert doctor.check_players(doctor.FLATPAK, location=there) == [
-        doctor.Finding("ok", "mpv is in the Flatpak (direct videos and files)")
+        doctor.Finding("ok", "mpv is in the Flatpak (direct videos, files and mirroring)")
     ]
 
 
@@ -205,8 +205,8 @@ def test_the_addresses_mirroring_offers_without_printing_public_ones():
     [offered] = doctor.check_interfaces([lan])
     assert offered.level == "ok"
     assert offered.what == (
-        "Mirroring offers phones eno1: IPv4 192.168.1.20; 1 other IPv4 address(es), not shown; "
-        "IPv6 fd00:1::20; 1 other IPv6 address(es), not shown"
+        "Mirroring offers phones eno1: IPv4 192.168.1.20; 1 other IPv4 address(es), not offered; "
+        "IPv6 fd00:1::20; 1 other IPv6 address(es), not offered"
     )
 
 
@@ -214,24 +214,66 @@ def test_a_tv_without_a_network_or_a_private_ipv4_address():
     assert said(doctor.check_interfaces([])) == [("fail", "The TV has no network address")]
     [_, no_ipv4] = doctor.check_interfaces([card("eno1", "fd00:1::20/64")])
     assert (no_ipv4.level, no_ipv4.what) == ("warn", "The TV has no private IPv4 address")
+    assert said(doctor.check_interfaces([card("eno1", "203.0.113.9/24")])) == [
+        ("warn", "The TV has no home-network address: phones cannot mirror their screen"),
+        ("warn", "The TV has no private IPv4 address"),
+    ]
 
 
-def test_virtual_and_several_interfaces_are_warnings():
-    found = doctor.check_interfaces(
-        [
-            card("eno1", "192.168.1.20/24"),
-            card("wlan0", "192.168.2.20/24"),
-            card("docker0", "172.17.0.1/16", kind="bridge"),
-            card("wg0", "10.8.0.2/32", kind="tunnel"),
-        ]
-    )
-    assert said(found)[4:] == [
+def test_virtual_interfaces_are_offered_only_without_a_real_one():
+    virtual = [
+        card("docker0", "172.17.0.1/16", kind="bridge"),
+        card("wg0", "10.8.0.2/32", kind="tunnel"),
+    ]
+    real = [card("eno1", "192.168.1.20/24"), card("wlan0", "192.168.2.20/24")]
+    assert said(doctor.check_interfaces([*real, *virtual])) == [
+        ("ok", "Mirroring offers phones eno1: IPv4 192.168.1.20"),
+        ("ok", "Mirroring offers phones wlan0: IPv4 192.168.2.20"),
+        ("warn", "The TV is on more than one network: eno1, wlan0"),
+    ]
+    assert said(doctor.check_interfaces(virtual))[2:] == [
         (
             "warn",
             "Mirroring also offers addresses of virtual interfaces: docker0 (bridge), wg0 (tunnel)",
         ),
-        ("warn", "The TV is on more than one network: eno1, wlan0"),
     ]
+
+
+def test_the_network_rules_are_the_receivers_own():
+    from couchloom_media import mirror_net
+
+    assert mirror_net.LAN_NETWORKS == doctor.LAN_NETWORKS
+    assert mirror_net.VIRTUAL_INTERFACES == doctor.VIRTUAL_INTERFACES
+
+
+@pytest.mark.parametrize(
+    ("text", "ports"),
+    [
+        (None, None),
+        ("{}", None),
+        ('{"ports": "47800-47819"}', "47800-47819"),
+        ('{"ports": " 47800 - 47800 "}', "47800-47800"),
+        ('{"ports": "47819-47800"}', "bad"),
+        ('{"ports": "80-90"}', "bad"),
+        ('{"ports": "47800-70000"}', "bad"),
+        ('{"ports": "47800"}', "bad"),
+        ('{"ports": 47800}', "bad"),
+        ("[]", "bad"),
+        ("{", "bad"),
+    ],
+)
+def test_the_owners_mirroring_ports_are_read_as_the_receiver_reads_them(tmp_path, text, ports):
+    from couchloom_media.plugin import mirror_ports
+
+    places = doctor.Places(tmp_path, tmp_path, tmp_path)
+    if text is not None:
+        (tmp_path / "media").mkdir()
+        (tmp_path / "media/mirror.json").write_text(text)
+    found, findings = doctor.mirror_ports(places)
+    receivers = mirror_ports(tmp_path)
+    assert found == (None if receivers is None else "{}-{}".format(*receivers))
+    assert found == (None if ports == "bad" else ports)
+    assert [f.level for f in findings] == (["warn"] if ports == "bad" else ["ok"] if ports else [])
 
 
 def test_the_kind_of_an_interface_comes_from_the_kernel(tmp_path):
@@ -260,6 +302,9 @@ def test_the_udp_port_range_is_the_kernels(tmp_path):
     setting.parent.mkdir(parents=True)
     setting.write_text("40000\t41000\n")
     assert doctor.udp_ports(tmp_path) == "40000-41000"
+    assert doctor.udp_ports(tmp_path, "47800-47819") == "47800-47819"  # the owner's own
+    [inside] = doctor.check_firewall(doctor.SANDBOX, 8771, proc=tmp_path, ports="47800-47819")
+    assert "TCP 8771 and UDP 47800-47819" in inside.advice
 
 
 def test_ufws_setting(tmp_path):
@@ -366,9 +411,3 @@ def test_a_phone_that_cannot_be_judged(monkeypatch):
         ("warn", "Could not ping the phone from here"),
         UNPROVEN,
     ]
-
-
-def test_the_lan_networks_are_the_receivers():
-    from couchloom_media import mirror
-
-    assert mirror.LAN_NETWORKS == doctor.LAN_NETWORKS

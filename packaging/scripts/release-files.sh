@@ -23,10 +23,17 @@ done
 ytdlp_lock=$top/packaging/yt-dlp/requirements.txt
 "$python" -m pip download -q --no-deps --only-binary=:all: --require-hashes -r "$ytdlp_lock" \
     -d "$stage/$name/wheels"
+# The versions CI tested (requirements-test.txt), as the Flatpak's lock does: mirroring reaches into
+# aiortc, so an untested one must not get in.
 pins=$stage/pins.txt
-grep -E '^[A-Za-z0-9_.-]+==' "$ytdlp_lock" | cut -d' ' -f1 > "$pins"
-# Dependencies as wheels too: the TV installs with --no-index from this folder only.
-"$python" -m pip wheel -q -c "$pins" -w "$stage/$name/wheels" "$stage/$name"/wheels/*.whl
+cat "$top/requirements-test.txt" "$ytdlp_lock" | grep -E '^[A-Za-z0-9_.-]+==' | cut -d' ' -f1 > "$pins"
+# Dependencies as wheels too: the TV installs with --no-index from this folder only. The extra
+# [mirror] is aiortc: without it phones cannot mirror their screen.
+set --
+for wheel in "$stage/$name"/wheels/*.whl; do
+    case "${wheel##*/}" in couchloom_media-*) set -- "$@" "${wheel}[mirror]" ;; *) set -- "$@" "$wheel" ;; esac
+done
+"$python" -m pip wheel -q -c "$pins" -w "$stage/$name/wheels" "$@"
 # requirements.txt pins every wheel by name and version (name==version, sorted).
 "$python" - "$stage/$name/wheels" <<'PY'
 import pathlib, sys

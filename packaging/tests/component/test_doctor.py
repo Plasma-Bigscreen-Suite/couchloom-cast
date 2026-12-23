@@ -210,7 +210,7 @@ def test_mpv(tmp_path, monkeypatch):
     [missing] = doctor.check_players()
     assert missing.level == "warn" and missing.advice == "Install mpv"
     monkeypatch.setenv("PATH", str(stub(tmp_path / "players", "mpv", "exit 0\n").parent))
-    assert levels(doctor.check_players()) == [("ok", "mpv is installed (direct videos and files)")]
+    assert levels(doctor.check_players()) == [("ok", "mpv is installed (direct videos, files and mirroring)")]
 
 
 # -- the Flatpak ---------------------------------------------------------------------------------
@@ -289,7 +289,7 @@ def test_the_command_line_finds_the_flatpak_by_itself(home, tmp_path, capsys, mo
     assert doctor.run(["--offline", "--json", "--native-port", "1", "--browser-port", "1"]) == 1
     findings = {f["what"]: f["level"] for f in json.loads(capsys.readouterr().out)}
     assert findings[f"Checking the Flatpak {APP_ID}"] == "ok"
-    assert findings["mpv is in the Flatpak (direct videos and files)"] == "ok"
+    assert findings["mpv is in the Flatpak (direct videos, files and mirroring)"] == "ok"
     assert findings["The Flatpak has no KDE Bigscreen UI: the TV app shows only a message"] == "fail"
     assert "is-active couchloom-castd.service" in home.log.read_text()
 
@@ -366,7 +366,9 @@ def test_interfaces_that_cannot_be_read(monkeypatch):
     assert doctor.interfaces() == []
 
 
-def test_udp_ports_are_opened_as_the_receiver_does():
+def test_udp_ports_are_opened_as_the_receiver_does(monkeypatch):
+    assert doctor.check_udp([LOOPBACK]) == []  # mirroring never uses it
+    monkeypatch.setattr(doctor, "is_lan", lambda address: True)  # loopback and TEST-NET stand in
     assert levels(doctor.check_udp([LOOPBACK])) == [
         ("ok", "UDP ports for mirroring can be opened on every address")
     ]
@@ -377,6 +379,18 @@ def test_udp_ports_are_opened_as_the_receiver_does():
         ("fail", "No UDP port for mirroring could be opened on gone0")
     ]
     assert doctor.check_udp([]) == []
+
+
+def test_udp_ports_of_the_owners_range(monkeypatch):
+    monkeypatch.setattr(doctor, "is_lan", lambda address: True)
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as taken:
+        taken.bind(("127.0.0.1", 0))
+        port = taken.getsockname()[1]
+        [full] = doctor.check_udp([LOOPBACK], f"{port}-{port}")
+        assert full.level == "fail" and f"every port of {port}-{port} is taken" in full.advice
+    assert levels(doctor.check_udp([LOOPBACK], f"{port}-{port}")) == [
+        ("ok", "UDP ports for mirroring can be opened on every address")
+    ]
 
 
 def test_the_receiver_on_the_network_address(monkeypatch):
@@ -430,6 +444,23 @@ def test_aiortc_is_loaded_with_the_receivers_own_python(places, tmp_path):
     assert levels(doctor.check_webrtc(doctor.FLATPAK, places, lambda: files)) == [
         ("ok", "aiortc 1.18.0 is in the Flatpak: phones can mirror their screen")
     ]
+
+
+def test_the_library_that_plays_a_phones_sound(monkeypatch):
+    asked = []
+    monkeypatch.setattr(doctor.ctypes, "CDLL", asked.append)
+    assert levels(doctor.check_pulse(doctor.NATIVE)) == [
+        ("ok", "libpulse-simple loads: a phone's sound can play while it mirrors")
+    ]
+    assert asked == ["libpulse-simple.so.0"]  # as couchloom_media.mirror_audio
+
+    def nowhere(name):
+        raise OSError(f"{name}: cannot open shared object file")
+
+    monkeypatch.setattr(doctor.ctypes, "CDLL", nowhere)
+    [missing] = doctor.check_pulse(doctor.SANDBOX)
+    assert missing.level == "warn" and "without its sound" in missing.what
+    assert doctor.check_pulse(doctor.FLATPAK) == []  # its runtime's, not the host's
 
 
 def test_the_sound_output(tmp_path, monkeypatch):

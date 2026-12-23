@@ -262,13 +262,15 @@ def test_the_doctor_inside_the_flatpak(receiver):
     assert findings["The receiver (couchloom-castd) is running"] == "ok"
     assert findings["The TV app's local socket is private"] == "ok"
     assert findings["KDE Bigscreen UI is installed"] == "ok"
-    assert findings["mpv is installed (direct videos and files)"] == "ok"
+    assert findings["mpv is installed (direct videos, files and mirroring)"] == "ok"
     assert any(w.startswith("yt-dlp ") and level == "ok" for w, level in findings.items()), findings
     # Screen mirroring: the sandbox's own Python loads aiortc, and the host's network is visible.
     webrtc = [w for w in findings if w.startswith("aiortc ")]
     assert webrtc and webrtc[0].endswith(" loads: phones can mirror their screen"), findings
     assert findings["UDP ports for mirroring can be opened on every address"] == "ok"
     assert findings["The TV's firewall cannot be checked from inside the Flatpak"] == "warn"
+    # The phone's sound: the runtime carries the library the receiver plays it with.
+    assert findings["libpulse-simple loads: a phone's sound can play while it mirrors"] == "ok"
 
 
 def test_the_doctor_on_the_host_reads_the_flatpak(receiver, installed):
@@ -283,13 +285,47 @@ def test_the_doctor_on_the_host_reads_the_flatpak(receiver, installed):
     assert findings[f"Checking the Flatpak {APP_ID}"] == "ok"
     assert findings["KDE Bigscreen UI is in the Flatpak"] == "ok"
     assert findings["The running receiver is the installed version"] == "ok"
-    assert findings["mpv is in the Flatpak (direct videos and files)"] == "ok"
+    assert findings["mpv is in the Flatpak (direct videos, files and mirroring)"] == "ok"
     assert any(w.startswith("yt-dlp ") and level == "ok" for w, level in findings.items()), findings
     assert findings["The TV app's local socket is private"] == "ok"
     assert any(
         w.startswith("aiortc ") and w.endswith(" is in the Flatpak: phones can mirror their screen")
         for w in findings
     )
+
+
+MIRROR_WINDOW = """
+import asyncio, av
+from couchloom_media.mirror_audio import load_pulse
+from couchloom_media.mirror_video import MpvWindow
+from couchloom_media.mpv import find_mpv
+
+async def main():
+    window = MpvWindow(find_mpv(), extra_args=("--vo=null",))
+    try:
+        # More than a pipe holds, in two sizes: mpv has to read them all.
+        for width, height in [(720, 1280)] * 10 + [(1280, 720)] * 10:
+            await asyncio.wait_for(window.show(av.VideoFrame(width, height, "yuv420p")), 20)
+        print("taken", window.proc.poll())
+    finally:
+        await window.close()
+
+print("sound", load_pulse() is not None)
+asyncio.run(main())
+"""
+
+
+def test_the_bundled_mpv_takes_a_mirrored_screen(installed):
+    done = in_app("python3", "-c", MIRROR_WINDOW)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.splitlines() == ["sound True", "taken None"]
+
+
+def test_music_assistant_can_be_connected_from_the_terminal(receiver):
+    # The Flatpak has the command; it finds the receiver's socket from an instance of its own.
+    done = in_app("couchloom-cast-connect")
+    assert done.returncode == 0, done.stderr
+    assert "music_assistant: " in done.stdout
 
 
 def test_the_bundled_mpv_plays_a_file(installed):
