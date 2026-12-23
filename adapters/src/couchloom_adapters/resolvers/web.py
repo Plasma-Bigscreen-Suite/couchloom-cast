@@ -24,7 +24,7 @@ from couchloom_media.netguard import looks_signed
 from couchloom_media.sniff import Sniffed, detect
 from couchloom_protocol.ports import Candidate, FetchResult, Media, Problem, Resolution, SafeFetcher
 
-from . import youtube
+from . import podcast, youtube
 from .fetching import fetch_head
 from .page import PageMeta, parse_page
 
@@ -62,11 +62,13 @@ class WebResolver:
         except ValueError:
             return False
 
-    async def _probe(self, url: str) -> tuple[FetchResult, Sniffed | None, Problem | None]:
+    async def _probe(
+        self, url: str, max_bytes: int = PAGE_BYTES
+    ) -> tuple[FetchResult, Sniffed | None, Problem | None]:
         blocked = await self.fetcher.check(url)
         if blocked is not None:
             return FetchResult(False, problem=blocked), None, blocked
-        result = await fetch_head(self.fetcher, url, max_bytes=PAGE_BYTES)
+        result = await fetch_head(self.fetcher, url, max_bytes=max_bytes)
         if not result.ok:
             problem = result.problem or Problem("provider_unavailable", "The site cannot be reached")
             if problem.code == "too_large":
@@ -135,6 +137,16 @@ class WebResolver:
         notes = ("live",) if sniffed.live else ()
         return Resolution(candidates=(Candidate(media, player_ids=("direct", "browser"), notes=notes),))
 
+    async def media_at(self, url: str, max_bytes: int = 65536) -> Resolution:
+        """``url`` as audio or video, checked like any shared media address, or the problem."""
+        result, sniffed, problem = await self._probe(url, max_bytes)
+        if problem is not None:
+            return Resolution(problem=problem)
+        assert sniffed is not None
+        if not (sniffed.playable or sniffed.drm):
+            return Resolution(problem=Problem("unsupported_media", "This is not an audio or video file"))
+        return await self._media(url, sniffed, result)
+
     async def resolve(self, url: str, *, room: str | None) -> Resolution:
         result, sniffed, problem = await self._probe(url)
         if problem is not None:
@@ -143,6 +155,8 @@ class WebResolver:
         final = result.final_url or url
         if sniffed.playable or sniffed.drm:
             return await self._media(url, sniffed, result)
+        if sniffed.kind != "html" and podcast.looks_like_feed(result.body):
+            return await podcast.feed_choices(self.media_at, result.body)
         if sniffed.kind != "html":
             return Resolution(
                 problem=Problem("unsupported_media", "The TV cannot play this kind of file", RECOVERY)
