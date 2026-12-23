@@ -1,0 +1,23 @@
+{
+ "_type": "video",
+ "id": "76979872",
+ "extractor": "vimeo",
+ "extractor_key": "Vimeo",
+ "title": "Alpine Light",
+ "uploader": "Nature documentary",
+ "duration": 60,
+ "is_live": false,
+ "formats": [
+  {
+   "format_id": "hls-1080p",
+   "url": "https://private.example/show/v1.m3u8",
+   "manifest_url": "https://private.example/show/master.m3u8",
+   "protocol": "m3u8_native",
+   "ext": "mp4",
+   "height": 1080,
+   "vcodec": "avc1.64002A",
+   "acodec": "mp4a.40.2",
+   "tbr": 4320.0
+  }
+ ]
+}

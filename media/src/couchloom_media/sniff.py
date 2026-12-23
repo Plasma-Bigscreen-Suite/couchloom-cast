@@ -1,15 +1,20 @@
 """What a resource really is, from its first bytes (and its declared type only as a hint).
 
 ``detect`` never trusts a file name or a ``Content-Type`` alone: an ``.mp4`` that starts with
-``<html`` is a page, and a ``text/plain`` body that starts with ``#EXTM3U`` is HLS.
+``<html`` is a page, and a ``text/plain`` body that starts with ``#EXTM3U`` is HLS. A gzip body is
+read as the HLS or DASH manifest it holds (some CDNs, Vimeo's among them, send playlists gzipped
+even to a request that asked for no encoding, which FFmpeg reads as well); its first
+``GZIP_LIMIT`` bytes only, so a small body cannot expand without bound.
 """
 
 from __future__ import annotations
 
 import re
+import zlib
 from dataclasses import dataclass, field
 from urllib.parse import urljoin
 
+GZIP_LIMIT = 1_048_576
 MEDIA_KINDS = ("mp4", "webm", "matroska", "mpegts", "hls", "dash", "audio")
 IMAGE_KINDS = ("jpeg", "png", "gif", "webp", "heic", "avif")
 
@@ -28,7 +33,19 @@ class Sniffed:
         return self.kind in MEDIA_KINDS and not self.drm
 
 
+def _gunzip(body: bytes) -> bytes | None:
+    try:
+        return zlib.decompressobj(16 + zlib.MAX_WBITS).decompress(body, GZIP_LIMIT)
+    except zlib.error:
+        return None
+
+
 def detect(body: bytes, content_type: str | None = None, url: str | None = None) -> Sniffed:
+    if body[:2] == b"\x1f\x8b":
+        inner = _gunzip(body)
+        manifest = (b"#EXTM3U", b"<?xml", b"<MPD", b"<mpd")
+        if inner is not None and inner.lstrip(b"\xef\xbb\xbf \t\r\n").startswith(manifest):
+            return detect(inner, content_type, url)
     head = body[:4096]
     ctype = (content_type or "").split(";", 1)[0].strip().lower()
     text = head.lstrip(b"\xef\xbb\xbf \t\r\n")

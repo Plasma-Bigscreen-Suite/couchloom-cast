@@ -83,6 +83,11 @@ match found only by title, or a substitute from another service. A `problem` may
 candidates: they are the real choices left (for example similar catalog titles to confirm and the
 page in the TV's browser), offered only for a person to pick with `candidate`. Shared links and
 what each one resolves to: `fixtures/share/payloads.json` (added 2026-12-23).
+A `stream` whose `ref.url` is a Twitch or Vimeo page (the form the resolver writes:
+`https://www.twitch.tv/<channel>`, `…/videos/<id>`, `https://clips.twitch.tv/<slug>`,
+`https://player.vimeo.com/video/<id>[?h=<hash>]`) is the stream yt-dlp finds for that page; the
+direct player finds and checks it again when it opens the item, because such addresses are signed
+and expire, and the browser opens the page itself (added 2026-12-23).
 
 `POST /api/v1/commands`
 `{"command_id": uuid (client-made, stable across retries), "tv_id", "preview_id", "candidate": 0, "action": "play_now"|"ask"|"queue", "player": id|null, "start_time": seconds|null, "remember_player": bool, "private": bool}`

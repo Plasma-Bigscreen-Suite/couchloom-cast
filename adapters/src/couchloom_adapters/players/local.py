@@ -18,6 +18,7 @@ from couchloom_protocol.ports import (
     OpenResult,
     PlaybackState,
     PlayerInfo,
+    Problem,
     SafeFetcher,
 )
 from couchloom_protocol.sandbox import flatpak_id
@@ -197,8 +198,14 @@ def _key(location: str) -> str:
     return "direct:" + hashlib.sha256(location.encode()).hexdigest()[:16]
 
 
+SiteStream = Callable[[str], Awaitable[str | Problem | None]]
+
+
 class DirectAdapter(AdapterBase):
-    """``stream`` (validated http(s) media) and ``file`` (a managed transfer) in the managed mpv."""
+    """``stream`` (validated http(s) media) and ``file`` (a managed transfer) in the managed mpv.
+
+    ``site_stream`` (``VideoSiteResolver.open_stream``) turns a Twitch or Vimeo page into its
+    checked stream address when the item is opened, since such addresses are signed and expire."""
 
     id = "direct"
     name = "Video player"
@@ -210,10 +217,12 @@ class DirectAdapter(AdapterBase):
         *,
         proxy_start: Callable[[], Awaitable[None]],
         transfer_root: Path,
+        site_stream: SiteStream | None = None,
     ):
         super().__init__()
         self.player = player
         self.fetcher = fetcher
+        self.site_stream = site_stream
         self.proxy_start = proxy_start
         self.transfer_root = Path(transfer_root)
         player.listeners.append(lambda state: self.emit(state))
@@ -240,6 +249,10 @@ class DirectAdapter(AdapterBase):
             url = (media.ref or {}).get("url")
             if not isinstance(url, str):
                 return fail("invalid_url", "There is no address to play")
+            found = await self.site_stream(url) if self.site_stream is not None else None
+            if isinstance(found, Problem):
+                return OpenResult(False, "failed", problem=found)
+            url = found or url
             blocked = await self.fetcher.check(url)  # checked again at the time of use
             if blocked is not None:
                 return OpenResult(False, "failed", problem=blocked)

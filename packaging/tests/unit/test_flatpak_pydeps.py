@@ -169,3 +169,58 @@ def test_the_module_installs_the_lock_with_its_hashes(tmp_path):
     ]
     assert module["sources"][-1] == {"type": "file", "path": "requirements.txt"}
     assert [s["sha256"] for s in module["sources"][:-1]] == ["aaa", "ddd", "eee", "fff", "ggg"]
+
+
+def test_several_locks_make_one_module_and_a_package_may_be_pinned_once(tmp_path):
+    flatpak = tmp_path / "flatpak"
+    extra = tmp_path / "yt-dlp"
+    flatpak.mkdir()
+    extra.mkdir()
+    (flatpak / "requirements.txt").write_text("segno==1.6.6 \\\n    --hash=sha256:aaa\n")
+    (extra / "requirements.txt").write_text(
+        "# yt-dlp\nyt-dlp==2026.12.12 \\\n    --hash=sha256:bbb \\\n    --hash=sha256:ccc\n"
+    )
+    wheels = {
+        "segno": ("segno-1.6.6-py3-none-any.whl", "aaa"),
+        "yt-dlp": ("yt_dlp-2026.12.12-py3-none-any.whl", "bbb"),
+    }
+
+    def fetch(url):
+        name, sha = wheels[url.split("/")[4]]
+        return {
+            "urls": [
+                file(name, sha),
+                file(name.replace(".whl", ".tar.gz").replace("-py3-none-any", ""), "ccc"),
+            ]
+        }
+
+    module = pydeps.module([flatpak / "requirements.txt", extra / "requirements.txt"], fetch)
+    assert module["build-commands"] == [
+        'pip3 install --no-index --find-links="file://${PWD}" --require-hashes --no-build-isolation'
+        " --prefix=${FLATPAK_DEST} -r requirements.txt -r lock1-requirements.txt"
+    ]
+    files = [s for s in module["sources"] if s["type"] == "file"]
+    assert {"type": "file", "path": "requirements.txt"} in files
+    assert {
+        "type": "file",
+        "path": "../yt-dlp/requirements.txt",
+        "dest-filename": "lock1-requirements.txt",
+    } in files
+    assert [s["sha256"] for s in module["sources"] if "sha256" in s] == [
+        "aaa",
+        "bbb",
+    ]  # the wheel, not the sdist
+    (extra / "requirements.txt").write_text("segno==1.6.6 \\\n    --hash=sha256:aaa\n")
+    with pytest.raises(ValueError, match="segno is pinned in more than one lock"):
+        pydeps.module([flatpak / "requirements.txt", extra / "requirements.txt"], fetch)
+
+
+def test_by_default_both_locks_are_read(tmp_path, monkeypatch):
+    read = []
+    monkeypatch.setattr(
+        pydeps, "module", lambda locks, fetch, base: read.append((locks, base)) or {"sources": [1, 2, 3]}
+    )
+    out = tmp_path / "python-deps.json"
+    assert pydeps.main(["--out", str(out)]) == 0
+    assert read == [(list(pydeps.LOCKS), tmp_path)]
+    assert [p.parent.name for p in pydeps.LOCKS] == ["flatpak", "yt-dlp"]

@@ -135,6 +135,34 @@ pin into the wheel for each architecture (`only-arches`), with the sha256 from t
 flatpak-builder sources (`python-deps.json`, not committed). The build installs them with
 `pip install --no-index --require-hashes`: nothing is resolved and nothing is fetched during the
 build. Couchloom Cast's own packages are then installed from the checkout with `--no-deps`.
+yt-dlp has a lock of its own, `packaging/yt-dlp/requirements.txt`, which `pydeps.py` reads as
+well (below).
+
+**yt-dlp.** Twitch and Vimeo links play in the direct player with the stream yt-dlp finds
+(`adapters/src/couchloom_adapters/resolvers/site_streams.py`). It is the pure-Python wheel with no
+extras and no dependencies, and it is allowed to do exactly this:
+
+- read the public metadata of a Twitch channel, video or clip or a Vimeo video
+  (`--dump-single-json`): never download, never a playlist;
+- only with the extractors `twitch:stream`, `twitch:vod`, `twitch:clips` and `vimeo`
+  (`--use-extractors`), on an address the receiver rebuilt from the link's id on the site's own
+  host; never YouTube (VacuumTube plays it), never any other page, never its generic reader;
+- no cookies, `.netrc`, accounts or passwords, no geo-bypass (`--xff never`), no configuration
+  files (`--ignore-config`), no plugins, no JavaScript runtimes and no remote components fetched at
+  run time; its cache in `~/.var/app/<app id>/cache/couchloom-cast/yt-dlp`;
+- in a process of its own with a minimal environment, killed after 12 seconds or 4 MiB of
+  output, at most two at a time;
+- every request it makes goes through the direct player's filtering proxy, which refuses
+  addresses that are not public, exactly as for mpv. The stream it returns is then checked like
+  any shared media address (every redirect hop, the first bytes, HLS/DASH nested hosts, no DRM)
+  and is never stored: the queue and history keep the page, and the stream is found again when
+  the item starts. mpv itself still runs with `--ytdl=no`.
+
+Sites change their pages often and an older yt-dlp then stops finding their streams, so it is
+updated more often than anything else: Dependabot checks its lock daily, without the usual
+seven-day cooldown, the update is auto-merged once CI passes, and every merge to `main` is a
+release that the nightly updater installs. A broken yt-dlp never breaks a cast: the link opens in
+the browser as it would without yt-dlp, with the reason. The doctor prints the bundled version.
 
 **The background receiver.** The receiver must keep a cast alive when the TV view closes and
 start with the TV's session. A Flatpak cannot install a systemd unit, so the host's user unit

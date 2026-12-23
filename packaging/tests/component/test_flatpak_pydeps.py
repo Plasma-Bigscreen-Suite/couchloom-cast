@@ -48,3 +48,5 @@ def test_the_real_lock_reads_and_pins_every_package_with_hashes():
     assert {"aiohttp", "zeroconf", "cryptography", "dbus-next", "aiortc", "segno"} <= names
     assert all(pin.hashes for pin in pins)
     assert "pyside6" not in names  # from the PySide BaseApp, built against the runtime's Qt
+    [ytdlp] = pydeps.parse_lock((PACKAGING / "yt-dlp/requirements.txt").read_text())
+    assert ytdlp.name == "yt-dlp" and len(ytdlp.hashes) >= 1 and "yt-dlp" not in names

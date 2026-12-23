@@ -10,7 +10,7 @@ It knows three installs (``--install``, found by itself when not given):
 - ``native``: install.sh's per-user install (``~/.local/share/couchloom-cast/current``);
 - ``flatpak``: the Flatpak, checked from the host: its folders under ``~/.var/app/<app id>``, its
   runtime folder ``$XDG_RUNTIME_DIR/app/<app id>/couchloom-cast``, the host's systemd unit that
-  runs it, and KDE Bigscreen UI and mpv inside the Flatpak's files;
+  runs it, and KDE Bigscreen UI, mpv and yt-dlp inside the Flatpak's files;
 - ``sandbox``: inside the Flatpak (``flatpak run --command=couchloom-cast-doctor <app id>``),
   where systemd cannot be asked, so the receiver counts as running when its socket answers.
 """
@@ -394,6 +394,40 @@ def check_players(kind: str = NATIVE, location=None) -> list[Finding]:
     return [Finding("warn", "mpv is not installed: direct videos and files cannot play", "Install mpv")]
 
 
+def ytdlp_version(roots: list[Path]) -> str | None:
+    """The version of the yt-dlp installed under one of ``roots`` (a Python prefix), or None."""
+    for root in roots:
+        for info in sorted(root.glob("lib/python3*/site-packages/yt_dlp-*.dist-info")):
+            if (info.parent / "yt_dlp" / "__init__.py").is_file():
+                return info.name.removeprefix("yt_dlp-").removesuffix(".dist-info")
+    return None
+
+
+def check_extractor(
+    kind: str = NATIVE, places: Places | None = None, location=None, app: Path = Path("/app")
+) -> list[Finding]:
+    """yt-dlp, which finds the streams of Twitch and Vimeo links (and nothing else)."""
+    if kind == FLATPAK:
+        files = (location or flatpak_location)()
+        roots = [files / "files"] if files is not None else []
+    elif kind == SANDBOX:
+        roots = [app]
+    else:
+        roots = [(places or Places.from_env()).data / "current"]
+    version = ytdlp_version(roots)
+    if version:
+        return [
+            Finding("ok", f"yt-dlp {version} is bundled: Twitch and Vimeo links play in the video player")
+        ]
+    return [
+        Finding(
+            "warn",
+            "yt-dlp is not bundled: Twitch and Vimeo links open in the web browser instead",
+            "Install the latest release: couchloom-cast-update --now",
+        )
+    ]
+
+
 def run(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="couchloom-cast-doctor", description=__doc__.splitlines()[0])
     parser.add_argument("--offline", action="store_true")
@@ -421,6 +455,7 @@ def run(argv: list[str] | None = None) -> int:
         *check_browser(places, args.offline),
         *check_ui_module(kind=kind),
         *check_players(kind),
+        *check_extractor(kind, places),
         *check_updates(kind, places),
     ]
     if args.json:
