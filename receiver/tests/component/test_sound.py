@@ -132,6 +132,19 @@ async def test_a_mirror_that_does_not_start_gives_the_sound_back(tv):
     assert calls(tv) == [("take", False), ("release", False)] and tv.mirror is None
 
 
+async def test_a_mirror_that_breaks_while_it_starts_gives_the_sound_back(tv, monkeypatch):
+    alex = await trusted(tv)
+
+    async def breaks(*_, **__):
+        raise TimeoutError
+
+    monkeypatch.setattr(fakes_of(tv).mirror, "start", breaks)
+    with pytest.raises(TimeoutError):
+        await tv.mirror_start(alex, mirror_body())
+    await settle(tv)
+    assert calls(tv) == [("take", False), ("release", False)] and tv.mirror is None
+
+
 async def test_a_mirror_stopped_while_the_film_lets_go(tv):
     alex, sound = await trusted(tv), bridge(tv)
     sound.gate.clear()

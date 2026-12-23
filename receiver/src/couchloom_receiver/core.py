@@ -3231,9 +3231,14 @@ class Receiver:
             if self.mirror is None or self.mirror["mirror_id"] != mirror_id:
                 self.sound.release("mirror")
                 raise ApiError("conflict", "Mirroring was stopped")
-        result = await asyncio.wait_for(
-            receiver.start(mirror_id, send_signal, audio=wanted, profile=body.get("profile")), 15.0
-        )
+        try:
+            result = await asyncio.wait_for(
+                receiver.start(mirror_id, send_signal, audio=wanted, profile=body.get("profile")), 15.0
+            )
+        except Exception:
+            self.mirror = None
+            self.sound.release("mirror")
+            raise
         if not result.ok:
             self.mirror = None
             self.sound.release("mirror")
