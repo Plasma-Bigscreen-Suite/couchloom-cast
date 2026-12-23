@@ -101,8 +101,10 @@ tools/tv-run.sh python3 -m pytest tests/unit tests/component     # no receiver n
 COUCHLOOM_CASTD=/path/to/couchloom-castd tools/tv-run.sh python3 -m pytest tests/integration
 ```
 
-CI runs one level per job, each in its own pytest process with coverage of `src`
-(`tools/ci-setup.sh [unit]`, then `tools/ci-tests.sh unit|component|integration`). Together the
+CI runs one level per job with coverage of `src` (`tools/ci-setup.sh [unit]`, then
+`tools/ci-tests.sh unit|component|integration`). Unit and integration are one pytest process each.
+At the component level every test of `test_ui.py` is a process of its own with its own private
+session, four at a time, because PySide6 can abort when UI tests share a process. Together the
 three levels cover every line of `src/couchloom_cast_tv`.
 
 - `tests/unit`: pure logic on in-memory fakes. Time and unit conversion, scaling for 720p,

@@ -11,6 +11,7 @@ need COUCHLOOM_CAST_FLATPAK_BUNDLE (the bundle to test), flatpak, appstreamcli a
 desktop-file-validate. Under CI a missing bundle or tool fails the run instead of skipping.
 """
 
+import dataclasses
 import json
 import os
 import shutil
@@ -276,6 +277,7 @@ def test_the_doctor_on_the_host_reads_the_flatpak(receiver, installed):
     findings = {f["what"]: f["level"] for f in json.loads(done.stdout)}
     assert findings[f"Checking the Flatpak {APP_ID}"] == "ok"
     assert findings["KDE Bigscreen UI is in the Flatpak"] == "ok"
+    assert findings["The running receiver is the installed version"] == "ok"
     assert findings["mpv is in the Flatpak (direct videos and files)"] == "ok"
     assert any(w.startswith("yt-dlp ") and level == "ok" for w, level in findings.items()), findings
     assert findings["The TV app's local socket is private"] == "ok"
@@ -294,6 +296,10 @@ def test_the_bundled_mpv_plays_a_file(installed):
 def test_the_host_service_file_runs_the_flatpak(installed):
     done = in_app("cat", "/app/share/couchloom-cast/couchloom-castd.service")
     assert done.stdout == (PACKAGING / "flatpak/couchloom-castd.service").read_text()
+    # what it stops the receiver with, where the unit looks for it on the host
+    location = Path(flatpak("info", "--show-location", APP_ID).stdout.strip())
+    script = location / "files/share/couchloom-cast/stop-receiver.sh"
+    assert script.read_text() == (PACKAGING / "flatpak/stop-receiver.sh").read_text()
 
 
 def ui_call(path: Path, command: str, **args) -> dict:
@@ -443,3 +449,201 @@ def test_metainfo_and_desktop_entry_are_valid(installed):
     desktop = files / f"share/applications/{APP_ID}.desktop"
     validated = subprocess.run(["desktop-file-validate", str(desktop)], capture_output=True, text=True)
     assert validated.returncode == 0 and not validated.stdout.strip(), validated.stdout
+
+
+# -- the receiver under systemd: stopping, restarting and updating it ------------------------------
+
+# The unit as 0.3.0 and older installed it: nothing in it stops the receiver.
+OLD_UNIT = f"""[Service]
+Type=exec
+ExecStart=/usr/bin/flatpak run --command=couchloom-castd {APP_ID}
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=15
+"""
+SERVICE = "couchloom-castd.service"
+
+
+def next_release(installed) -> Path:
+    """A bundle of a newer commit of the installed app with the same content, as a delta from the
+    installed commit (a full bundle would take minutes to compress)."""
+    repo, out = installed["HOME"] / "next-repo", installed["HOME"] / "next.flatpak"
+    ref = f"app/{APP_ID}/{flatpak('--default-arch').stdout.strip()}/stable"
+    before = installed_commit()
+    for step in (
+        ["ostree", "init", "--mode=bare-user-only", f"--repo={repo}"],
+        ["ostree", "pull-local", f"--repo={repo}", str(installed["FLATPAK_USER_DIR"] / "repo"), before],
+        ["ostree", "refs", f"--repo={repo}", f"--create={ref}", before],
+        ["flatpak", "build-commit-from", "--force", f"--src-ref={ref}", "--subject=next", str(repo), ref],
+        ["flatpak", "build-bundle", f"--from-commit={before}", str(repo), str(out), APP_ID, "stable"],
+    ):
+        done = subprocess.run(step, capture_output=True, text=True, timeout=600)
+        assert done.returncode == 0, (step, done.stdout, done.stderr)
+    return out
+
+
+class Service:
+    """couchloom-castd.service in the user's real service manager, with private folders."""
+
+    def __init__(self, units: Path, bystanders: set[int]):
+        self.units = units
+        self.bystanders = bystanders
+
+    def systemctl(self, *args: str) -> str:
+        done = subprocess.run(
+            ["systemctl", "--user", *args], capture_output=True, text=True, timeout=120, check=False
+        )
+        assert done.returncode == 0, (args, done.stderr, self.journal())
+        return done.stdout.strip()
+
+    def journal(self) -> str:
+        command = ["journalctl", "--user", "-u", SERVICE, "-n", "60", "--no-pager"]
+        return subprocess.run(command, capture_output=True, text=True, timeout=60, check=False).stdout
+
+    def use(self, unit: str) -> None:
+        (self.units / SERVICE).write_text(unit)
+        self.systemctl("daemon-reload")
+
+    def show(self, name: str) -> str:
+        return self.systemctl("show", SERVICE, "--value", "-p", name)
+
+    def receivers(self) -> dict[int, str]:
+        """The running receivers but the module's own (process -> the Flatpak's commit)."""
+        import couchloom_cast_doctor as doctor
+
+        return {pid: commit for pid, commit in doctor.flatpak_receivers() if pid not in self.bystanders}
+
+    def listening(self) -> int:
+        """The one receiver's process, once the service is up and it has started completely: it
+        writes ready.json last. The file is taken away, so the next receiver has to write its own."""
+        ready = Path(os.environ["XDG_RUNTIME_DIR"]) / "app" / APP_ID / "couchloom-cast/ready.json"
+        deadline = time.monotonic() + 90
+        while time.monotonic() < deadline:
+            running = list(self.receivers())
+            if len(running) == 1 and self.show("ActiveState") == "active" and ready.exists():
+                ready.unlink()
+                socket.create_connection(("127.0.0.1", 8771), timeout=5).close()
+                return running[0]
+            time.sleep(0.5)
+        pytest.fail(f"no single listening receiver: {self.receivers()}\n{self.journal()}")
+
+
+@pytest.fixture
+def service(installed, receiver, monkeypatch):
+    """`flatpak run` always talks to /run/user/<uid>/systemd, so a private service manager would not
+    show what happens on a TV. This uses the user's own one, only where the machine is thrown away
+    afterwards: the CI job says so with COUCHLOOM_CAST_TEST_USER_MANAGER=1. The unit lives in the
+    runtime folder and gets this module's Flatpak installation and a HOME of its own.
+
+    `receiver`, the module's receiver (with options, on other ports), must survive all of this."""
+    if os.environ.get("COUCHLOOM_CAST_TEST_USER_MANAGER") != "1":
+        _missing("COUCHLOOM_CAST_TEST_USER_MANAGER=1 allows a test unit in this user's systemd")
+    import couchloom_cast_doctor as doctor
+
+    runtime = Path(f"/run/user/{os.getuid()}")
+    home = installed["HOME"].parent / "tv-home"
+    private = {
+        "HOME": home,
+        "XDG_CONFIG_HOME": home / ".config",
+        "XDG_DATA_HOME": home / ".local/share",
+        "XDG_CACHE_HOME": home / ".cache",
+        "XDG_STATE_HOME": home / ".local/state",
+        "FLATPAK_USER_DIR": installed["FLATPAK_USER_DIR"],
+    }
+    for name, path in private.items():
+        path.mkdir(parents=True, exist_ok=True)
+        monkeypatch.setenv(name, str(path))
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(runtime))
+    monkeypatch.setenv("DBUS_SESSION_BUS_ADDRESS", f"unix:path={runtime}/bus")
+    units = runtime / "systemd/user"
+    dropin = units / f"{SERVICE}.d/private.conf"
+    dropin.parent.mkdir(parents=True, exist_ok=True)
+    # The test starts the service more often than systemd allows by default (5 times in 10 seconds).
+    environment = "".join(f"Environment={name}={path}\n" for name, path in private.items())
+    dropin.write_text(f"[Unit]\nStartLimitIntervalSec=0\n[Service]\n{environment}")
+    # Flatpak keeps a replaced version in .removed while something still runs from it, and cannot
+    # replace the same commit a second time meanwhile ("Directory not empty"). The updater's test
+    # has replaced this one, with `receiver` running from it: moved aside, as flatpak itself does
+    # with a name that is taken. Its sandbox keeps its mounts. (An update is always a new commit.)
+    removed = installed["FLATPAK_USER_DIR"] / ".removed"
+    if removed.exists():
+        removed.rename(removed.with_name(".removed-before"))
+    bystanders = {pid for pid, _ in doctor.flatpak_receivers()}
+    assert len(bystanders) == 1
+    made = Service(units, bystanders)
+    yield made
+    subprocess.run(["systemctl", "--user", "stop", SERVICE], capture_output=True, timeout=120, check=False)
+    for pid in made.receivers():
+        os.kill(pid, signal.SIGKILL)
+    (units / SERVICE).unlink(missing_ok=True)
+    shutil.rmtree(dropin.parent)
+    subprocess.run(["systemctl", "--user", "daemon-reload"], timeout=60, check=False)
+
+
+def test_stopping_restarting_and_updating_the_service_replaces_the_receiver(service, receiver, installed):
+    import couchloom_cast_doctor as doctor
+    import couchloom_cast_update as up
+
+    # A TV on 0.3.0: its receiver runs outside the service's control group, and a restart leaves it
+    # there with the ports. This is the bug; when it stops being true, stop-receiver.sh can go.
+    service.use(OLD_UNIT)
+    service.systemctl("start", SERVICE)
+    first = service.listening()
+    group = Path(f"/proc/{first}/cgroup").read_text()
+    assert "app-flatpak-" in group and SERVICE not in group
+    tv_app = subprocess.Popen(
+        ["flatpak", "run", "--user", "--env=QT_QPA_PLATFORM=offscreen", APP_ID, "--windowed"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    try:
+        service.systemctl("restart", SERVICE)
+        deadline = time.monotonic() + 60
+        while int(service.show("NRestarts")) < 2:
+            assert time.monotonic() < deadline, service.journal()
+            time.sleep(0.5)
+        assert first in service.receivers()
+
+        # The update, with the updater's own steps: they are 0.3.0's, so a TV on 0.3.0 gets here.
+        places = dataclasses.replace(up.Places.for_kind(up.FLATPAK), units=service.units)
+
+        def runner(command: list[str]) -> subprocess.CompletedProcess:
+            done = up.run_quiet(command)
+            assert done.returncode == 0, (command, done.stdout, done.stderr)
+            return done
+
+        up.install(places, "9.9.9", next_release(installed), runner)
+        assert (service.units / SERVICE).read_text() == (PACKAGING / "flatpak" / SERVICE).read_text()
+        service.systemctl("restart", SERVICE)
+        updated = service.listening()
+        assert updated != first and service.receivers() == {updated: installed_commit()}
+        # The doctor names the only receiver that is still of the older commit: the module's own.
+        [finding] = doctor.check_running_version(doctor.FLATPAK)
+        assert finding.level == "fail" and finding.what.endswith(f"(process {min(service.bystanders)})")
+
+        # From now on a restart replaces the receiver, and it ends by itself (exit status 0).
+        service.systemctl("restart", SERVICE)
+        restarted = service.listening()
+        assert restarted != updated and service.show("NRestarts") == "0"
+        service.systemctl("stop", SERVICE)
+        assert service.receivers() == {}
+        assert (service.show("ActiveState"), service.show("ExecMainStatus")) == ("inactive", "0")
+
+        # Stopped while the sandbox is still being made: nothing is left behind either.
+        service.systemctl("start", SERVICE)
+        service.systemctl("stop", SERVICE)
+        assert service.receivers() == {} and service.show("ActiveState") == "inactive"
+
+        # A receiver that hangs is killed, and the next one starts.
+        service.systemctl("start", SERVICE)
+        hung = service.listening()
+        os.kill(hung, signal.SIGSTOP)
+        service.systemctl("restart", SERVICE)
+        assert service.listening() != hung
+
+        assert tv_app.poll() is None  # the TV app, another instance of the same Flatpak
+        assert receiver.poll() is None
+    finally:
+        os.killpg(tv_app.pid, signal.SIGTERM)
+        tv_app.wait(30)
