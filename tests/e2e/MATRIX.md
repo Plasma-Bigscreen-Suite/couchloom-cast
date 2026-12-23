@@ -1,16 +1,17 @@
 # Verification matrix
 
-What ran, where, on 2026-12-21. Labels as in `docs/TEST-PLAN.md`. A cell names the test that ran;
+What ran, where, on 2026-12-23. Labels as in `docs/TEST-PLAN.md`. A cell names the test that ran;
 an empty cell means nothing of that kind ran. **automated** here means: the real receiver process
 (`couchloom-castd`, test mode) with the real plugins from `media/` and `adapters/`, the adapters'
 wire fakes, and this suite's fakes on a private `dbus-daemon`, in a private HOME and XDG folders,
 on Linux (the TV box, Python 3.12.3, run as an ordinary user in private folders, nothing installed
 or enabled) and, for the parts that need no bus, on macOS.
 
-Results: `tests/e2e`: **27 passed, 2 xfailed**, twice in a row on the TV box (about 70 s each),
+Results: `tests/e2e`: **47 passed** on the TV box (Linux) and 46 passed, 1 skipped (Linux only) on macOS,
 with the log check after every test (no token, cookie, CSRF value, bridge token, Music Assistant
 token or Immich key in the receiver's log, and `packaging/checks/privacy.py` finds nothing in it).
-`integrations/tests`: 71 passed (Linux and macOS). `packaging/tests`: 16 passed (Linux and macOS).
+`integrations/tests`: 150 passed, `packaging/tests`: 194 passed (Linux; the Flatpak bundle's own tests run
+in CI only).
 
 The **rendered** and **emulator** columns belong to the TV, web and Android suites (`tv/`, `web/`,
 `android/`); this suite ran none of those, so they are left to those suites' own matrices.
