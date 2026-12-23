@@ -10,25 +10,41 @@
   a track: the same URI; for an album/playlist: a new current item whose album/playlist URI is
   the requested one, or failing that, a changed current item after our command) and the player
   state is ``playing``.
-- Couchside is then asked (through the bridge, UI only) to show Now Playing. If Couchside is
-  missing the music still plays; the note says so.
+- Couchside is then asked (through the bridge, UI only) to show Now Playing: ``show``, called by
+  the receiver, which tells the phone when it did not work and may be asked to try it again.
+- While a video app is in front, the bridge keeps this TV's own speaker off. Then Now Playing is
+  shown *first* and the music starts once the speaker is back.
+- ``music_search`` opens a search in Couchside and plays nothing. It needs Couchside's own Music
+  Assistant connection, not the receiver's.
 """
 
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import time
+import uuid
 from datetime import UTC, datetime
 from typing import Any
 
 from couchloom_media.music_assistant import MAError, MusicAssistantConnection
-from couchloom_protocol.ports import ControlResult, OpenRequest, OpenResult, PlaybackState, PlayerInfo, Volume
+from couchloom_protocol.ports import (
+    Availability,
+    ControlResult,
+    OpenRequest,
+    OpenResult,
+    PlaybackState,
+    PlayerInfo,
+    Volume,
+)
 
 from ..base import AdapterBase, fail, problem, refuse
-from ..bridge import BridgeError, BridgeLink, request_id
+from ..bridge import AppWatch, BridgeError, BridgeLink, request_id
+from .bridged import _bridge_failure
 
 MUSIC_TYPES = ("music_track", "music_album", "music_playlist")
+SEARCH = "music_search"
+NOT_CONNECTED = "Music Assistant is not connected on this TV"
+NO_SPEAKER = "No Music Assistant speaker is set for this TV"
 PLAYER_CMDS = {
     "play": "players/cmd/play",
     "pause": "players/cmd/pause",
@@ -60,12 +76,19 @@ class CouchsideAdapter(AdapterBase):
         bridge: BridgeLink | None,
         *,
         confirm_timeout: float = 15.0,
+        speaker_timeout: float = 25.0,
+        poll: float = 0.5,
         clock=time.monotonic,
     ):
         super().__init__()
         self.music = music
         self.bridge = bridge
+        self.watch = AppWatch(bridge, "couchside", self.name) if bridge is not None else None
         self.confirm_timeout = confirm_timeout
+        self.speaker_timeout = speaker_timeout
+        self.poll = poll
+        self.query: str | None = None  # the search on screen, while that is what was cast last
+        self.searched = False  # Couchside was seen to show it
         self.clock = clock
         self.player_id: str | None = None
         self.expected: dict[str, Any] | None = None
@@ -73,6 +96,11 @@ class CouchsideAdapter(AdapterBase):
         self.queues: dict[str, dict] = {}
         self._changed = asyncio.Event()
         self._subscribed = None
+
+    async def close(self) -> None:
+        await super().close()
+        if self.bridge is not None:
+            await self.bridge.close()  # shared; closing it again does nothing
 
     # -- music assistant plumbing --------------------------------------------------------------
     async def _client(self):
@@ -114,29 +142,49 @@ class CouchsideAdapter(AdapterBase):
             self.queues[player_id] = queue
 
     # -- port -----------------------------------------------------------------------------------
-    async def info(self) -> PlayerInfo:
-        settings = self.music.settings()
-        if settings is None:
-            return PlayerInfo(
-                self.id,
-                self.name,
-                False,
-                False,
-                MUSIC_TYPES,
-                note="Music Assistant is not connected on this TV (Settings → Connections)",
-            )
-        couchside = self.bridge.app("couchside") if self.bridge else None
+    async def _screen(self, *kinds: str) -> Availability:
+        """Couchside itself, on the TV."""
+        if self.watch is None:
+            return Availability("missing", "Couchside is not installed on this TV", "player_missing")
+        return await self.watch.check(kinds)
+
+    async def _music(self) -> Availability:
+        """Whether Music Assistant can play here. It plays with or without Couchside's screen."""
+        if self.music.settings() is None:
+            return Availability("uncontrollable", NOT_CONNECTED, "provider_unavailable")
         try:
             await self._client()
         except MAError as exc:
-            return PlayerInfo(self.id, self.name, True, False, MUSIC_TYPES, note=str(exc))
-        note = None
-        if couchside is None or not couchside.get("installed"):
+            state = "uncontrollable" if exc.code == "sign_in_required" else "unreachable"
+            return Availability(state, str(exc), "provider_unavailable")
+        screen = await self._screen("couchside_now_playing")
+        if not self.target(None):
+            return Availability("uncontrollable", NO_SPEAKER, "player_missing")
+        if screen.state == "missing":
             note = "Music plays through Music Assistant; Couchside is not installed to show it"
-        return PlayerInfo(self.id, self.name, True, True, MUSIC_TYPES, note=note)
+            return Availability("ready", note)
+        if not screen.usable:
+            return Availability("ready", "Music plays through Music Assistant; Couchside cannot be shown now")
+        return screen
+
+    async def info(self) -> PlayerInfo:
+        music, search = await self._music(), await self._screen("couchside_search")
+        best = music if music.usable or not search.usable else search
+        return PlayerInfo(
+            self.id,
+            self.name,
+            self.music.settings() is not None or search.usable,
+            best.usable,
+            (*MUSIC_TYPES, SEARCH),
+            note=music.note,
+            availability=best,
+            per_type={**dict.fromkeys(MUSIC_TYPES, music), SEARCH: search},
+        )
 
     async def _open(self, request: OpenRequest) -> OpenResult:
         media = request.media
+        if media.type == SEARCH:
+            return await self._search(request)
         uri = (media.ref or {}).get("uri")
         if media.type not in MUSIC_TYPES or not isinstance(uri, str) or "://" not in uri:
             return fail(
@@ -149,6 +197,11 @@ class CouchsideAdapter(AdapterBase):
         try:
             client = await self._client()
             await self._refresh(client, player_id)
+            if self.bridge is not None:
+                await self.bridge.fresh_app("couchside")  # its snapshot names this TV's own speaker
+            shown = False
+            if self.players.get(player_id, {}).get("available") is False:
+                shown = await self._bring_back(client, player_id)
         except MAError as exc:
             return fail("provider_unavailable", str(exc))
         player = self.players.get(player_id) or {}
@@ -157,6 +210,7 @@ class CouchsideAdapter(AdapterBase):
             return fail("player_unreachable", f"{name} is offline in Music Assistant", "choose_player")
         before = _current_uri(self.queues.get(player_id))
         self.player_id = player_id
+        self.query = None
         self.expected = {
             "uri": uri,
             "type": media.type,
@@ -176,9 +230,15 @@ class CouchsideAdapter(AdapterBase):
                 )
             return fail("provider_unavailable", str(exc))
         status = await self._confirm(client, player_id)
-        if self.bridge is not None:
-            self.spawn(self._show(request.command_id))
-        return OpenResult(True, status, item_key=uri)
+        screen = await self._screen("couchside_now_playing")
+        return OpenResult(
+            True,
+            status,
+            item_key=uri,
+            shown="now_playing" if shown else None,
+            # with Couchside not installed there is no screen to open, and the preview said so
+            show_next=not shown and screen.state != "missing",
+        )
 
     def _matches(self, player_id: str) -> bool:
         expected = self.expected or {}
@@ -206,17 +266,70 @@ class CouchsideAdapter(AdapterBase):
                     break
         return "opening"
 
-    async def _show(self, command_id: str) -> None:
-        with contextlib.suppress(BridgeError):  # UI only: the music already plays
-            await self.bridge.ws_request(
-                "open",
-                rid=request_id(command_id, "couchside"),
-                app="couchside",
-                content_type="now_playing",
-                content_id="",
+    async def show(self) -> ControlResult:
+        """Now Playing in front. A new request id each time: the bridge answers a repeated one from
+        its cache. This never touches playback."""
+        if self.bridge is None:
+            return refuse("player_missing", "Couchside is not installed on this TV")
+        try:
+            await self.bridge.open_app(
+                "couchside", "now_playing", "", rid=request_id(uuid.uuid4().hex, "show")
             )
+        except BridgeError as exc:
+            return refuse("timeout" if exc.sent else "player_unreachable", "Couchside could not be opened")
+        return ControlResult(True)
+
+    async def _bring_back(self, client, player_id: str) -> bool:
+        """The bridge keeps this TV's own speaker off while a video app is in front, so it is
+        offline in Music Assistant. Showing Couchside frees it; wait until it is back. Nothing has
+        been played yet, so nothing can play twice."""
+        snapshot = (self.bridge.snapshot or {}) if self.bridge else {}
+        if (snapshot.get("sendspin") or {}).get("player_id") != player_id or not (await self.show()).ok:
+            return False
+        deadline = self.clock() + self.speaker_timeout
+        while (self.players.get(player_id) or {}).get("available") is False:
+            if self.clock() >= deadline:
+                return False
+            await asyncio.sleep(self.poll)
+            await self._refresh(client, player_id)
+        return True
+
+    async def _search(self, request: OpenRequest) -> OpenResult:
+        """Couchside's own search for these words. Nothing plays."""
+        query = str((request.media.ref or {}).get("query") or "")[:512]
+        if not query.strip():
+            return fail("invalid_url", "There is nothing to search for")
+        screen = await self._screen("couchside_search")
+        if not screen.usable or self.bridge is None:
+            return fail(screen.code, screen.note or "Couchside cannot be opened", "choose_player")
+        self.query, self.searched = query, False
+        try:
+            result = await self.bridge.open_app(
+                "couchside", "search", query, rid=request_id(request.command_id, "open")
+            )
+        except BridgeError as exc:
+            if exc.code == "search_failed" or exc.code == "not_ready":
+                message = "Couchside could not search; check that it is connected to Music Assistant"
+                return fail("provider_unavailable", message, "retry")
+            return _bridge_failure(exc, self.name)
+        view = result.get("view") if isinstance(result, dict) else None
+        if not isinstance(view, dict) or view.get("type") != "search":
+            unconfirmed = problem("timeout", "Couchside did not confirm the search")
+            return OpenResult(False, "failed", item_key=query, uncertain=True, problem=unconfirmed)
+        self.searched = True
+        return OpenResult(True, "ready", item_key=query, shown="search")
+
+    def _search_state(self) -> PlaybackState | None:
+        if not self.searched:
+            view = ((self.bridge.app("couchside") if self.bridge else None) or {}).get("view") or {}
+            if view.get("type") != "search" or view.get("id") != self.query:
+                return None
+            self.searched = True
+        return PlaybackState("ready", self.query)
 
     def _state_now(self) -> PlaybackState | None:
+        if self.query is not None:
+            return self._search_state()
         if self.player_id is None or self.expected is None:
             return None
         player = self.players.get(self.player_id) or {}
@@ -256,7 +369,7 @@ class CouchsideAdapter(AdapterBase):
         )
 
     async def state(self) -> PlaybackState | None:
-        if self.player_id is not None:
+        if self.query is None and self.player_id is not None:
             try:
                 await self._refresh(await self._client(), self.player_id)
             except MAError:

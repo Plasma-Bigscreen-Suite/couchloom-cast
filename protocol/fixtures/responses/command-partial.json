@@ -1,0 +1,23 @@
+{
+ "_comment": "The music plays and the app's screen did not open. POST /api/v1/commands/{id}/show tries the screen again and never plays again.",
+ "_schema": "command_result",
+ "value": {
+  "command_id": "6f1f2c3a-0000-4000-8000-000000000001",
+  "status": "playing",
+  "item_id": "i-3f6a1c2b4d5e",
+  "request_id": null,
+  "revision": 418,
+  "detail": {
+   "code": "playing",
+   "message": "Music is playing, but Couchside could not be opened.",
+   "phase": "playing",
+   "player": "couchside",
+   "player_name": "Couchside",
+   "partial": {
+    "code": "ui_not_opened",
+    "message": "Music is playing, but Couchside could not be opened.",
+    "retry": "show"
+   }
+  }
+ }
+}

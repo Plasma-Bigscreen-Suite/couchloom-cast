@@ -83,6 +83,7 @@ ALLOWED_HOSTS = (
     "spotify.link",
     "spotify.app.link",
     "boxd.it",
+    "imdb.to",
     "deezer.com",
     "tidal.com",
     "pca.st",

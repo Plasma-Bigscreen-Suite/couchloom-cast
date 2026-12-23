@@ -286,6 +286,9 @@ async def test_device_routes_over_native(rx, native):
     assert (await native.delete("/api/v1/history/h-x", headers=h)).status == 404
     assert (await native.get(f"/api/v1/commands/{command['command_id']}", headers=h)).status == 200
     assert (await native.post(f"/api/v1/commands/{command['command_id']}/cancel", headers=h)).status == 409
+    shown = await native.post(f"/api/v1/commands/{command['command_id']}/show", headers=h)
+    assert shown.status == 200 and (await shown.json())["detail"]["phase"] == "opening_app"
+    assert (await native.post("/api/v1/commands/unknown-command-1/show", headers=h)).status == 404
     queued = await (
         await native.post("/api/v1/resolve", json={"input": {"kind": "url", "url": COAST}}, headers=h)
     ).json()

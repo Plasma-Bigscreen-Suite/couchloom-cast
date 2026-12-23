@@ -15,6 +15,7 @@ import contextlib
 import inspect
 import logging
 import os
+import time
 import uuid
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Mapping
@@ -41,6 +42,7 @@ from couchloom_protocol.media import (
     validate_ref,
 )
 from couchloom_protocol.ports import (
+    Availability,
     Candidate,
     Media,
     OpenRequest,
@@ -81,7 +83,10 @@ from .webapp import WebApp
 
 LOG = logging.getLogger(__name__)
 HIDE = object()
-OPEN_TIMEOUT = 30.0
+# A closed app is started (up to 25 s), becomes ready (up to 20 s) and answers (up to 25 s); the
+# music path may also wait for the TV's speaker to come back first.
+OPEN_TIMEOUT = 100.0
+CONFIRM_TIMEOUT = 60.0  # an app that accepted an item says within this time that it plays, or we say so
 CALL_TIMEOUT = 5.0
 SURFACE_ORDER = ("pairing_request", "incoming_cast", "match", "recovery", "mirror")
 RECOVERABLE = (
@@ -105,6 +110,7 @@ FOCUS_TIMEOUT = 15.0  # giving the focus back waits for the window manager
 RECONCILE_DELAYS = (0.0, 0.25, 0.5, 1.0, 2.0, 4.0)  # seconds between asking a player what it shows
 SUBSTITUTE_NOTE = "Found on a different service than the link; check it is the right one."
 CONFIRM_NOTE = "confirm"  # a marker, never shown: a person confirms this match (CHANGES 2026-12-23)
+RESOLVE_LOG_LINES = 30  # per minute; links arrive at a person's pace, a loop must not fill the journal
 PHOTO_DEFAULTS = {"duration": 8, "transition": "crossfade", "loop": True, "fit": "fit", "live": False}
 
 
@@ -134,6 +140,11 @@ class Subscriber:
         self.close_reason = reason
         with contextlib.suppress(asyncio.QueueFull):
             self.queue.put_nowait(None)
+
+
+def _player_of(item: dict[str, Any]) -> dict[str, str]:
+    """The player in a ``detail``: its name too, as a phone may not have had it among its choices."""
+    return {"player": item["player"]["id"], "player_name": item["player"]["name"]}
 
 
 def _problem_dict(problem: Problem | None) -> dict[str, Any] | None:
@@ -207,6 +218,8 @@ class Receiver:
         self.connection_states: dict[str, str] = {}
         self.controls_seen: OrderedDict[str, tuple[str, dict[str, Any]]] = OrderedDict()
         self.uncertain: dict[str, dict[str, Any]] = {}
+        self.showing: set[str] = set()  # command ids whose app screen is being opened now
+        self._resolve_log = [0.0, 0]  # the minute being counted, lines written in it
         self.player_infos: dict[str, PlayerInfo] = {}
         self.fixture_history: list[dict[str, Any]] | None = None
         self.on_identity_changed: Callable[[], None] | None = None
@@ -296,6 +309,13 @@ class Receiver:
                 await asyncio.wait_for(player.close(), CALL_TIMEOUT)
             except Exception as error:
                 LOG.warning("Closing player %s failed: %s", getattr(player, "id", "?"), type(error).__name__)
+        for cid, connection in self.registry.connections.items():
+            close = getattr(connection, "close", None)  # optional: one that keeps a socket open
+            if close is not None:
+                try:
+                    await asyncio.wait_for(close(), CALL_TIMEOUT)
+                except Exception as error:
+                    LOG.warning("Closing connection %s failed: %s", cid, type(error).__name__)
         self._persist()
         self.store.close()
 
@@ -718,7 +738,12 @@ class Receiver:
             "artwork": None,  # never what is playing: this answer needs no sign-in
             "android_apk": self.webapp.apk.info() if self.webapp.apk else None,
             "airplay": self._airplay_status(),
+            "capabilities": self._capabilities(),
         }
+
+    def _capabilities(self) -> dict[str, Any]:
+        """What this receiver can do beyond protocol 1's first release (CONTRACT section 2)."""
+        return {"command_progress": True, "player_availability": True}
 
     def _airplay_status(self) -> dict[str, Any]:
         enabled = bool(self.settings["airplay.enabled"])
@@ -1040,7 +1065,11 @@ class Receiver:
                 (),
                 note="The app did not answer",
             )
+        previous = self.player_infos.get(player_id)
         self.player_infos[player_id] = info
+        state = info.available().state
+        if previous is None or previous.available().state != state:
+            LOG.info("Player %s is %s", player_id, state)
         return info
 
     async def players_for(
@@ -1051,39 +1080,75 @@ class Receiver:
         compatible = [i for i in infos if media_type in i.media_types]
         order = list(preferred or [])
         compatible.sort(key=lambda i: order.index(i.id) if i.id in order else len(order))
-        usable = [i for i in compatible if i.installed]
+        found = [(i, i.available(media_type)) for i in compatible]
+        present = [(i, a) for i, a in found if a.state != "missing"]
+        usable = [i.id for i, a in present if a.usable]
         default = self.settings.player_defaults().get(media_type)
-        if default and default not in [i.id for i in usable]:
+        if default and default not in usable:
             notes.append("Your usual player for this is not available on this TV; choose another.")
             default = None
         if default is None and usable:
-            default = next((i.id for i in usable if i.reachable), usable[0].id)
+            # Never an app that cannot open it now: a closed one is started, an unreachable or
+            # uncontrollable one is listed with the reason and used only when a person picks it.
+            ready = [i.id for i, a in present if a.state == "ready"]
+            default = next((pid for pid in usable if pid in order or pid in ready), usable[0])
         players = [
             {
                 "id": i.id,
                 "name": i.name,
                 "verified": i.verified_playback,
                 "default": i.id == default,
-                "note": i.note if (i.note or i.reachable) else "The app is not reachable right now",
-                "reachable": i.reachable,
+                "note": a.note or i.note or (None if a.usable else "The app is not reachable right now"),
+                "availability": a.state,
+                "reachable": a.usable,
+                "code": a.code,
             }
-            for i in usable
+            for i, a in present
         ]
         return players, notes
+
+    @staticmethod
+    def _blocked(players: list[dict[str, Any]]) -> Problem | None:
+        """Why none of ``players`` can open it now; None when one can."""
+        if not players:
+            return Problem("player_missing", "No installed app on this TV can open this", ("mirror",))
+        if any(pl["reachable"] for pl in players):
+            return None
+        return Problem(players[0]["code"], players[0]["note"], ("choose_player",))
 
     async def _resolve_url(self, url: str) -> tuple[Resolution, str]:
         """The resolution and the id of the resolver that gave it (``none`` when none claimed it).
         Logged at INFO without the link, titles or anything else from it."""
+        started = time.monotonic()
         resolution, resolver_id = await self._resolve_url_once(url)
         problem = resolution.problem
-        LOG.info(
-            "Link resolved by %s: %d candidate(s)%s, problem %s",
-            resolver_id,
-            len(resolution.candidates),
-            " to choose from" if resolution.ambiguous else "",
-            problem.code if problem else "none",
-        )
+        if self._may_log_resolve():
+            LOG.info(
+                "Link resolved by %s: %d candidate(s)%s, problem %s",
+                resolver_id,
+                len(resolution.candidates),
+                " to choose from" if resolution.ambiguous else "",
+                problem.code if problem else "none",
+            )
+            LOG.info("It was a %s, read in %.2f s", self._link_label(url), time.monotonic() - started)
         return resolution, resolver_id
+
+    def _may_log_resolve(self) -> bool:
+        minute = self.clock.monotonic() // 60
+        if self._resolve_log[0] != minute:
+            self._resolve_log = [minute, 0]
+        self._resolve_log[1] += 1
+        if self._resolve_log[1] == RESOLVE_LOG_LINES + 1:
+            LOG.info("More links than usual: the rest of this minute is not logged")
+        return self._resolve_log[1] <= RESOLVE_LOG_LINES
+
+    def _link_label(self, url: str) -> str:
+        """The service and kind of a link ("spotify track") from its resolver; never the link."""
+        with contextlib.suppress(Exception):
+            for resolver in self.registry.ordered_resolvers():
+                if resolver.claims(url):
+                    return str(resolver.label(url))[:40]
+        return "link"
 
     async def _resolve_url_once(self, url: str) -> tuple[Resolution, str]:
         problem = url_problem(url)
@@ -1231,7 +1296,10 @@ class Receiver:
         stored: list[dict[str, Any]] = []
         actions = allowed_actions(p, self.settings["guest.decision"])
         problem = resolution.problem
-        for candidate in list(resolution.candidates)[:50]:
+        blocked: list[Problem | None] = []
+        kept: list[Candidate] = []
+        found = list(resolution.candidates)[:50]
+        for candidate in found:
             media = candidate.media
             try:
                 ref = validate_ref(media.type, media.ref)
@@ -1252,6 +1320,15 @@ class Receiver:
             }
             validate_media(wire)
             players, notes = await self.players_for(media.type, list(candidate.player_ids))
+            block = self._blocked(players)
+            if block is not None and media.type == "music_search" and candidate.notes:
+                block = Problem(
+                    "provider_unavailable", f"{candidate.notes[0]}. {block.message}", block.alternatives
+                )
+            if media.type == "music_search" and block is not None and len(found) > 1:
+                continue  # a search that cannot be shown is no answer when there are real matches
+            kept.append(candidate)
+            blocked.append(block)
             start = (
                 candidate.start_time if candidate.start_time is None or candidate.start_time >= 0 else None
             )
@@ -1262,7 +1339,9 @@ class Receiver:
                     "media": wire,
                     "start_time": start,
                     "start_time_source": candidate.start_time_source if start else None,
-                    "players": [{k: v for k, v in pl.items() if k != "reachable"} for pl in players],
+                    "players": [
+                        {k: v for k, v in pl.items() if k not in ("reachable", "code")} for pl in players
+                    ],
                     "actions": actions if players else [],
                     "notes": [
                         SUBSTITUTE_NOTE if n == "substitute" else n
@@ -1279,15 +1358,21 @@ class Receiver:
                     "players": [pl["id"] for pl in players],
                     "names": {pl["id"]: pl["name"] for pl in players},
                     "default": next((pl["id"] for pl in players if pl["default"]), None),
+                    "availability": {pl["id"]: pl["availability"] for pl in players},
+                    "blocked": _problem_dict(block),
                 }
             )
         # A substitute (found on another service) or a match to confirm is never played without a
-        # person choosing it.
-        substitute = any("substitute" in c.notes or CONFIRM_NOTE in c.notes for c in resolution.candidates)
+        # person choosing it. A search comes first only when it is trustworthy and plays nothing, so
+        # the substitutes listed after it are extra choices, not a question.
+        searching = bool(kept) and kept[0].media.type == "music_search" and not resolution.ambiguous
+        substitute = not searching and any(
+            "substitute" in c.notes or CONFIRM_NOTE in c.notes for c in resolution.candidates
+        )
         if problem is None and not candidates_wire:
             problem = Problem("no_match", "Nothing on this TV matches that", ("find_in_stremio",))
-        if problem is None and not any(c["players"] for c in candidates_wire):
-            problem = Problem("player_missing", "No installed app on this TV can open this", ("mirror",))
+        if problem is None and all(blocked):
+            problem = blocked[0]
         preview_id = None
         if candidates_wire:
             preview_id = new_id("pv-")
@@ -1322,11 +1407,52 @@ class Receiver:
 
     def _set_status(self, cmd: dict[str, Any], status: str, detail: dict[str, Any] | None = None) -> None:
         assert status in STATUSES
+        phase = (detail or {}).get("phase")
+        if cmd["status"] != status or phase:
+            LOG.info("Command %s: %s%s", cmd["command_id"], status, f", {phase}" if phase else "")
         cmd["status"] = status
-        if detail is not None or status in ("queued", "opening", "awaiting_approval"):
-            cmd["detail"] = detail
+        # every transition states its own detail, so an earlier phase is never left standing
+        cmd["detail"] = detail
         self._save_cmd(cmd)
         self.emit_command(cmd)
+
+    def _progress(self, cmd: dict[str, Any], item: dict[str, Any], phase: str) -> None:
+        """``opening``: accepted, nothing observed on the TV yet."""
+        name = item["player"]["name"]
+        message = {
+            "resolving": f"Checking {name}",
+            "opening_app": f"Opening {name}",
+            "searching": f"Searching in {name}",
+        }[phase]
+        detail = cmd.get("detail") or {}
+        if detail.get("code") != "not_saved":
+            detail = {"code": phase, "message": message}
+        self._set_status(cmd, "opening", {**detail, "phase": phase, **_player_of(item)})
+
+    def _observed(self, cmd: dict[str, Any], item: dict[str, Any], status: str) -> dict[str, Any] | None:
+        """The detail for a status the player itself reported, with what is on the screen."""
+        name, shown = item["player"]["name"], cmd.get("shown")
+        if status == "ready":
+            message = {
+                "search": f"{name} shows a search for this; choose what to play there",
+                "now_playing": f"{name} shows what is playing",
+                "app": f"{name} is open",
+            }.get(shown or "item", f"{name} is showing this")
+            detail = {"code": "shown", "message": message, "phase": "shown"}
+        elif status in ("playing", "paused"):
+            verb = "Playing" if status == "playing" else "Paused"
+            detail = {"code": status, "message": f"{verb} in {name}", "phase": "playing"}
+        else:
+            phase = "shown" if shown else "opening_app"
+            detail = {"code": "opening_app", "message": f"{name} is loading this", "phase": phase}
+        if cmd.get("saved") is False:
+            detail.update(code="not_saved", message="Used once; this phone may not change defaults")
+        detail.update(_player_of(item))
+        if shown:
+            detail["shown"] = shown
+        if cmd.get("partial"):
+            detail.update(message=cmd["partial"]["message"], partial=cmd["partial"])
+        return detail
 
     def _result(self, cmd: dict[str, Any]) -> dict[str, Any]:
         return {
@@ -1348,6 +1474,76 @@ class Receiver:
                 cmd, detail=cmd.get("detail") or {"code": "uncertain", "message": "Checking with the TV app"}
             )
         return self._result(cmd)
+
+    def command_show(self, p: Principal, command_id: str) -> dict[str, Any]:
+        """Open the app's screen for what already plays, once more. Never plays anything again."""
+        row = self.store.command(command_id)
+        if row is None or (not p.is_owner and row[1] != p.key):
+            raise ApiError("not_found", "Unknown command")
+        cmd, item = row[2], self.now
+        if item is None or item["command_id"] != command_id or item["status"] not in ACTIVE_STATUSES:
+            raise ApiError(
+                "conflict", f"This is no longer on the TV: {cmd['status']}", command=self._result(cmd)
+            )
+        if command_id not in self.showing:
+            self.showing.add(command_id)
+            cmd["partial"] = cmd["shown"] = None
+            name = item["player"]["name"]
+            detail = {"code": "opening_app", "message": f"Opening {name}", "phase": "opening_app"}
+            self._set_status(cmd, item["status"], {**detail, **_player_of(item)})
+            self._spawn(self._present(item))
+        return self._result(self._cmd(command_id))
+
+    async def _present(self, item: dict[str, Any]) -> None:
+        """Bring the player's screen for ``item`` to the front and record whether that worked."""
+        command_id, player = item["command_id"], self.registry.players.get(item["player"]["id"])
+        self.showing.add(command_id)
+        shown, code = None, "player_missing"
+        try:
+            if player is not None:
+                screen = getattr(player, "show", None)
+                result = await asyncio.wait_for(screen() if screen else player.focus(), OPEN_TIMEOUT)
+                shown = ("now_playing" if screen else "app") if result.ok else None
+                code = result.problem.code if result.problem else "internal"
+        except TimeoutError:
+            code = "timeout"
+        except Exception as error:
+            code = type(error).__name__
+        finally:
+            self.showing.discard(command_id)
+        if self.now is not item:
+            return
+        cmd, name = self._cmd(command_id), item["player"]["name"]
+        cmd["shown"], cmd["partial"] = shown, None
+        if shown is None:
+            LOG.warning(
+                "Command %s: the %s screen was not opened: %s", command_id, item["player"]["id"], code
+            )
+            playing = "Music is playing, but " if item["status"] == "playing" else ""
+            cmd["partial"] = {
+                "code": "ui_not_opened",
+                "message": f"{playing}{name} could not be opened.",
+                "retry": "show",
+            }
+        self._set_status(cmd, item["status"], self._observed(cmd, item, item["status"]))
+
+    async def _confirm_open(self, item: dict[str, Any]) -> None:
+        """An accepted item that never says it plays: say what is known instead of waiting forever."""
+        await asyncio.sleep(CONFIRM_TIMEOUT)
+        if self.now is not item or item["status"] != "opening":
+            return
+        cmd, name = self._cmd(item["command_id"]), item["player"]["name"]
+        LOG.info("Command %s: %s did not confirm playback", item["command_id"], item["player"]["id"])
+        if cmd.get("shown"):
+            item["status"], item["unconfirmed"] = "ready", True
+            detail = self._observed(cmd, item, "ready") or {}
+            detail["message"] = f"{name} shows this, but it has not started playing"
+            self._set_status(cmd, "ready", detail)
+            self.emit_now_playing()
+            self.emit_queue(changed=False)
+            return
+        message = f"{name} accepted this but has not confirmed that it plays"
+        self._set_status(cmd, "opening", {"code": "uncertain", "message": message, **_player_of(item)})
 
     def _idle(self) -> bool:
         return self.now is None or self.now["status"] in TERMINAL_STATUSES
@@ -1442,8 +1638,17 @@ class Receiver:
         if index >= len(candidates):
             raise ApiError("invalid_request", "No such candidate")
         candidate = candidates[index]
+        if effective == "match" and not candidate["players"]:
+            candidate = next((c for c in candidates if c["players"]), candidate)
         player_id = body.get("player") or candidate["default"]
-        if player_id is None or player_id not in candidate["players"]:
+        if player_id is None and effective == "match":
+            player_id = next(iter(candidate["players"]), None)
+        if player_id is None and effective == "queue":  # the queue waits for an app that is away
+            waiting = candidate["availability"].items()
+            player_id = next((pid for pid, state in waiting if state == "unreachable"), None)
+        if player_id is None and candidate["blocked"]:
+            raise ApiError("unavailable", candidate["blocked"]["message"], problem=candidate["blocked"])
+        if player_id not in candidate["players"]:
             raise ApiError("invalid_request", "That player cannot open this on this TV")
         start_time = body.get("start_time", candidate["start_time"])
         if candidate["media"].get("live"):
@@ -1491,18 +1696,20 @@ class Receiver:
         # The id was checked above with no await since, so this insert always succeeds.
         self.store.insert_command(command_id, fingerprint, p.key, cmd, now)
         LOG.info(
-            "Command %s from %s: %s, %s from %s for %s",
+            "Command %s from %s: %s, %s from %s for %s (%s)",
             command_id,
             p.role,
             effective,
             item["media"]["type"],
             preview.get("resolver") or "?",
             player_id,
+            candidate["availability"][player_id],
         )
         if body.get("remember_player") and body.get("player"):
             if p.is_owner or p.perm("interrupt") == "play_now":
                 self.settings.set(f"players.default.{item['media']['type']}", body["player"])
             else:
+                cmd["saved"] = False
                 cmd["detail"] = {
                     "code": "not_saved",
                     "message": "Used once; this phone may not change defaults",
@@ -1514,7 +1721,7 @@ class Receiver:
         elif effective == "match":
             self._ask_match(item, cmd, preview)
         else:
-            self._set_status(cmd, "opening", cmd.get("detail"))
+            self._progress(cmd, item, "resolving")
             self.paused_reason = None
             self._spawn(self._play(item, approved=p.is_owner))
         return self._result(cmd)
@@ -1591,7 +1798,7 @@ class Receiver:
         }[outcome]
         LOG.info("Request %s resolved: %s", request_id, outcome)
         if outcome == "play_now":
-            self._set_status(cmd, "opening")
+            self._progress(cmd, item, "resolving")
             self.paused_reason = None
             self._spawn(self._play(item, approved=True))
         elif outcome == "queue":
@@ -1706,15 +1913,18 @@ class Receiver:
             raise ApiError("invalid_request", "No such candidate")
         chosen = candidates[candidate]
         item = self.match["item"]
-        if item["player"]["id"] not in chosen["players"]:
-            item["player"] = {"id": chosen["default"], "name": chosen["names"].get(chosen["default"], "")}
+        if chosen["default"] is None or item["player"]["id"] not in chosen["players"]:
+            player_id = chosen["default"] or next(iter(chosen["players"]), None)
+            if player_id is None:
+                raise ApiError("unavailable", chosen["blocked"]["message"], problem=chosen["blocked"])
+            item["player"] = {"id": player_id, "name": chosen["names"][player_id]}
         item["media"] = chosen["media"]
         item["start_time"] = chosen["start_time"]
         cmd["item"] = item
         self.match = None
         self._emit("match", lambda v: {"match": None}, owner_only=True)
         self._close_surface("match", command_id, restore_focus=False)
-        self._set_status(cmd, "opening")
+        self._progress(cmd, item, "resolving")
         self.paused_reason = None
         self._spawn(self._play(item, approved=True))
         return self._result(cmd)
@@ -1765,7 +1975,7 @@ class Receiver:
                 item = cmd["item"]
                 item["attempt"] = int(item.get("attempt", 0)) + 1
                 cmd["opened"] = False
-                self._set_status(cmd, "opening")
+                self._progress(cmd, item, "resolving")
                 self._spawn(self._play(item, approved=True))
         return {"choice": choice, "media": recovery["media"]}
 
@@ -1803,19 +2013,24 @@ class Receiver:
                 return False
             await self._maybe_wake(item, approved)
             info = await self._player_info(item["player"]["id"])
-            if info is None or not info.installed:
+            available = info.available(item["media"]["type"]) if info else Availability("missing")
+            if info is None or available.state == "missing":
                 self._fail_open(
                     item,
                     cmd,
                     Problem("player_missing", "The app for this is not installed", ("choose_player",)),
                 )
                 return False
-            if not info.reachable:
-                self._fail_open(item, cmd, Problem("player_unreachable", f"{info.name} is not answering"))
+            if not available.usable:
+                problem = Problem(available.code, available.note or f"{info.name} is not answering")
+                self._fail_open(item, cmd, problem, wait=available.state == "unreachable")
                 return False
             player = self.registry.players[item["player"]["id"]]
             cmd["opened"] = True  # persisted before the call: after a crash we reconcile, never resend
-            self._save_cmd(cmd)
+            cmd["shown"] = cmd["partial"] = None
+            self._progress(
+                cmd, item, "searching" if item["media"]["type"] == "music_search" else "opening_app"
+            )
             attempt = int(item.get("attempt", 0))
             open_id = item["command_id"] if attempt == 0 else f"{item['command_id']}~{attempt}"
             media = Media(
@@ -1856,17 +2071,23 @@ class Receiver:
                 )
                 return False
             LOG.info("Command %s: %s opened it, %s", item["command_id"], player.id, result.status)
-            self._become_current(item, cmd, result.status, result.item_key)
+            cmd["shown"] = result.shown
+            self._become_current(item, cmd, result.status, result.item_key, show_next=result.show_next)
             return True
 
-    def _fail_open(self, item: dict[str, Any], cmd: dict[str, Any], problem: Problem) -> None:
+    def _fail_open(
+        self, item: dict[str, Any], cmd: dict[str, Any], problem: Problem, *, wait: bool | None = None
+    ) -> None:
+        """``wait``: the app may come back, so a queued item waits for it (default: from the code)."""
+        if wait is None:
+            wait = problem.code == "player_unreachable"
         LOG.info("Command %s failed: %s (%s)", cmd["command_id"], problem.code, item["player"]["id"])
-        detail = {"code": problem.code, "message": problem.message, "player": item["player"]["id"]}
+        detail = {"code": problem.code, "message": problem.message, **_player_of(item)}
         in_queue = any(q["item_id"] == item["item_id"] for q in self.queue)
         if in_queue:
             item["status"] = "failed"
             item["detail"] = detail
-            if problem.code in ("player_unreachable",):
+            if wait:
                 item["status"] = "queued"
                 cmd["opened"] = False
                 self.paused_reason = "player_unavailable"
@@ -1876,7 +2097,7 @@ class Receiver:
             self.emit_queue()
         else:
             self._set_status(cmd, "failed", detail)
-        if problem.code in RECOVERABLE and not (in_queue and problem.code == "player_unreachable"):
+        if problem.code in RECOVERABLE and not (in_queue and wait):
             self._show_recovery(item, problem)
 
     def _estimate_position(self, item: dict[str, Any]) -> float | None:
@@ -1887,7 +2108,13 @@ class Receiver:
         return max(0.0, position + (self.clock.time() - at) * float(item.get("rate") or 0.0))
 
     def _become_current(
-        self, item: dict[str, Any], cmd: dict[str, Any], status: str, item_key: str | None
+        self,
+        item: dict[str, Any],
+        cmd: dict[str, Any],
+        status: str,
+        item_key: str | None,
+        *,
+        show_next: bool = False,
     ) -> None:
         self.uncertain.pop(item["item_id"], None)
         previous = self.now
@@ -1912,13 +2139,18 @@ class Receiver:
                 "detail": None,
             }
         )
+        item.pop("unconfirmed", None)
         self.now = item
         cmd["item"] = item
-        self._set_status(cmd, status, None)
+        self._set_status(cmd, status, self._observed(cmd, item, status))
         self._record_history(item, cmd)
         self._persist()
         self.emit_now_playing()
         self.emit_queue()
+        if show_next:
+            self._spawn(self._present(item))
+        if status == "opening":
+            self._spawn(self._confirm_open(item), loop=True)
         if item["media"]["type"] in PHOTO_TYPES:
             self._spawn(self._start_photos(item))
         elif self.photos is not None:
@@ -1927,7 +2159,9 @@ class Receiver:
     def _interrupt(self, previous: dict[str, Any], new: dict[str, Any]) -> None:
         """The new item takes the screen; the interrupted one goes back to the front of the queue."""
         player = self.registry.players.get(previous["player"]["id"])
-        if player is not None and previous["player"]["id"] != new["player"]["id"]:
+        # the same app replaces what it plays by itself, except when it only shows a search
+        elsewhere = previous["player"]["id"] != new["player"]["id"] or new["media"]["type"] == "music_search"
+        if player is not None and elsewhere:
             self._spawn(self._quiet(player.control("pause", None, previous.get("item_key"))))
         cmd = self._cmd(previous["command_id"])
         resume = None if previous["media"].get("live") else self._estimate_position(previous)
@@ -1998,7 +2232,7 @@ class Receiver:
                         item["player"]["id"],
                         state.status,
                     )
-                    self._become_current(item, self._cmd(item["command_id"]), state.status, state.item_key)
+                    self._confirmed(item, state)
                     if self.now is item:
                         self._apply_state(item, state)
                 return
@@ -2011,10 +2245,22 @@ class Receiver:
             if after_restart
             else "The TV app did not confirm it opened this"
         )
-        self._set_status(
-            cmd, "failed", {"code": "timeout", "message": message, "player": item["player"]["id"]}
-        )
+        self._set_status(cmd, "failed", {"code": "timeout", "message": message, **_player_of(item)})
         self._kick()
+
+    def _confirmed(self, item: dict[str, Any], state: PlaybackState) -> None:
+        """The player shows an item whose open it had not answered."""
+        cmd = self._cmd(item["command_id"])
+        if state.status == "ready":
+            cmd["shown"] = "search" if item["media"]["type"] == "music_search" else "item"
+        player = self.registry.players.get(item["player"]["id"])
+        self._become_current(
+            item,
+            cmd,
+            state.status,
+            state.item_key,
+            show_next=state.status != "ready" and hasattr(player, "show"),
+        )
 
     def _apply_state(self, item: dict[str, Any], state: PlaybackState) -> bool:
         changed_status = state.status != item["status"]
@@ -2036,7 +2282,7 @@ class Receiver:
             item["detail"] = {
                 "code": state.problem.code,
                 "message": state.problem.message,
-                "player": item["player"]["id"],
+                **_player_of(item),
             }
         return changed_status
 
@@ -2049,7 +2295,7 @@ class Receiver:
                 and state.item_key == pending.get("item_key")
                 and state.status in ACTIVE_STATUSES
             ):
-                self._become_current(pending, self._cmd(pending["command_id"]), state.status, state.item_key)
+                self._confirmed(pending, state)
         current = self.now
         if current is None or current["player"]["id"] != player_id:
             return  # another player's news (an old player's end never advances this session)
@@ -2063,8 +2309,12 @@ class Receiver:
             self._apply_state(current, state)
             self._finish_current(state.status, current.get("detail") if state.status == "failed" else None)
             return
+        if state.status == "opening" and current.get("unconfirmed"):
+            return  # still only shown: already reported as such
         if self._apply_state(current, state):
-            self._set_status(self._cmd(current["command_id"]), state.status, None)
+            current.pop("unconfirmed", None)
+            cmd = self._cmd(current["command_id"])
+            self._set_status(cmd, state.status, self._observed(cmd, current, state.status))
             self.emit_queue(changed=False)  # paused_reason may change (ready)
         self.emit_now_playing()
 
@@ -2108,7 +2358,7 @@ class Receiver:
                 if item is None:
                     return
                 info = await self._player_info(item["player"]["id"])
-                if info is not None and info.installed and not info.reachable:
+                if info is not None and info.available(item["media"]["type"]).state == "unreachable":
                     self.paused_reason = "player_unavailable"
                     self.emit_queue(changed=False)
                     return
@@ -2117,7 +2367,7 @@ class Receiver:
                     self.queue.remove(item)
                     self.emit_queue()
                     continue
-                self._set_status(cmd, "opening")
+                self._progress(cmd, item, "resolving")
                 outcome = await self._play(item)
                 if outcome is not False or self.paused_reason == "player_unavailable":
                     return
@@ -2964,15 +3214,17 @@ class Receiver:
             info = await self._player_info(pid)
             if info is None or (media_type and media_type not in info.media_types):
                 continue
+            available = info.available(media_type)
             out.append(
                 {
                     "id": info.id,
                     "name": info.name,
+                    "availability": available.state,
                     "installed": info.installed,
                     "reachable": info.reachable,
                     "media_types": list(info.media_types),
                     "verified": info.verified_playback,
-                    "note": info.note,
+                    "note": available.note or info.note,
                     "default_for": sorted(t for t, d in defaults.items() if d == info.id),
                 }
             )

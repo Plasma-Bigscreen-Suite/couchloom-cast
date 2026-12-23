@@ -333,7 +333,7 @@ async def test_uncertain_open_that_did_not_act_fails_without_resend(rx, monkeypa
     deadline = asyncio.get_running_loop().time() + 15
     while rx.command_status(alex, result["command_id"])["status"] == "opening":
         detail = rx.command_status(alex, result["command_id"])["detail"]
-        assert detail is None or detail["code"] == "uncertain"
+        assert detail["code"] in ("resolving", "opening_app", "uncertain")
         assert asyncio.get_running_loop().time() < deadline
         await asyncio.sleep(0.2)
     status = rx.command_status(alex, result["command_id"])
@@ -399,7 +399,11 @@ async def test_missing_and_unreachable_player(rx):
     alex, _ = await pair(rx)
     vt = fakes_of(rx).players["vacuumtube"]
     vt.reachable = False
-    result = await cast(rx, alex, YT)
+    with pytest.raises(ApiError) as refused:  # never a silent default (reported bug)
+        await cast(rx, alex, YT)
+    assert refused.value.code == "unavailable"
+    assert refused.value.extra["problem"]["code"] == "player_unreachable"
+    result = await cast(rx, alex, YT, player="vacuumtube")  # chosen by a person all the same
     await settle(rx)
     status = rx.command_status(alex, result["command_id"])
     assert status["status"] == "failed" and status["detail"]["code"] == "player_unreachable"
@@ -713,7 +717,7 @@ async def test_every_command_outcome_is_logged_without_the_link(rx, caplog):
     lines = [r.getMessage() for r in caplog.records if r.name.startswith("couchloom_receiver")]
     command = result["command_id"]
     assert "Link resolved by fake: 1 candidate(s), problem none" in lines
-    assert f"Command {command} from device: play_now, youtube_video from fake for vacuumtube" in lines
+    assert f"Command {command} from device: play_now, youtube_video from fake for vacuumtube (ready)" in lines
     assert any(line.startswith(f"Command {command}: vacuumtube opened it") for line in lines)
     assert "Link resolved by none: 0 candidate(s), problem invalid_url" in lines
     assert not any(YT in line or "ALPINE" in line or "Alpine" in line for line in lines)

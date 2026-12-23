@@ -1,5 +1,5 @@
 {
- "_comment": "GET /api/v1/players (optional ?type=<media type> filters by media_types).",
+ "_comment": "GET /api/v1/players (optional ?type=<media type> filters by media_types, and availability is then the one for that type).",
  "_schema": "players",
  "value": {
   "players": [
@@ -15,7 +15,8 @@
     ],
     "verified": true,
     "note": null,
-    "default_for": []
+    "default_for": [],
+    "availability": "ready"
    },
    {
     "id": "stremio",
@@ -29,7 +30,8 @@
     ],
     "verified": true,
     "note": null,
-    "default_for": []
+    "default_for": [],
+    "availability": "launchable"
    },
    {
     "id": "couchside",
@@ -39,11 +41,13 @@
     "media_types": [
      "music_track",
      "music_album",
-     "music_playlist"
+     "music_playlist",
+     "music_search"
     ],
     "verified": true,
     "note": null,
-    "default_for": []
+    "default_for": [],
+    "availability": "ready"
    },
    {
     "id": "direct",
@@ -57,7 +61,8 @@
     ],
     "verified": true,
     "note": null,
-    "default_for": []
+    "default_for": [],
+    "availability": "ready"
    },
    {
     "id": "immich_viewer",
@@ -70,7 +75,8 @@
     ],
     "verified": true,
     "note": null,
-    "default_for": []
+    "default_for": [],
+    "availability": "ready"
    },
    {
     "id": "browser",
@@ -82,7 +88,8 @@
     ],
     "verified": false,
     "note": null,
-    "default_for": []
+    "default_for": [],
+    "availability": "ready"
    }
   ],
   "defaults": {}

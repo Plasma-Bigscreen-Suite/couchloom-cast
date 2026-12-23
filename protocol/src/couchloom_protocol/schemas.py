@@ -301,7 +301,24 @@ VOLUME = Obj(
     {"level": Maybe(Num(0, 1)), "muted": Maybe(Bool()), "target": Maybe(NAME)},
     extra=True,
 )
-DETAIL = Maybe(Obj({"code": ID, "message": TEXT}, {"player": Maybe(ID)}, extra=True))
+# Added 2026-12-23: phase, shown and partial (CONTRACT section 5).
+PARTIAL = Obj(
+    {"code": Str(enum=("ui_not_opened",)), "message": TEXT, "retry": Str(enum=("show",))}, extra=True
+)
+DETAIL = Maybe(
+    Obj(
+        {"code": ID, "message": TEXT},
+        {
+            "player": Maybe(ID),
+            "player_name": Maybe(TEXT),
+            "phase": Str(enum=C.PHASES),
+            "shown": Str(enum=C.SHOWN),
+            "partial": PARTIAL,
+        },
+        extra=True,
+    )
+)
+AVAILABILITY = Str(enum=C.AVAILABILITIES)
 PROBLEM = Obj(
     {"code": Str(enum=C.PROBLEM_CODES), "message": TEXT},
     {"alternatives": Arr(ID, 10), "detail": Maybe(TEXT)},
@@ -439,6 +456,8 @@ INFO = Obj(
             )
         ),
         "airplay": Obj({"enabled": Bool(), "reachable": Bool(), "name": Maybe(NAME)}),
+        # added 2026-12-23: what this receiver can do; an absent key means an older receiver
+        "capabilities": Obj({}, {"command_progress": Bool(), "player_availability": Bool()}, extra=True),
     },
     extra=True,
 )
@@ -459,7 +478,9 @@ SESSION = Obj(
     extra=True,
 )
 PLAYER_CHOICE = Obj(
-    {"id": ID, "name": NAME, "verified": Bool(), "default": Bool()}, {"note": Maybe(TEXT)}, extra=True
+    {"id": ID, "name": NAME, "verified": Bool(), "default": Bool()},
+    {"note": Maybe(TEXT), "availability": AVAILABILITY},
+    extra=True,
 )
 CANDIDATE = Obj(
     {
@@ -698,6 +719,7 @@ PLAYER_INFO = Obj(
         "note": Maybe(TEXT),
         "default_for": Arr(Str(enum=C.MEDIA_TYPES), 32),
     },
+    {"availability": AVAILABILITY},
     extra=True,
 )
 PLAYERS_LIST = Obj(

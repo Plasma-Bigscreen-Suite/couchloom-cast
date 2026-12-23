@@ -154,8 +154,9 @@ async def test_music_through_music_assistant_one_command_right_room(
         "media": [candidate.media.ref["uri"]],
         "option": "play",
     }
-    await asyncio.sleep(0.1)
+    assert first.show_next and (await couchside.show()).ok
     assert bridge.couchside.views == ["now_playing"]  # Couchside shows it; MA plays it
+    assert len(ma.plays) == 1  # showing never plays
     state = await couchside.state()
     assert (
         state.status == "playing"
@@ -179,11 +180,12 @@ async def test_music_other_room(music, ma, link, fetcher, sites):
 async def test_provider_unavailable_is_explained_and_never_substituted(music, ma, link, fetcher, sites):
     ma.provider("apple_music", remove=True)
     resolution = await MusicResolver(music, fetcher).resolve(fx.VIOLET_APPLE_LINK, room=None)
-    assert resolution.problem.code == "provider_unavailable" and "Apple Music" in resolution.problem.message
-    # The same recording on working providers is offered only as an explicit, ambiguous choice.
-    assert resolution.ambiguous and resolution.problem.alternatives == ("confirmed_match",)
-    assert {c.media.source for c in resolution.candidates} == {"YouTube Music", "Spotify"}
-    assert all("substitute" in c.notes for c in resolution.candidates)
+    search, *others = resolution.candidates
+    assert search.media.type == "music_search" and "no Apple Music account" in search.notes[0]
+    assert search.media.ref == {"query": "June Vale Violet Hour"} and resolution.problem is None
+    # The same recording on working providers is offered only as an explicit choice after it.
+    assert {c.media.source for c in others} == {"YouTube Music", "Spotify"}
+    assert all("substitute" in c.notes for c in others)
     assert not ma.plays
 
 
@@ -191,12 +193,14 @@ async def test_provider_down_without_match_and_ma_down(music, ma, fetcher, sites
     ma.provider("ytmusic", available=False)
     ma.items.clear()
     resolution = await MusicResolver(music, fetcher).resolve(fx.VIOLET_YTMUSIC_LINK, room=None)
-    assert resolution.problem.code == "provider_unavailable" and "not working" in resolution.problem.message
-    assert not resolution.candidates and not resolution.ambiguous
+    [search] = resolution.candidates
+    assert "not working" in search.notes[0] and not resolution.ambiguous
     await ma.stop()
     await music.client.close()
     again = await MusicResolver(music, fetcher).resolve(fx.VIOLET_APPLE_LINK, room=None)
-    assert again.problem.code == "provider_unavailable"
+    assert "cannot be reached" in again.candidates[0].notes[0]
+    nothing = await MusicResolver(music).resolve(fx.VIOLET_APPLE_LINK, room=None)  # no public page either
+    assert nothing.problem.code == "provider_unavailable" and not nothing.candidates
 
 
 async def test_music_open_with_ma_down_is_not_a_false_success(music, ma, link):
@@ -219,7 +223,7 @@ async def test_dropped_play_command_is_uncertain_and_not_repeated(music, ma, lin
 
 async def test_offline_speaker(music, ma, link):
     ma.players[fx.ROOM_PLAYER]["available"] = False
-    couchside = CouchsideAdapter(music, link)
+    couchside = CouchsideAdapter(music, link, speaker_timeout=0.05, poll=0.01)
     result = await couchside.open(OpenRequest("cmd-off", Media("music_track", {"uri": fx.VIOLET["uri"]})))
     assert result.problem.code == "player_unreachable" and "offline" in result.problem.message
     assert not ma.plays
@@ -255,7 +259,7 @@ async def test_music_not_configured(tmp_path, link):
 
     conn = MusicAssistantConnection(tmp_path / "nothing")
     info = await CouchsideAdapter(conn, link).info()
-    assert not info.installed and "not connected" in info.note
+    assert not info.available("music_track").usable and "not connected" in info.note
     resolution = await MusicResolver(conn).resolve(fx.VIOLET_APPLE_LINK, room=None)
     assert resolution.problem.code == "provider_unavailable" and "not connected" in resolution.problem.message
 

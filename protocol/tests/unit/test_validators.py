@@ -6,7 +6,8 @@ from __future__ import annotations
 import pytest
 
 from couchloom_protocol import schemas as S
-from couchloom_protocol.media import is_signed_url, url_problem, validate_ref
+from couchloom_protocol.media import MediaError, is_signed_url, media_key, url_problem, validate_ref
+from couchloom_protocol.ports import Availability, PlayerInfo
 
 
 def test_schema_is_an_interface():
@@ -85,3 +86,38 @@ def test_an_unparsable_url_counts_as_signed():
 )
 def test_optional_ref_fields_stay_absent(media_type, ref):
     assert validate_ref(media_type, ref) == ref
+
+
+def test_a_music_search_is_its_words():
+    assert validate_ref("music_search", {"query": " June Vale Violet Hour "}) == {
+        "query": "June Vale Violet Hour"
+    }
+    assert media_key("music_search", {"query": "June Vale"}) == "June Vale"
+    for query in ("", "   ", None):
+        with pytest.raises(MediaError, match=r"ref\.query must"):
+            validate_ref("music_search", {"query": query})
+
+
+@pytest.mark.parametrize(
+    ("installed", "reachable", "state"),
+    [(False, False, "missing"), (True, False, "unreachable"), (True, True, "ready")],
+)
+def test_availability_of_an_adapter_that_does_not_state_it(installed, reachable, state):
+    info = PlayerInfo("stremio", "Stremio TV", installed, reachable, ("movie",), note="Why")
+    assert info.available().state == state and info.available("movie").note == "Why"
+    assert info.available().usable is (state == "ready")
+
+
+def test_availability_by_media_type_wins():
+    closed, missing = Availability("launchable"), Availability("uncontrollable", "Not connected")
+    info = PlayerInfo(
+        "couchside",
+        "Couchside",
+        True,
+        True,
+        ("music_track", "music_search"),
+        availability=closed,
+        per_type={"music_track": missing},
+    )
+    assert info.available("music_track") is missing and info.available("music_search") is closed
+    assert info.available() is closed
