@@ -312,15 +312,6 @@ jobs:
           fi
           # build.sh prints the bundle's path last.
           echo "bundle=$(tail -n 1 "$RUNNER_TEMP/flatpak-build.log")" >> "$GITHUB_OUTPUT"
-      - name: Sizes (temporary)
-        run: |
-          ls -l "$RUNNER_TEMP/flatpak-out"
-          du -sh "$RUNNER_TEMP/flatpak-work/state" "$RUNNER_TEMP/flatpak-work/repo" || true
-          cd "$RUNNER_TEMP/flatpak-work/build/files" && du -xh --max-depth=4 . | sort -h | tail -60
-          find . -type f -size +8M -printf '%s %p\n' | sort -n | tail -40
-          ls -la resources translations || true
-          # shellcheck disable=SC2016
-          flatpak build "$RUNNER_TEMP/flatpak-work/build" sh -c 'find /app -type f \( -name "*.so" -o -name "*.so.*" \) | while read -r f; do ldd "$f" 2>/dev/null | grep -q "not found" && { echo "MISSING in $f:"; ldd "$f" | grep "not found"; }; done; echo ldd-scan-done' || true
       - name: Integration tests
         uses: shreyasajj/ci/actions/test-level@latest
         env:
