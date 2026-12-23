@@ -63,6 +63,8 @@ class ReceiverConfig:
     tv_app_command: list[str] = field(default_factory=lambda: ["couchloom-cast"])
     tv_app_launch: bool = True
     ask_timeout: float = 120.0  # an unanswered "Ask on TV" expires and leaves playback alone
+    # the same for a phone that wants to mirror: it waits for the answer, and gives up after 35 s
+    mirror_ask_timeout: float = 25.0
     match_timeout: float = 300.0
     pairing_timeout: float = 120.0  # an unanswered T17 is a decline
     offer_lifetime: float = 300.0

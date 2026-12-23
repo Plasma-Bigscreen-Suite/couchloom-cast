@@ -4,7 +4,17 @@ iPhone's session as part of what plays.
 The ``airplay`` connection (``media/``) runs the AirPlay program and reports an ``AirPlayState``.
 Here a session becomes the item that plays, so Stop, the queue, the busy check of updates and the
 rules for another cast treat it like any other: what played before goes to the front of the queue
-and goes on when the phone leaves. A picture also fills the ``mirror`` block, for the T12 surface.
+and goes on when the phone leaves, if the TV's setting says so. A picture also fills the ``mirror``
+block, for the T12 surface.
+
+UxPlay plays by itself: it opens the sound output when the phone's sound arrives, and only its log
+tells. So the sound output (``sound.py``) is taken when a session shows up there, at the same time as
+UxPlay opens its own, and the first moments may be silent. Who may do that:
+
+- PIN and password: someone let the phone in, so it interrupts what plays like a trusted phone;
+- anyone: like a guest. While something plays the phone is disconnected as soon as it is let in,
+  which is before it shows or plays anything, and the TV asks. UxPlay cannot let a phone wait, so
+  after "Allow" the person connects again, within ``ANSWER_SECONDS``.
 """
 
 from __future__ import annotations
@@ -38,6 +48,8 @@ ID = "airplay"
 KEY = "airplay"  # the sender key of every AirPlay item: no paired device owns one
 PIN_SECONDS = 120.0
 TIMEOUT = 20.0
+ANSWER_SECONDS = 120.0  # how long the answer at the TV counts for a phone
+CONNECT_AGAIN = "If you allow it, connect again on the phone."
 DRIFT = 2.0  # seconds the position may differ before clients hear about it
 TITLES = {"screen": "Screen mirroring", "video": "Video from an app", "audio": "AirPlay audio"}
 
@@ -53,6 +65,9 @@ class AirPlay:
         self._session: AirPlaySession | None = None  # what self.item shows
         self._ignored: str | None = None  # a session that was stopped or refused and is going away
         self._apply_later = False
+        # the phone that is connected: None (none), "open", "checking" or "closed" (it is going away)
+        self._gate: str | None = None
+        self._answers: dict[str, tuple[bool, float]] = {}  # phone -> (allowed at the TV, until)
         self._recorded: tuple[str | None, str | None] | None = None
         self._tracks = 0
         self._unsubscribe: Callable[[], None] | None = None
@@ -206,6 +221,10 @@ class AirPlay:
             self.rx._emit("receiver", self.rx._view_receiver)
         if state.pin != (old.pin if old else None):
             self._show_pin(state.pin)
+        if state.session is None and state.device is None:
+            self._gate = None
+        elif self._gate is None:
+            self._gate = self._admit(state)
         self._follow(state.session)
         if state.session is None and self._apply_later:
             self._apply_later = False
@@ -236,6 +255,72 @@ class AirPlay:
         if self.pin is not None and self.pin["expires"] <= now:
             self.close_pin()
 
+    # -- who may interrupt ----------------------------------------------------------------------------
+    def _admit(self, state: AirPlayState) -> str:
+        rx = self.rx
+        name = state.device or (state.session.device if state.session else None) or "AirPlay"
+        if rx.settings["airplay.access"] != "anyone":
+            return "open"
+        allowed, until = self._answers.get(name, (None, 0.0))
+        if until > rx.clock.time():
+            if not allowed:
+                self._disconnect()
+            return "open" if allowed else "closed"
+        if not rx._idle():
+            self._refuse(name, ())
+            return "closed"
+        if rx.sound.output is None:
+            return "open"
+        rx._spawn(self._look(name))
+        return "checking"
+
+    async def _look(self, name: str) -> None:
+        """Nothing that was cast plays; a film started with the remote may."""
+        playing = await self.rx.sound.playing()
+        if self._gate != "checking" or self.state is None:
+            return  # the phone left meanwhile
+        if playing:
+            self._gate = "closed"
+            self._refuse(name, playing)
+        else:
+            self._gate = "open"
+            self._follow(self.state.session)
+
+    def _disconnect(self) -> None:
+        if self.source is not None:
+            self.rx._spawn(self.rx._quiet(self.source.end_session()))
+
+    def _refuse(self, name: str, elsewhere: tuple[str, ...]) -> None:
+        LOG.info("An AirPlay phone has to ask first: something plays")
+        self._disconnect()
+        if not any(r["sender_key"] == KEY for r in self.rx.requests.values()):
+            self.rx._spawn(self._ask(name, elsewhere), loop=True)
+
+    async def _ask(self, name: str, elsewhere: tuple[str, ...]) -> None:
+        rx, ident = self.rx, uuid.uuid4().hex
+        media = {
+            "type": "mirror",
+            "ref": {"mirror_id": ident},
+            "title": "AirPlay",
+            "subtitle": None,
+            "source": "AirPlay",
+            "artwork": None,
+            "duration": None,
+            "live": True,
+        }
+        outcome = await rx.ask_person(
+            {"id": None, "name": name, "role": "guest"},
+            KEY,
+            media,
+            command_id=ident,
+            elsewhere=elsewhere,
+            timeout=rx.config.ask_timeout,
+            note=CONNECT_AGAIN,
+        )
+        now = rx.clock.time()
+        self._answers = {k: v for k, v in self._answers.items() if v[1] > now}
+        self._answers[name] = (outcome == "play_now", now + ANSWER_SECONDS)
+
     # -- the session ----------------------------------------------------------------------------------
     def _follow(self, session: AirPlaySession | None) -> None:
         if session is None:
@@ -243,7 +328,7 @@ class AirPlay:
             if self.item is not None:
                 self._finish()
             return
-        if session.session_id == self._ignored:
+        if session.session_id == self._ignored or self._gate in ("checking", "closed"):
             return
         picture = session.kind != "audio"
         other = self.rx.mirror
@@ -316,6 +401,7 @@ class AirPlay:
         rx.store.insert_command(command_id, digest(command_id), KEY, cmd, now)
         LOG.info("AirPlay session %s plays (%s)", session.session_id, session.kind)
         self.item, self._session, self._recorded, self._tracks = item, None, None, 0
+        rx._spawn(rx.sound.take("cast"))
         if media_type == "mirror":
             rx.mirror = {
                 "mirror_id": session.session_id,
@@ -403,7 +489,7 @@ class AirPlay:
             self.rx._close_surface("mirror", mirror["mirror_id"], restore_focus=restore_focus)
 
     def _finish(self, *, restore_focus: bool = True) -> None:
-        """The phone left: what it interrupted goes on."""
+        """The phone left: what it interrupted goes on, or stays paused (``cast.after``)."""
         current = self.item
         self._forget(restore_focus=restore_focus)
         if current is not None and self.rx.now is current:

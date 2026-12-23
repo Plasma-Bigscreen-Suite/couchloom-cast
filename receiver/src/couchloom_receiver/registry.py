@@ -16,6 +16,7 @@ from couchloom_protocol.ports import (
     Resolver,
     RoomControl,
     SafeFetcher,
+    SoundOutput,
     StatePublisher,
     TransferStore,
 )
@@ -41,6 +42,7 @@ class Registry:
         # The room name (str or callable returning str); the receiver fills it in from tv.name.
         self.tv_name: str | Callable[[], str] | None = None
         self.surface_coordinator: Any = None  # optional SurfaceCoordinator (focus guard and restore)
+        self.sound_output: SoundOutput | None = None
 
     def add_player(self, adapter: PlayerAdapter) -> None:
         self.players[adapter.id] = adapter
@@ -72,6 +74,9 @@ class Registry:
 
     def set_surface_coordinator(self, coordinator: Any) -> None:
         self.surface_coordinator = coordinator
+
+    def set_sound_output(self, output: SoundOutput) -> None:
+        self.sound_output = output
 
     def set_fetcher(self, fetcher: SafeFetcher) -> None:
         self.fetcher = fetcher

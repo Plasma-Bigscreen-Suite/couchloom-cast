@@ -327,6 +327,7 @@ class UxPlayConnection:
             pin=self.output.pin,
             session=self._session,
             health=self.health,
+            device=self.output.device,
         )
 
     def airplay_log(self) -> dict[str, Any]:
