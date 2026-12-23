@@ -37,7 +37,7 @@ from couchloom_protocol.ports import (
 )
 
 from ..base import AdapterBase, fail, problem, refuse
-from ..bridge import BridgeError, BridgeLink, request_id
+from ..bridge import AppWatch, BridgeError, BridgeLink, request_id
 
 VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}")
 PLAYLIST_ID = re.compile(r"[A-Za-z0-9_-]{10,128}")
@@ -82,6 +82,8 @@ def _bridge_failure(exc: BridgeError, label: str) -> OpenResult:
         return fail("player_unreachable", f"{label} did not become ready", "choose_player")
     if exc.code == "content_not_found":
         return fail("no_match", f"{label} could not find this title", "manual_search")
+    if exc.code in ("navigation_failed", "superseded", "busy"):
+        return fail("not_ready", f"{label} was busy and did not show it; try again", "retry")
     return fail("unsupported", f"{label} cannot open this", "choose_player")
 
 
@@ -93,6 +95,7 @@ class _Bridged(AdapterBase):
     def __init__(self, bridge: BridgeLink):
         super().__init__()
         self.bridge = bridge
+        self.watch = AppWatch(bridge, self.app, self.name)
         self._last: PlaybackState | None = None
         self._changed = asyncio.Event()
         bridge.subscribe(self._snapshot)
@@ -108,22 +111,25 @@ class _Bridged(AdapterBase):
         return self.bridge.app(self.app)
 
     async def info(self) -> PlayerInfo:
-        entry = await self.bridge.fresh_app(self.app)
-        if entry is None:
-            note = self.bridge.last_error or "The Bigscreen Bridge is not running"
-            return PlayerInfo(self.id, self.name, False, False, self.media_types, note=note)
-        installed = bool(entry.get("installed"))
-        types = entry.get("content_types") or []
-        hooked = any(t in types for t in self.kinds)
-        note = None
-        if not installed:
-            note = f"{self.name} is not installed on this TV"
-        elif not hooked:
-            note = (
-                f"{self.name} is installed, but the bridge has no verified control hook for it "
-                f"(install the bigscreen-bridge build and enable {self.app}_control)"
-            )
-        return PlayerInfo(self.id, self.name, installed, installed and hooked, self.media_types, note=note)
+        found = await self.watch.check(self.kinds)
+        # Without the bridge nothing is known about the app: ``installed`` stays false as before,
+        # and ``availability`` tells the difference.
+        installed = self.watch.known and found.state != "missing"
+        return PlayerInfo(
+            self.id,
+            self.name,
+            installed,
+            found.usable,
+            self.media_types,
+            note=found.note,
+            availability=found,
+        )
+
+    async def _refusal(self) -> OpenResult | None:
+        found = await self.watch.check(self.kinds)
+        if found.usable:
+            return None
+        return fail(found.code, found.note or f"{self.name} cannot open this", "choose_player")
 
     async def focus(self) -> ControlResult:
         try:
@@ -172,9 +178,10 @@ class _Bridged(AdapterBase):
 
 
 class _Expect:
-    def __init__(self, request: OpenRequest, key: str, live: bool):
+    def __init__(self, request: OpenRequest, key: str, live: bool, playlist: bool = False):
         self.request = request
         self.key = key
+        self.playlist = playlist
         self.live = live
         self.done = False
         self.problem: Problem | None = None
@@ -219,19 +226,12 @@ class VacuumTubeAdapter(_Bridged):
             return fail("unsupported", "VacuumTube plays YouTube videos and playlists only", "choose_player")
         if not valid:
             return fail("invalid_url", "This is not a valid YouTube id")
-        info = await self.info()
-        if not info.installed:
-            return fail("player_missing", info.note or "VacuumTube is not installed", "choose_player")
-        if not info.reachable:
-            return fail("player_unreachable", info.note or "VacuumTube cannot be controlled", "choose_player")
+        refusal = await self._refusal()
+        if refusal is not None:
+            return refusal
         try:
-            result = await self.bridge.ws_request(
-                "open",
-                rid=request_id(request.command_id, "open"),
-                timeout=60,
-                app=self.app,
-                content_type=kind,
-                content_id=value,
+            result = await self.bridge.open_app(
+                self.app, kind, value, rid=request_id(request.command_id, "open")
             )
         except BridgeError as exc:
             return _bridge_failure(exc, self.name)
@@ -241,13 +241,12 @@ class VacuumTubeAdapter(_Bridged):
                 False, "failed", uncertain=True, problem=problem("timeout", "VacuumTube did not confirm")
             )
         live = media.live or media.type == "youtube_live"
-        key = value if kind == "video" else None
-        self.expect = _Expect(request, key or "", live)
+        self.expect = _Expect(request, value, live, playlist=kind == "playlist")
         if kind == "video":
             self.spawn(self._follow(self.expect))
-        else:
-            self.expect.done = True
-        return OpenResult(True, "opening", item_key=key)
+            return OpenResult(True, "opening", item_key=value, shown="item")
+        self.expect.done = True
+        return OpenResult(True, "ready", item_key=value, shown="item")  # the playlist's page was observed
 
     async def _follow(self, expect: _Expect) -> None:
         """Seek to the link's start time once the right video is really loaded, or not at all."""
@@ -314,12 +313,12 @@ class VacuumTubeAdapter(_Bridged):
         if not entry or not entry.get("control_available"):
             return None
         media = entry.get("media") or {}
-        video = media.get("video_id")
+        video = self._key(media)
         expect = self.expect
         mine = expect is not None and expect.key == video
         status = STATES.get(media.get("state"))
         if status is None:
-            if not video:
+            if not video or (mine and expect.playlist):
                 return None
             status = "ended" if media.get("state") == "idle" else "opening"
         live = bool(mine and (expect.live or expect.detected_live))
@@ -349,6 +348,14 @@ class VacuumTubeAdapter(_Bridged):
             problem=expect.problem if mine else None,
         )
 
+    def _key(self, media: dict[str, Any]) -> str | None:
+        """What is on screen, by the id it was asked for: a playlist we opened stays that playlist
+        while its videos change."""
+        expect = self.expect
+        if expect is not None and expect.playlist and media.get("playlist_id") == expect.key:
+            return expect.key
+        return media.get("video_id")
+
     async def control(
         self, action: str, value: float | bool | str | None, item_key: str | None
     ) -> ControlResult:
@@ -357,7 +364,7 @@ class VacuumTubeAdapter(_Bridged):
         caps = list(entry.get("capabilities") or [])
         state = self._state_now()
         live = bool(state and state.live)
-        if item_key is not None and item_key != media.get("video_id"):
+        if item_key is not None and item_key != self._key(media):
             return refuse("wrong_item", "Something else is playing now")
         if action in ("volume_set", "volume_up", "volume_down", "mute", "unmute"):
             if "volume_set" not in caps:
@@ -409,19 +416,12 @@ class StremioAdapter(_Bridged):
             return fail("unsupported", "Stremio TV opens films, series and episodes", "choose_player")
         if not valid:
             return fail("invalid_url", "This is not a valid Stremio id")
-        info = await self.info()
-        if not info.installed:
-            return fail("player_missing", info.note or "Stremio TV is not installed", "choose_player")
-        if not info.reachable:
-            return fail("player_unreachable", info.note or "Stremio TV cannot be controlled", "choose_player")
+        refusal = await self._refusal()
+        if refusal is not None:
+            return refusal
         try:
-            result = await self.bridge.ws_request(
-                "open",
-                rid=request_id(request.command_id, "open"),
-                timeout=60,
-                app=self.app,
-                content_type=media.type,
-                content_id=content,
+            result = await self.bridge.open_app(
+                self.app, media.type, content, rid=request_id(request.command_id, "open")
             )
         except BridgeError as exc:
             return _bridge_failure(exc, self.name)
@@ -431,7 +431,7 @@ class StremioAdapter(_Bridged):
             )
         self.opened = key
         # "Ready in Stremio TV": details shown, a person chooses the source. Not playing.
-        return OpenResult(True, "ready", item_key=key)
+        return OpenResult(True, "ready", item_key=key, shown="item")
 
     def _state_now(self) -> PlaybackState | None:
         entry = self.entry()

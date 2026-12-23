@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import pytest
-from adapters_stubs import FakeMAClient, FakeMusic, StubBridge, ma_down, not_sent, until
+from adapters_stubs import FakeMAClient, FakeMusic, StubBridge, ma_down, not_sent, sent
+from couchloom_media.music_assistant import MAError
 from couchloom_protocol.ports import Media, OpenRequest
 
 from couchloom_adapters.players.couchside import CouchsideAdapter, _current_uri, _state_of
@@ -40,6 +41,11 @@ class Speaker:
         self.player = {**self.player, "playback_state": "playing", "volume_level": 42, "volume_muted": False}
 
 
+def couchside_entry(**extra):
+    kinds = ["couchside_now_playing", "couchside_search"]
+    return {"id": "couchside", "installed": True, "running": False, "content_types": kinds, **extra}
+
+
 def track(command_id="cmd-1", uri=TRACK, kind="music_track", room=None):
     return OpenRequest(command_id, Media(kind, {"uri": uri}), room=room)
 
@@ -69,16 +75,33 @@ def test_the_speaker_is_the_rooms_mapping_or_this_tvs_sendspin_player():
 
 async def test_info_when_music_assistant_or_couchside_is_missing():
     music = FakeMusic(configured=False)
-    assert not (await CouchsideAdapter(music, None).info()).installed
-    music = FakeMusic()
+    nothing = await CouchsideAdapter(music, None).info()
+    assert not nothing.installed and nothing.available("music_track").code == "provider_unavailable"
+    assert (
+        await CouchsideAdapter(FakeMusic(), None).info()
+    ).note == "No Music Assistant speaker is set for this TV"
+    music = FakeMusic(rooms={"": ROOM})
     music.error = ma_down()
     info = await CouchsideAdapter(music, None).info()
     assert info.installed and not info.reachable and "cannot be reached" in info.note
     music.error = None
     info = await CouchsideAdapter(music, None).info()
     assert info.reachable and "Couchside is not installed" in info.note
-    bridge = StubBridge([{"id": "couchside", "installed": True}])
-    assert (await CouchsideAdapter(music, bridge).info()).note is None
+    bridge = StubBridge([couchside_entry()])
+    info = await CouchsideAdapter(music, bridge).info()
+    assert info.note is None and info.available("music_track").state == "launchable"
+    bridge.push([couchside_entry(content_types=[])])
+    info = await CouchsideAdapter(music, bridge).info()
+    assert info.available("music_track").state == "ready" and "cannot be shown now" in info.note
+    assert info.available("music_search").state == "uncontrollable"
+    music.error = MAError("sign_in_required", "Music Assistant refused the token")
+    refused = (await CouchsideAdapter(music, bridge).info()).available("music_track")
+    assert refused.state == "uncontrollable" and refused.code == "provider_unavailable"
+    music.error, music.configured = None, False
+    bridge.push([couchside_entry(running=True)])
+    info = await CouchsideAdapter(music, bridge).info()  # a search needs only Couchside itself
+    assert info.reachable and info.available("music_search").state == "ready"
+    assert info.available("music_track").note == "Music Assistant is not connected on this TV"
 
 
 async def test_open_refuses_non_music_and_rooms_without_a_speaker():
@@ -150,17 +173,25 @@ async def test_an_album_is_confirmed_by_its_album_uri_or_a_new_current_item():
         speaker.plays("apple_music://track/2", album=ALBUM)
 
     client.handlers["player_queues/play_media"] = start
-    bridge = StubBridge()
-    bridge.replies["open"] = not_sent("not_found")  # Couchside missing: the music still plays
+    bridge = StubBridge([couchside_entry()])
+    bridge.replies["open"] = not_sent("launch_failed")
     adapter = CouchsideAdapter(music, bridge, confirm_timeout=2)
     result = await adapter.open(track("c1", uri=ALBUM, kind="music_album"))
     assert result.ok and result.status == "playing" and result.item_key == ALBUM
-    await until(lambda: bridge.requests)
-    [(command, arguments)] = bridge.requests
-    assert (
-        command == "open" and arguments["app"] == "couchside" and arguments["content_type"] == "now_playing"
-    )
-    await until(lambda: not adapter._tasks)
+    assert result.show_next and not bridge.requests  # the receiver opens the screen, and says how it went
+    failed = await adapter.show()
+    assert failed.problem.code == "player_unreachable" and "could not be opened" in failed.problem.message
+    bridge.replies["open"] = sent()
+    assert (await adapter.show()).problem.code == "timeout"
+    bridge.replies["open"] = {"view": {"type": "now_playing", "id": ""}}
+    assert (await adapter.show()).ok
+    assert {(c, a["app"], a["content_type"]) for c, a in bridge.requests} == {
+        ("open", "couchside", "now_playing")
+    }
+    assert len({a["rid"] for _, a in bridge.requests}) == 3  # the bridge caches by request id
+    assert [n for n, _ in client.commands].count("player_queues/play_media") == 1
+    bridge.push([])  # the bridge knows no Couchside: no screen to open, nothing to report
+    assert not (await adapter.open(track("c1b", uri=ALBUM, kind="music_album"))).show_next
 
     speaker.plays("apple_music://track/0", album="apple_music://album/old")
     client.handlers["player_queues/play_media"] = lambda **_: speaker.plays("ytmusic://track/9")
@@ -253,3 +284,95 @@ async def test_the_client_is_subscribed_once(subscribed_twice):
     if subscribed_twice:
         await adapter._client()
     assert client.listeners == [adapter._event]
+
+
+def search_for(query, command_id="s1"):
+    return OpenRequest(command_id, Media("music_search", {"query": query}))
+
+
+async def test_a_search_is_shown_and_plays_nothing():
+    client = FakeMAClient()
+    bridge = StubBridge([couchside_entry()])
+    adapter = CouchsideAdapter(FakeMusic(client, configured=False), bridge)
+    bridge.replies["open"] = {"view": {"type": "search", "id": "June Vale"}}
+    result = await adapter.open(search_for("June Vale"))
+    assert (result.ok, result.status, result.shown, result.item_key) == (True, "ready", "search", "June Vale")
+    [(_, arguments)] = bridge.requests
+    assert (arguments["content_type"], arguments["content_id"]) == ("search", "June Vale")
+    state = await adapter.state()
+    assert state.status == "ready" and state.item_key == "June Vale" and not client.commands
+
+
+@pytest.mark.parametrize(
+    ("reply", "code"),
+    [
+        (not_sent("search_failed"), "provider_unavailable"),
+        (not_sent("not_ready"), "provider_unavailable"),
+        (not_sent("superseded"), "not_ready"),
+        (not_sent("launch_failed"), "player_unreachable"),
+    ],
+)
+async def test_a_search_that_fails_says_why(reply, code):
+    bridge = StubBridge([couchside_entry()])
+    bridge.replies["open"] = reply
+    result = await CouchsideAdapter(FakeMusic(), bridge).open(search_for("June Vale"))
+    assert not result.ok and not result.uncertain and result.problem.code == code
+
+
+async def test_a_search_needs_words_and_couchside():
+    adapter = CouchsideAdapter(FakeMusic(), None)
+    assert (await adapter.open(search_for(" "))).problem.code == "invalid_url"
+    assert (await adapter.open(search_for("June Vale", "s2"))).problem.code == "player_missing"
+    assert (await adapter.show()).problem.code == "player_missing"
+
+
+@pytest.mark.parametrize("reply", [sent(), {"view": {"type": "home"}}, "done"])
+async def test_an_unanswered_search_is_confirmed_by_what_couchside_shows(reply):
+    bridge = StubBridge([couchside_entry()])
+    bridge.replies["open"] = reply
+    adapter = CouchsideAdapter(FakeMusic(), bridge)
+    assert (await adapter.open(search_for("June Vale"))).uncertain
+    assert await adapter.state() is None
+    bridge.push([couchside_entry(view={"type": "search", "id": "Someone Else"})])
+    assert await adapter.state() is None
+    bridge.push([couchside_entry(view={"type": "search", "id": "June Vale"})])
+    assert (await adapter.state()).status == "ready"
+
+
+async def test_the_speaker_a_video_app_held_back_returns_before_the_music_starts():
+    speaker = Speaker(available=False)
+    asked = []
+
+    def get(**_):
+        asked.append(1)
+        if len(asked) > 2:
+            speaker.player["available"] = True
+        return dict(speaker.player)
+
+    client = FakeMAClient(
+        {
+            **speaker.handlers(),
+            "players/get": get,
+            "player_queues/play_media": lambda **_: speaker.plays(TRACK),
+        }
+    )
+    bridge = StubBridge([couchside_entry()], sendspin=ROOM)
+    adapter = CouchsideAdapter(FakeMusic(client, rooms={"": ROOM}), bridge, confirm_timeout=2, poll=0.01)
+    result = await adapter.open(track("c1"))
+    assert result.status == "playing" and result.shown == "now_playing" and not result.show_next
+    assert [n for n, _ in client.commands].count("player_queues/play_media") == 1
+    assert len(bridge.requests) == 1
+
+
+@pytest.mark.parametrize("shows", [True, False])
+async def test_a_speaker_that_stays_away_is_offline_and_nothing_was_played(shows):
+    speaker = Speaker(available=False)
+    client = FakeMAClient(speaker.handlers())
+    bridge = StubBridge([couchside_entry()], sendspin=ROOM)
+    if not shows:
+        bridge.replies["open"] = not_sent("launch_failed")
+    music = FakeMusic(client, rooms={"": ROOM})
+    adapter = CouchsideAdapter(music, bridge, speaker_timeout=0.03, poll=0.01)
+    result = await adapter.open(track("c1"))
+    assert result.problem.code == "player_unreachable" and "is offline" in result.problem.message
+    assert "player_queues/play_media" not in [n for n, _ in client.commands]

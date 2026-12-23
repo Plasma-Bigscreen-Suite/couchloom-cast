@@ -1309,6 +1309,10 @@ class Receiver:
             validate_media(wire)
             players, notes = await self.players_for(media.type, list(candidate.player_ids))
             block = self._blocked(players)
+            if block is not None and media.type == "music_search" and candidate.notes:
+                block = Problem(
+                    "provider_unavailable", f"{candidate.notes[0]}. {block.message}", block.alternatives
+                )
             if media.type == "music_search" and block is not None and len(found) > 1:
                 continue  # a search that cannot be shown is no answer when there are real matches
             kept.append(candidate)
@@ -1427,8 +1431,8 @@ class Receiver:
             verb = "Playing" if status == "playing" else "Paused"
             detail = {"code": status, "message": f"{verb} in {name}", "phase": "playing"}
         else:
-            message = f"{name} accepted this and has not started it yet"
-            detail = {"code": "opening_app", "message": message, "phase": "opening_app"}
+            phase = "shown" if shown else "opening_app"
+            detail = {"code": "opening_app", "message": f"{name} is loading this", "phase": phase}
         if cmd.get("saved") is False:
             detail.update(code="not_saved", message="Used once; this phone may not change defaults")
         detail["player"] = item["player"]["id"]

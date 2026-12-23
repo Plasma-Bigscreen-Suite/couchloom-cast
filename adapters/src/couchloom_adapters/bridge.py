@@ -25,15 +25,20 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import logging
 import os
 import stat
+import time
 import uuid
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import aiohttp
+from couchloom_protocol.ports import Availability
 from couchloom_protocol.sandbox import host_config_home
+
+log = logging.getLogger("couchloom_adapters")
 
 CONTROL_NAME = "org.bigscreen.Bridge"
 CONTROL_PATH = "/org/bigscreen/Bridge"
@@ -59,8 +64,15 @@ NOT_SENT = frozenset(
         "resume_unavailable",
         "not_playing",
         "busy",
+        # the app answered that it did not do it (couchside docs/integration.md)
+        "search_failed",
+        "superseded",
+        "navigation_failed",
     )
 )
+# An ``open`` may start the app (25 s), wait for its hook (20 s) and for its answer (25 s).
+OPEN_TIMEOUT = 75.0
+STARTING = 20.0  # an app that just started answers its hook within this time
 
 
 class BridgeError(Exception):
@@ -97,6 +109,56 @@ def load_bridge_config(path: Path) -> dict[str, Any]:
 def request_id(command_id: str, suffix: str) -> str:
     """A stable bridge request id (≤128 chars) for one step of one cast."""
     return f"cast-{uuid.uuid5(uuid.NAMESPACE_URL, command_id)}-{suffix}"[:128]
+
+
+class AppWatch:
+    """How usable one app is, from the bridge's snapshot (``Availability``).
+
+    Closed is not broken: the bridge starts an installed app whose control hook it knows. A running
+    app whose hook is silent is still starting at first, and unreachable after ``STARTING`` seconds.
+    An app without the hook can be started and focused but not told what to show, so it is
+    ``uncontrollable`` and never chosen silently."""
+
+    def __init__(self, bridge: Any, app: str, name: str, *, clock: Callable[[], float] = time.monotonic):
+        self.bridge = bridge
+        self.app = app
+        self.name = name
+        self.clock = clock
+        self.known = False  # the bridge answered: what it says about the app can be believed
+        self._silent_since: float | None = None
+
+    async def check(self, kinds: tuple[str, ...]) -> Availability:
+        entry = await self.bridge.fresh_app(self.app)
+        self.known = entry is not None
+        if entry is None and self.bridge.last_error is None and self.bridge.snapshot is not None:
+            note = f"This TV's Bigscreen Bridge does not know {self.name}"
+            return Availability("missing", note, "player_missing")
+        if entry is None:
+            return Availability(
+                "unreachable", self.bridge.last_error or "The Bigscreen Bridge is not running"
+            )
+        silent = bool(entry.get("running")) and entry.get("control_available") is False
+        if not silent:
+            self._silent_since = None
+        elif self._silent_since is None:
+            self._silent_since = self.clock()
+        if not entry.get("installed"):
+            return Availability("missing", f"{self.name} is not installed on this TV", "player_missing")
+        if not any(kind in (entry.get("content_types") or []) for kind in kinds):
+            return Availability(
+                "uncontrollable",
+                f"{self.name} is installed but cannot be controlled: the bridge has no verified control "
+                f"hook for it (install the bigscreen-bridge build and enable {self.app}_control)",
+            )
+        if (self.bridge.snapshot or {}).get("available") is False:
+            return Availability("unreachable", "The TV's window manager is not answering")
+        if not entry.get("running"):
+            return Availability("launchable")
+        if self._silent_since is None:
+            return Availability("ready")
+        if self.clock() - self._silent_since < STARTING:
+            return Availability("launchable")
+        return Availability("unreachable", f"{self.name} is open but does not answer")
 
 
 class BridgeLink:
@@ -227,6 +289,25 @@ class BridgeLink:
         error = frame.get("error") or {}
         code = str(error.get("code") or "internal")
         raise BridgeError(code, str(error.get("message") or "Bridge error"), sent=code not in NOT_SENT)
+
+    async def open_app(self, app: str, content_type: str, content_id: Any, *, rid: str) -> Any:
+        """One ``open``, logged by app and kind only."""
+        started = time.monotonic()
+        outcome = "done"
+        try:
+            return await self.ws_request(
+                "open",
+                rid=rid,
+                timeout=OPEN_TIMEOUT,
+                app=app,
+                content_type=content_type,
+                content_id=content_id,
+            )
+        except BridgeError as exc:
+            outcome = exc.code
+            raise
+        finally:
+            log.info("Bridge open %s %s: %s, %.1f s", app, content_type, outcome, time.monotonic() - started)
 
     # -- local Control interface ----------------------------------------------------------------
     async def _control_call(self, payload: str) -> str | None:

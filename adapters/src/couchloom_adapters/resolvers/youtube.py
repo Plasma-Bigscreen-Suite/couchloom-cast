@@ -2,8 +2,9 @@
 
 Accepted: ``youtube.com``/``www.``/``m.``, ``youtube-nocookie.com`` and ``youtu.be``; paths
 ``/watch?v=``, ``/shorts/<id>``, ``/live/<id>``, ``/embed/<id>``, ``/v/<id>``, ``/e/<id>``,
-``/playlist?list=``; ``list`` and ``index`` keep the playlist context; ``t``/``start`` (query or
-fragment) in seconds (``734``, ``734s``) or ``1h2m3s`` form. ``/live/`` links are live: no start
+``/playlist?list=``; ``list`` and ``index`` keep the playlist context (a private list such as Watch
+later, ``list=WL``, is left out and the video still opens); ``t``/``start``/``time_continue`` (query or
+fragment) in seconds (``734``, ``734s``), ``1h2m3s`` or ``12:14`` form. ``/live/`` links are live: no start
 time is ever applied to them. IDs follow the bridge's rules (video 11 chars, playlist 10–128).
 """
 
@@ -26,6 +27,7 @@ HOSTS = (
     "youtu.be",
     "www.youtu.be",
 )
+_CLOCK = re.compile(r"(?:\d{1,3}:)?\d{1,3}:\d{2}")
 _TIME = re.compile(r"(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s?)?")
 
 
@@ -35,6 +37,8 @@ def parse_time(value: str | None) -> float | None:
     value = value.strip().lower()
     if value.isdigit():
         return float(int(value))
+    if _CLOCK.fullmatch(value):
+        return float(sum(int(part) * 60**i for i, part in enumerate(reversed(value.split(":")))))
     match = _TIME.fullmatch(value)
     if not match or not any(match.groups()):
         return None
@@ -90,10 +94,16 @@ def parse(url: str) -> YouTubeLink | None:
     if video is not None and not VIDEO_ID.fullmatch(video):
         raise ValueError("This YouTube video id is not valid")
     if playlist is not None and not PLAYLIST_ID.fullmatch(playlist):
+        if video is not None:
+            playlist = None
+        elif playlist in ("WL", "LL", "LM"):
+            raise ValueError("This YouTube list is private to its account; send a video or another playlist")
+    if playlist is not None and not PLAYLIST_ID.fullmatch(playlist):
         raise ValueError("This YouTube playlist id is not valid")
     if video is None and playlist is None:
         raise ValueError("This YouTube address does not name a video or playlist")
-    start = parse_time(query.get("t") or query.get("start") or fragment.get("t"))
+    times = [found.get(key) for found in (query, fragment) for key in ("t", "start", "time_continue")]
+    start = next((seconds for seconds in map(parse_time, times) if seconds is not None), None)
     index = query.get("index")
     return YouTubeLink(video, playlist, start, live, int(index) if index and index.isdigit() else None, short)
 
@@ -110,6 +120,12 @@ class YouTubeResolver:
             return parse(url) is not None
         except ValueError:
             return True
+
+    def label(self, url: str) -> str:
+        link = parse(url)
+        if link is None or not link.video_id:
+            return "YouTube playlist"
+        return "YouTube live" if link.live else "YouTube short" if link.short else "YouTube video"
 
     async def _title(self, watch_url: str) -> tuple[str | None, str | None]:
         if self.fetcher is None:

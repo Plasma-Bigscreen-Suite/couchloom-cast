@@ -92,6 +92,11 @@ class StubBridge:
         self.requests.append((command, arguments))
         return self._reply(command)
 
+    async def open_app(self, app, content_type, content_id, *, rid):
+        return await self.ws_request(
+            "open", rid=rid, app=app, content_type=content_type, content_id=content_id
+        )
+
 
 def sent(code: str = "timeout") -> BridgeError:
     return BridgeError(code, "The bridge did not answer in time", sent=True)

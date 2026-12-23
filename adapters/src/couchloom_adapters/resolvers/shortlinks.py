@@ -1,5 +1,5 @@
-"""Short share links (``spotify.link``, ``spotify.app.link``, ``boxd.it``, Deezer's) → the page
-they lead to, then handled like that page's own link.
+"""Short share links (``spotify.link``, ``spotify.app.link``, ``imdb.to``, ``boxd.it``, Deezer's) → the
+page they lead to, then handled like that page's own link.
 
 The redirect is followed only through the receiver's ``SafeFetcher``: public addresses only,
 every hop checked again, at most its redirect limit, no cookies. When the last hop is still a
@@ -24,6 +24,7 @@ from .page import parse_page
 HOSTS = (
     "spotify.link",
     "spotify.app.link",
+    "imdb.to",
     "boxd.it",
     "link.deezer.com",
     "deezer.page.link",
@@ -52,6 +53,9 @@ class ShortLinkResolver:
 
     def claims(self, url: str) -> bool:
         return is_short(url)
+
+    def label(self, url: str) -> str:
+        return "short link"
 
     async def target(self, url: str) -> str | Problem:
         result = await fetch_head(self.fetcher, url, max_bytes=262144)
