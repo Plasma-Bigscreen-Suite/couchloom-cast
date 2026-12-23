@@ -7,28 +7,32 @@ candidates (no mDNS names, as the Android library does not hide them) and ends w
 ``candidate: null``. The picture is a canvas stream; it starts landscape and turns portrait
 mid-stream, as a phone does when it is rotated.
 
-The receiver's real mirror sink (``MpvY4MSink``) feeds a stand-in ``mpv`` first on its PATH that
-records each Y4M stream it is given: the size in its header and how many whole frames arrived.
+The receiver's real window (``MpvWindow``) feeds a stand-in ``mpv`` first on its PATH that records
+the pictures it is given (``tests/e2e/harness/screen.py``).
 """
 
 import asyncio
-import contextlib
 import json
 import uuid
 from pathlib import Path
 from typing import Any
 
 import pytest
+from harness import screen
 
 PAGE = """<!doctype html><meta charset=utf-8><body><script>
-let pc, canvas, tick = 0;
+let pc, canvas, tick = 0, paused = false, calls = 0;
 function paint() {
+  // A still phone screen: the same picture once a second, as the app repeats it.
+  if (paused) { if (++calls % 30 === 0) redraw(); return; }
+  tick++; redraw();
+}
+function redraw() {
   const g = canvas.getContext('2d');
   g.fillStyle = `hsl(${(tick * 9) % 360}, 70%, 45%)`;
   g.fillRect(0, 0, canvas.width, canvas.height);
   g.fillStyle = '#fff';
   g.fillRect((tick * 7) % (canvas.width - 60), (tick * 5) % (canvas.height - 60), 60, 60);
-  tick++;
 }
 window.startMirror = async ({width, height, codec}) => {
   canvas = document.createElement('canvas');
@@ -73,6 +77,7 @@ window.onSignal = async (m) => {
   } catch (e) { note('signal failed: ' + e); }
 };
 window.turn = (width, height) => { canvas.width = width; canvas.height = height; paint(); };
+window.pause = (still) => { paused = still; };
 window.sentSize = async () => {
   const stats = await pc.getStats();
   for (const s of stats.values()) {
@@ -85,54 +90,14 @@ window.sentSize = async () => {
 };
 </script>"""
 
-# The receiver's mpv: Y4M streams are recorded; anything else is the harness's usual stand-in.
-Y4M_MPV = """
-import json, os, sys
-if "--demuxer-lavf-format=yuv4mpegpipe" not in sys.argv:
-    exec(compile(ORIGINAL, "mpv", "exec"), {"__name__": "__main__"})
-    raise SystemExit
-import time
-name = "%d-%d.json" % (os.getpid(), time.time_ns())
-out = os.path.join(os.environ["COUCHLOOM_Y4M_OUT"], name)
-stdin = sys.stdin.buffer
-header = stdin.readline().decode().strip()
-fields = {f[0]: f[1:] for f in header.split()[1:]}
-width, height = int(fields["W"]), int(fields["H"])
-size = width * height * 3 // 2
-record = {"argv": sys.argv[1:], "header": header, "width": width, "height": height, "frames": 0}
-def save():
-    with open(out + ".tmp", "w") as f:
-        json.dump(record, f)
-    os.replace(out + ".tmp", out)
-save()
-while stdin.readline() == b"FRAME\\n":
-    if len(stdin.read(size)) < size:
-        break
-    record["frames"] += 1
-    if record["frames"] == 1 or record["frames"] % 10 == 0:
-        save()
-save()
-"""
-
 
 @pytest.fixture(autouse=True)
-def y4m_out(tmp_path, monkeypatch):
-    import harness.world as world_module
-
-    original = world_module.fake_mpv_source()
-    monkeypatch.setattr(world_module, "fake_mpv_source", lambda: f"ORIGINAL = {original!r}\n{Y4M_MPV}")
-    out = tmp_path / "y4m"
-    out.mkdir()
-    monkeypatch.setenv("COUCHLOOM_Y4M_OUT", str(out))
-    return out
+def tv_screen(tmp_path, monkeypatch):
+    return screen.install(monkeypatch, tmp_path)
 
 
-def streams(folder: Path) -> list[dict[str, Any]]:
-    found = []
-    for path in sorted(folder.glob("*.json"), key=lambda p: int(p.stem.split("-")[1])):
-        with contextlib.suppress(ValueError, OSError):
-            found.append(json.loads(path.read_text()))
-    return found
+def wide(folder: Path, frames: int) -> bool:
+    return any(p["frames"] >= frames and p["width"] > p["height"] for p in screen.pictures(folder))
 
 
 class Phone:
@@ -217,7 +182,7 @@ async def start_phone(world, browser) -> Phone:
 
 
 @pytest.mark.parametrize("codec", ["vp8", "h264"])
-async def test_landscape_phone_screen_reaches_the_tv_and_follows_rotation(world, browser, y4m_out, codec):
+async def test_landscape_phone_screen_reaches_the_tv_and_follows_rotation(world, browser, tv_screen, codec):
     phone = await start_phone(world, browser)
     try:
         started = await phone.client.post("/mirror", {"command_id": str(uuid.uuid4())})
@@ -229,12 +194,11 @@ async def test_landscape_phone_screen_reaches_the_tv_and_follows_rotation(world,
             pytest.skip(f"this Chromium cannot send {codec}")
         # Landscape first: whole frames reach the screen at the phone's landscape size.
         try:
-            await until(
-                lambda: any(s["frames"] >= 15 and s["width"] > s["height"] for s in streams(y4m_out)), 20
-            )
+            await until(lambda: wide(tv_screen, 15), 20)
         except TimeoutError:
             raise AssertionError(
-                f"no landscape picture; notes={phone.notes} errors={phone.errors} streams={streams(y4m_out)}"
+                f"no landscape picture; notes={phone.notes} errors={phone.errors}"
+                f" shown={screen.pictures(tv_screen)}"
                 f"\n--- castd log ---\n{world.log()[-6000:]}"
             ) from None
         live = await until(
@@ -244,23 +208,19 @@ async def test_landscape_phone_screen_reaches_the_tv_and_follows_rotation(world,
         assert next(s for s in phone.sent if "sdp" in s)["sdp"]["type"] == "offer"
         assert {"candidate": None} in phone.sent
         assert len([m for m in phone.received if "sdp" in m]) == 1
-        # The phone turns portrait mid-stream: a new stream at the portrait size, never stretched.
+        # The phone turns portrait mid-stream: the same window, the portrait size, never stretched.
         await phone.page.evaluate("() => turn(720, 1280)")
         try:
-            await until(
-                lambda: any(s["frames"] >= 15 and s["height"] > s["width"] for s in streams(y4m_out)), 20
-            )
+            await until(lambda: screen.pictures(tv_screen)[-1]["height"] > 720, 20)
         except TimeoutError:
-            raise AssertionError(f"no portrait picture: {streams(y4m_out)}") from None
-        portrait = next(s for s in streams(y4m_out) if s["height"] > s["width"])
+            raise AssertionError(f"no portrait picture: {screen.pictures(tv_screen)}") from None
+        portrait = screen.pictures(tv_screen)[-1]
         assert abs(portrait["width"] / portrait["height"] - 720 / 1280) < 0.02
-        assert "--keepaspect=yes" in portrait["argv"]
         # And back to landscape, as when the phone is turned again.
-        count = len(streams(y4m_out))
         await phone.page.evaluate("() => turn(1280, 720)")
-        await until(
-            lambda: any(s["frames"] >= 5 and s["width"] > s["height"] for s in streams(y4m_out)[count:]), 20
-        )
+        await until(lambda: screen.pictures(tv_screen)[-1]["width"] > 720, 20)
+        shown = screen.windows(tv_screen)
+        assert len(shown) == 1 and "--keepaspect=yes" in shown[0]["argv"]
         log = world.log()
         assert "connection connected" in phone.notes
         # The journal says enough to diagnose the next failure (the harness checks it has no address).
@@ -271,7 +231,7 @@ async def test_landscape_phone_screen_reaches_the_tv_and_follows_rotation(world,
             "DTLS connected",
         ):
             assert line in log, line
-        assert "first frame after" in log and "picture now" in log
+        assert "first picture after" in log and "picture now" in log
         await phone.client.delete(f"/mirror/{phone.mirror_id}")
         await until(lambda: phone.mirror_blocks and phone.mirror_blocks[-1] is None, 10)
         assert not phone.errors
@@ -279,15 +239,37 @@ async def test_landscape_phone_screen_reaches_the_tv_and_follows_rotation(world,
         await phone.close()
 
 
-async def test_portrait_phone_screen_keeps_its_shape(world, browser, y4m_out):
+async def test_portrait_phone_screen_keeps_its_shape(world, browser, tv_screen):
     phone = await start_phone(world, browser)
     try:
         started = await phone.client.post("/mirror", {"command_id": str(uuid.uuid4())})
         phone.mirror_id = started["mirror_id"]
         assert await phone.page.evaluate("o => startMirror(o)", {"width": 720, "height": 1280}) == "ok"
-        await until(lambda: any(s["frames"] >= 10 for s in streams(y4m_out)), 20)
-        first = streams(y4m_out)[0]
+        await until(lambda: any(p["frames"] >= 10 for p in screen.pictures(tv_screen)), 20)
+        first = screen.pictures(tv_screen)[0]
         assert first["height"] > first["width"]
         assert abs(first["width"] / first["height"] - 720 / 1280) < 0.02
+    finally:
+        await phone.close()
+
+
+async def test_motion_after_a_still_screen_is_smooth_at_once(world, browser, tv_screen):
+    """A sender without a bitrate floor, as the app's first releases are. aiortc's own estimate would
+    have fallen to what a still screen needs, and the first moving seconds would be single pictures."""
+    phone = await start_phone(world, browser)
+    try:
+        started = await phone.client.post("/mirror", {"command_id": str(uuid.uuid4())})
+        phone.mirror_id = started["mirror_id"]
+        assert await phone.page.evaluate("o => startMirror(o)", {"width": 1280, "height": 720}) == "ok"
+        await until(lambda: wide(tv_screen, 5), 20)
+        await phone.page.evaluate("() => pause(true)")
+        await asyncio.sleep(8)
+        still = await phone.client.get(f"/mirror/{phone.mirror_id}/stats")
+        assert still["video"]["longest_stall"] < 1  # nothing moved, nothing was waited for
+        before = sum(p["frames"] for p in screen.pictures(tv_screen))
+        await phone.page.evaluate("() => pause(false)")
+        await asyncio.sleep(3)
+        moved = sum(p["frames"] for p in screen.pictures(tv_screen)) - before
+        assert moved > 45, moved
     finally:
         await phone.close()
