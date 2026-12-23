@@ -62,6 +62,7 @@ COMMANDS = {
     "photos.control",
     "mirror.stop",
     "airplay.close_pin",
+    "mirror.stats",  # asked for only while the connection details are on screen
     "recovery.choose",
     "settings.get",
     "settings.set",
@@ -98,6 +99,7 @@ class CastModel(QObject):
     playbackChanged = Signal()
     clockChanged = Signal()
     artChanged = Signal()
+    mirrorStatsChanged = Signal()
     commandFinished = Signal(str, str, bool, "QVariant", "QVariant")  # id, command, ok, result, error
     notice = Signal(str, str)  # text, icon name
 
@@ -125,6 +127,8 @@ class CastModel(QObject):
         self._pending: dict[str, str] = {}
         self._position_ms = 0.0
         self._said_hello = False
+        self._mirror_stats: dict[str, Any] = {}
+        self._mirror_stats_for = ""
         self._art_unsupported = False
         self.launched: list[str] = []  # fixture mode: apps that would have been started
         backend.message.connect(self._on_message)
@@ -218,6 +222,7 @@ class CastModel(QObject):
     def _on_state(self, state: str) -> None:
         if state != "online":
             self._said_hello = False
+            self._pending = {k: c for k, c in self._pending.items() if c != "mirror.stats"}
         if state != self._connection:
             self._connection = state
             self.connectionChanged.emit()
@@ -258,6 +263,11 @@ class CastModel(QObject):
                     self._set_snapshot({**self._snapshot, "history": result["items"]})
                 return
             if command == "hello":
+                return
+            if command == "mirror.stats":
+                # An older receiver doesn't know the command: then nothing is measured.
+                result = message.get("result")
+                self._set_mirror_stats(result if ok and isinstance(result, dict) else {})
                 return
             error = message.get("error") if not ok else None
             if not ok:
@@ -388,6 +398,27 @@ class CastModel(QObject):
             retry()
         else:
             self._backend.resync()
+
+    # -- mirroring ---------------------------------------------------------------------------
+
+    @Property("QVariantMap", notify=mirrorStatsChanged)
+    def mirrorStats(self) -> dict:
+        """The latest `mirror.stats` answer; empty until one came, a value None when not measured."""
+        return self._mirror_stats
+
+    @Slot(str)
+    def requestMirrorStats(self, mirror_id: str) -> None:
+        """Ask how a mirroring session runs. One question at a time, and never a message about it."""
+        if mirror_id != self._mirror_stats_for:
+            self._mirror_stats_for = mirror_id
+            self._set_mirror_stats({})
+        if not self.pending("mirror.stats"):
+            self._send("mirror.stats", {"mirror_id": mirror_id}, quiet=True)
+
+    def _set_mirror_stats(self, stats: dict) -> None:
+        if stats != self._mirror_stats:
+            self._mirror_stats = stats
+            self.mirrorStatsChanged.emit()
 
     # -- artwork and codes -------------------------------------------------------------------
 

@@ -1,0 +1,63 @@
+import QtQuick
+
+// Keeps the remote's keys on the mirroring surface. KWin gives the keyboard to any window that
+// opens, also to the mirror player's own window under the surface, although the surface holds it
+// exclusively. So for a while after the player may have opened a window (the session starts, its
+// state or the picture's size changes, an iPhone goes from its screen to a video), and whenever one of this app's own windows has the keys,
+// the surface asks for them back. When the keys go at another moment, the receiver is asked
+// whether the player's window was replaced (`restarts` in `mirror.stats`). Anything else that
+// takes them, such as Glance, the home overlay or the power menu, was opened by the person and is
+// left alone.
+Item {
+    id: guard
+    objectName: "mirrorGuard"
+    property var window                 // the surface's window
+    property var content                // its SurfaceContent
+    property var ownWindows: []         // the app's other windows
+    property int settleFor: 5000
+    property int tries: 0
+    property int restarts: 0            // the player's windows that were replaced so far
+
+    readonly property bool ownActive: ownWindows.some(w => !!w && w === windowWatch.focusWindow)
+    readonly property bool lost: !!content && content.mirroring && content.shown && window !== windowWatch.focusWindow
+                                 && (ownActive || settle.running)
+
+    readonly property string session: !content || !content.mirroring ? ""
+        : [content.mirrorId, content.mirror.state, content.mirror.width, content.mirror.height,
+           content.mirror.content || ""].join(" ")
+    function expect(): void {           // the player may just have opened a window
+        tries = 0
+        settle.restart()
+    }
+    onSessionChanged: {
+        if (session !== "")
+            return expect()
+        settle.stop()
+        restarts = 0
+    }
+
+    readonly property bool elsewhere: session !== "" && window !== windowWatch.focusWindow && !ownActive
+    onElsewhereChanged: if (elsewhere && !settle.running) cast.requestMirrorStats(content.mirrorId)
+    Connections {
+        target: cast
+        function onMirrorStatsChanged() {
+            const count = ((cast.mirrorStats.video || {}).renderer || {}).restarts || 0
+            if (guard.session !== "" && count > guard.restarts) {
+                guard.restarts = count
+                guard.expect()
+            }
+        }
+    }
+
+    Timer { id: settle; interval: guard.settleFor }
+    Timer {
+        // Not at once: in the same moment KWin still activates the new window after us.
+        interval: 150
+        repeat: true
+        running: guard.lost && (guard.ownActive || guard.tries < 4)
+        onTriggered: {
+            guard.tries += 1
+            guard.window.requestActivate()
+        }
+    }
+}

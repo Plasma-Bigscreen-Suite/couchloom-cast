@@ -1,0 +1,19 @@
+{
+  "_comment": "Sample data for TV app screenshots and tests only. T12 before the first picture.",
+  "extends": "mirror",
+  "mirror": {
+    "mirror_id": "m-alex",
+    "sender": {
+      "id": "d-alex",
+      "name": "Alex",
+      "device": "Alex’s Pixel",
+      "role": "device"
+    },
+    "kind": "webrtc",
+    "state": "connecting",
+    "width": null,
+    "height": null,
+    "started_at": "2026-12-21T20:40:00Z",
+    "audio": "off"
+  }
+}

@@ -95,6 +95,28 @@ the picture`
 - In releases before the one that brought sound (their log says `first frame`, not `first picture`) the picture
   stood still for seconds, moved, and stood still again even on a good network. That was the TV: update it.
 
+### The remote while a phone is mirrored
+
+The mirror has the remote's keys until it ends, so nothing behind it moves:
+
+| Key | What it does |
+|---|---|
+| OK | shows the controls, with Hide controls focused; they go by themselves after 3 seconds |
+| D-pad | moves between the controls; does nothing while they are hidden |
+| Back | closes Connection details, else asks "Stop mirroring?" with Keep focused |
+| Home | ends mirroring and shows the home screen |
+| Volume, mute, power | as always |
+
+- **Connection details** shows the same numbers as the log (rates, lost packets, pauses, sound), once a
+  second while it is open. "Not available" means the TV does not measure that.
+- "The phone has stopped sending its screen": nothing came for 3 seconds. The mirror ends after 10, or goes
+  on when the phone is back.
+- If the receiver stops or restarts, the mirror's controls go away after 3 seconds and the remote works in
+  what is behind them.
+- The TV does not count as idle while the picture's window is open, so the screen saver stays away.
+- The whole phone screen is always shown, black around it where the shapes differ. There is no Fill or Zoom
+  on purpose: they would cut off parts of the phone's screen.
+
 ### No sound while mirroring
 
 Sound needs a phone app and a receiver that both know it; an older one mirrors the picture alone. In the log:

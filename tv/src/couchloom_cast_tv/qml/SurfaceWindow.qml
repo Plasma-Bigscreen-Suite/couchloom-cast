@@ -30,6 +30,12 @@ Window {
         }
     }
 
+    MirrorGuard {
+        window: surfaceWindow
+        content: content
+        ownWindows: [surfaceWindow.appWindow]
+    }
+
     SurfaceContent {
         id: content
         anchors.fill: parent

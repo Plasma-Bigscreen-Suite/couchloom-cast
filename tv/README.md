@@ -11,8 +11,10 @@ The app holds no state of its own. It connects to the receiver's local socket
 - **Times.** The receiver works in seconds. The model turns them into the milliseconds that
   `PlayerOverlay` uses once, and turns a seek back into seconds once.
 - **Decisions.** When the receiver raises a decision (incoming cast T05, pairing T17, movie
-  match T08, recovery T20, mirroring T12), it appears on a layer-shell overlay above whatever
-  is playing.
+  match T08, recovery T20), it appears on a layer-shell overlay above whatever is playing.
+- **Mirroring.** A phone's screen (T12) fills the TV. The app keeps the remote's keys on a clear
+  overlay over it and shows its controls only for a moment (`docs/SCREENS.md`, "Mirroring and the
+  remote").
 
 See `docs/SCREENS.md` (screen index, states, intentional differences) and `docs/COMPONENTS.md`
 (the KDE Bigscreen UI types per screen, and every custom piece with its reason).
@@ -116,12 +118,12 @@ three levels cover every line of `src/couchloom_cast_tv`.
   socket's framing and retries, `main` and `python -m couchloom_cast_tv`, starting other apps
   through fake `kstart`/`gtk-launch`, and the real app offscreen on KDE Bigscreen UI: D-pad walks
   of twelve screens with the focus ring checked against every clipping parent, Back and focus
-  return, drawers and confirm dialogs, every decision surface, long strings, right-to-left,
+  return, drawers and confirm dialogs, every decision surface, mirroring, long strings, right-to-left,
   reduced motion, and pictures at 720p, 1080p and 4K.
 - `tests/integration`: the model and the app against the real `couchloom-castd --fixture` over
   `ui.sock`. Covers snapshot, `request.decide` and `pairing.decide` round trips, settings
   events, a receiver restart, the receiver's list shapes, artwork and history replay, and T05
-  answered with OK in `--surface` mode.
+  answered with OK in `--surface` mode, and mirroring ended with the remote.
 
 Screens are rendered with GPU drawing in a nested compositor (`tools/tv-run-wayland.sh`, which
 runs `kwin_wayland --virtual` with its own socket and the same private folders).
@@ -136,8 +138,9 @@ runs `kwin_wayland --virtual` with its own socket and the same private folders).
 - **Focus after a decision.** Giving focus back to another app is the receiver's job through the
   integrations' surface coordinator (see `docs/SCREENS.md`).
 - **T06 and T12.** The video and the mirrored phone are the media part's own mpv windows. The
-  TV app draws only the controls (T06) and the frame and backdrop (T12). Lining them up and
-  stacking the overlay above mpv depends on that part.
+  TV app draws only the controls over them. Lining T06 up and stacking its overlay above mpv
+  depends on that part; T12 needs one full-screen window with a black background and no key
+  bindings.
 - **Couchside and Stremio TV.** Both are started by their desktop ids
   (`io.github.shreyasajj.Couchside`, `io.github.shreyasajj.StremioTV`) with `kstart`, or
   `gtk-launch` as a fallback.

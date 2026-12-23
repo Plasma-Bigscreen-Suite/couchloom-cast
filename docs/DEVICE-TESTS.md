@@ -13,7 +13,6 @@ released version does.
 
 | Mark | Branch |
 |---|---|
-| tv | `feat/mirror-fullscreen` |
 | sender | `feat/mirror-sender` (couchloom-cast-android) |
 | audio | `feat/mirror-audio` (couchloom-cast-android) |
 | share | `feat/share-classification` (couchloom-cast-android) |
@@ -34,10 +33,15 @@ Run V01, V04 and V08 on each of these; the rest on the one you use.
 | # | Setup | Expect | Status |
 |---|---|---|---|
 | N1 | Phone and TV on one network | the TV is found by itself; mirroring connects | manual, needs hardware |
-| N2 | Separate routed VLANs, only the two rules of [NETWORK.md](NETWORK.md) | not found by itself; pairing with **Enter address** and the code works; mirroring connects | manual, needs hardware |
+| N2 | Separate routed VLANs, only the two rules of [NETWORK.md](NETWORK.md) | not found by itself; pairing with **Enter address** and the code works; mirroring connects | partly passed 2026-12-23 (first run, below); mirroring still to do |
 | N3 | N2 without the UDP rule | casts and the remote work; mirroring ends within 25 s with "could not reach each other on this network" on the phone | manual, needs hardware |
 | N4 | The TV also has Docker, a VPN or a second network card up | mirroring still connects; the doctor lists only the real interfaces, and warns about a second network | manual, needs hardware |
 | N5 | N2 with `media/mirror.json` `{"ports": "47800-47819"}` and only those UDP ports let through; ten mirrors one after the other | the doctor names the range; each mirror connects | manual, needs hardware |
+
+**First run, 2026-12-23**, a Pixel 10 on N2 with the TV's firewall on: pairing with the address and the
+code worked, and TCP and one UDP test port reached the TV. The phone's hardware H.264 encoder made
+570x1280 at about 30 pictures a second while scrolling and in a video, and about 4 on a still screen, which
+is expected. That measures the phone, not what the TV showed: V01-V13 are still to do.
 
 ## Mirroring: picture
 
@@ -49,13 +53,13 @@ Run V01, V04 and V08 on each of these; the rest on the one you use.
 | V04 | sender | Type in a text field | each letter appears without a noticeable wait | manual, needs hardware |
 | V05 | sender | Leave a still screen for 60 s, then open an app | the picture stays, the change appears at once | manual, needs hardware |
 | V06 | sender | Play a video that allows capture for 5 minutes | smooth | manual, needs hardware |
-| V07 | tv | Turn the phone to landscape and back | the picture fills the screen as far as its shape allows, centred on black, never stretched or cropped, and the window does not close | manual, needs hardware |
-| V08 | tv | Turn it ten times, quickly and slowly | as V07 each time | manual, needs hardware |
+| V07 | | Turn the phone to landscape and back | the picture fills the screen as far as its shape allows, centred on black, never stretched or cropped, and the window does not close | manual, needs hardware |
+| V08 | | Turn it ten times, quickly and slowly | as V07 each time | manual, needs hardware |
 | V09 | | Block the renderer for 5 s (`kill -STOP`, then `-CONT`, on the mirror's own mpv process) | after it, the current picture within a second, not 5 s of old ones | manual, needs hardware |
 | V10 | sender | Loss, jitter and a narrow link on the router (for example `tc netem`: 2% loss, 30 ms jitter, 3 Mbit/s) | quality drops, the picture keeps moving, and it recovers when the limits go | manual, needs hardware |
 | V11 | sender | Mirror for 30 minutes | no growing delay, memory or heat problem; note the doctor's and the TV's figures at the start and end | manual, needs hardware |
-| V12 | tv | Turn the phone's Wi-Fi off while mirroring | after 3 s the log says the phone is silent; after 10 the mirror ends and the app from before is back | manual, needs hardware |
-| V13 | tv | End the renderer (`kill` the mirror's own mpv process) | another window opens by itself; killed again within a minute, the mirror ends and the phone says why; never a black screen that stays | manual, needs hardware |
+| V12 | | Turn the phone's Wi-Fi off while mirroring | after 3 s the log says the phone is silent; after 10 the mirror ends and the app from before is back | manual, needs hardware |
+| V13 | | End the renderer (`kill` the mirror's own mpv process) | another window opens by itself; killed again within a minute, the mirror ends and the phone says why; never a black screen that stays | manual, needs hardware |
 
 ## Mirroring: sound
 
@@ -78,10 +82,18 @@ All wait for audio.
 
 ## Mirroring: remote and focus
 
-| # | Waits for | Do | Expect | Status |
-|---|---|---|---|---|
-| F01 | tv | Press every key of the TV remote while mirroring | nothing under the mirror moves; only the mirror's own controls react | manual, needs hardware |
-| F02 | tv | Mirror over the launcher, and over a playing app; stop | the same app and the same place in it have the focus again | manual, needs hardware |
+| # | Do | Expect | Status |
+|---|---|---|---|
+| F01 | With the remote over HDMI-CEC: every key while the controls are shown, then again while they are hidden | shown: the D-pad moves between Hide controls, Connection details and Stop mirroring; hidden: the D-pad does nothing and OK shows them. Nothing under the mirror ever moves; volume, mute and power work as always | manual, needs hardware |
+| F02 | The same with the Android remote (Bigscreen Remote) | as F01 | manual, needs hardware |
+| F03 | Back, with the controls hidden, shown, and with Connection details open | closes the details first; otherwise asks "Stop mirroring?" with Keep focused; a second Back keeps mirroring | manual, needs hardware |
+| F04 | Mirror over the launcher, then over a playing app; end it with Stop mirroring each time | what was in front before is in front again, with the focus where it was | manual, needs hardware |
+| F05 | The same, ended with Home | the home screen, not the app from before; the phone says that mirroring ended | manual, needs hardware |
+| F06 | A Plasma Glance notice while mirroring, then open its panel and close it | the notice takes no keys; the panel has the keys while it is open, and mirroring has them again after it | manual, needs hardware |
+| F07 | Meta (the home overlay) and the power menu while mirroring, each closed again | as the panel in F06; none of them ends the mirror | manual, needs hardware |
+| F08 | Mirror for longer than Plasma Ambient's idle time without a key; then start a mirror while Ambient shows | Ambient does not start; the mirror is on the screen, not behind Ambient | manual, needs hardware |
+| F09 | `systemctl --user restart couchloom-castd` while mirroring | the mirror goes from the TV within 3 s, the remote works in what was behind it, and the phone says that mirroring ended | manual, needs hardware |
+| F10 | An iPhone over AirPlay: its screen, a video from an app, then Back, Home and Stop | the picture is not covered; the same keys, without Connection details; "Stop video" for a video | manual, needs hardware |
 
 ## Casting
 

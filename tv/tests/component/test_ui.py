@@ -302,18 +302,6 @@ def test_recovery_back_closes(run):
     assert app.sent("recovery.choose")[-1]["choice"] == "close"
 
 
-def test_mirror_back_asks_before_stopping(run):
-    app = decision(run, "mirror")
-    mirror_id = app.model.snapshot["mirror"]["mirror_id"]
-    app.press("back", settle=0.5)
-    assert not app.sent("mirror.stop")
-    assert app.focus_name() in ("confirmButton", "keepButton")
-    app.press("back", settle=0.5)
-    assert app.focus_name() == "stopMirroring" and not app.sent("mirror.stop")
-    app.press("ok")
-    assert app.sent("mirror.stop")[-1]["mirror_id"] == mirror_id
-
-
 # -- long strings, right-to-left, reduced motion ------------------------------------------------------
 
 
@@ -797,21 +785,25 @@ def test_the_airplay_pin_is_shown_large_and_back_puts_it_away(run):
     assert not app.surface.isVisible()
 
 
-def test_airplay_mirroring_leaves_the_picture_alone_and_any_key_brings_the_panel_back(run):
+def test_airplay_mirroring_leaves_the_picture_alone_and_ok_brings_the_controls_back(run):
     app = decision(run, "airplay-mirror")
     view = app.find("mirrorView", app.surface)
-    panel, frame = app.find("airplayPanel", app.surface), app.find("mirrorFrame", app.surface)
-    assert not frame.isVisible() and panel.isVisible()
+    controls = app.find("mirrorControls", app.surface)
+    # its size is never known: the picture is not covered for that
+    assert not app.find("mirrorCover", app.surface).isVisible() and controls.isVisible()
     assert app.find("mirrorTitle", app.surface).property("text") == "Sample iPhone"
-    assert app.focus_name() == "stopMirroring"
-    view.setProperty("panelSeconds", 1)
+    assert app.focus_name() == "hideControls"
+    assert not app.find("connectionDetails", app.surface).isVisible()  # nothing is measured
+    view.setProperty("hideAfter", 1000)
     app.press("back", settle=1.6)  # the question stays although the time is over
     assert settles_on(app, "keepButton") and not app.sent("mirror.stop")
     app.press("back", settle=2.2)
-    assert not panel.isVisible() and app.focus_name() == "mirrorWake"
-    view.setProperty("panelSeconds", 30)
-    app.press("ok", settle=0.5)  # shows the panel, and nothing else
-    assert panel.isVisible() and app.focus_name() == "stopMirroring" and not app.sent("mirror.stop")
+    assert not controls.isVisible() and app.focus_name() == "mirrorKeys"
+    view.setProperty("hideAfter", 30000)
+    app.press("ok", settle=0.5)  # shows the controls, and nothing else
+    assert controls.isVisible() and app.focus_name() == "hideControls" and not app.sent("mirror.stop")
+    app.press("right")
+    assert app.focus_name() == "stopMirroring"
     app.press("ok")
     assert app.sent("mirror.stop")[-1]["mirror_id"] == "airplay-1"
 
@@ -829,6 +821,10 @@ def test_a_video_from_an_app_is_named_as_one(run):
     )
     pump(0.3)
     assert app.find("stopMirroring", app.surface).property("text") == "Stop video"
+    app.press("back", settle=0.5)
+    question = app.find("stopMirroringConfirm", app.surface)
+    assert question.property("title") == "Stop the video from Sample iPhone?"
+    assert question.property("confirmText") == "Stop video"
 
 
 # -- T23-T26 Browser access: the address, the proxy, the test and the iPhone's first steps ---------------
