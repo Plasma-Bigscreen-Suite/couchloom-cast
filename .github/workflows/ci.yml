@@ -286,9 +286,17 @@ jobs:
           WORK: ${{ runner.temp }}/flatpak-work
           PYTHON: python
         run: sh packaging/flatpak/build.sh "$RUNNER_TEMP/flatpak-out"
+      # The restart and update test runs the receiver's unit in the runner's own systemd --user, as a
+      # TV does: `flatpak run` talks to that one only.
+      - name: Start the user's service manager
+        run: |
+          sudo loginctl enable-linger "$(id -un)"
+          for _ in $(seq 50); do [ -S "/run/user/$(id -u)/bus" ] && break; sleep 0.2; done
+          XDG_RUNTIME_DIR="/run/user/$(id -u)" systemctl --user show-environment
       - name: Integration tests
         uses: shreyasajj/ci/actions/test-level@latest
         env:
+          COUCHLOOM_CAST_TEST_USER_MANAGER: "1"
           COUCHLOOM_CAST_FLATPAK_BUNDLE: ${{ runner.temp }}/flatpak-out/couchloom-cast-dev-x86_64.flatpak
         with:
           level: integration
