@@ -6,7 +6,7 @@ import pytest
 from adapters_stubs import StubFetcher, StubPhotos, until
 from couchloom_media.immich import ImmichError
 from couchloom_media.mpv import MpvError
-from couchloom_protocol.ports import ControlResult, Media, OpenRequest, PlaybackState, Problem
+from couchloom_protocol.ports import ControlResult, Media, OpenRequest, OwnSound, PlaybackState, Problem
 
 from couchloom_adapters.players.local import BrowserAdapter, DirectAdapter, ImmichViewerAdapter, _key
 
@@ -287,3 +287,9 @@ async def test_inside_the_flatpak_the_browser_opens_through_the_portal(monkeypat
         StubFetcher(), launcher=launcher, which=lambda name: None if name == "xdg-open" else "/x"
     )
     assert no_xdg._opener() is None
+
+
+def test_only_the_receivers_own_player_needs_the_sound_freed_for_it():
+    """The browser takes the screen from the app before it, which gives up its sound with it."""
+    assert DirectAdapter.makes_sound is True
+    assert not isinstance(BrowserAdapter(StubFetcher()), OwnSound)

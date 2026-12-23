@@ -41,7 +41,7 @@ def fake_mpv_source() -> str:
     importing it; a program that refuses to start when it is not there."""
     import ast
 
-    source = ROOT / "media" / "tests" / "test_mpv.py"
+    source = ROOT / "media" / "tests" / "component" / "test_mpv_process.py"
     try:
         tree = ast.parse(source.read_text())
     except (OSError, SyntaxError):

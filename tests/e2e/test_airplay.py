@@ -18,8 +18,8 @@ with open(os.path.join(here, "runs"), "a") as f:
     f.write(" ".join(sys.argv[1:]) + "\\n")
 open(os.path.join(here, "say"), "w").close()
 print("Initialized server socket(s)", flush=True)
-done = 0
-while True:
+done, receiver = 0, os.getppid()
+while os.getppid() == receiver:  # it does not outlive a receiver that a test kills
     with open(os.path.join(here, "say")) as f:
         lines = f.read().split("\\n")[:-1]
     for line in lines[done:]:
@@ -103,7 +103,7 @@ async def test_an_iphone_ends_the_screen_saver_and_home_brings_no_app_back(world
         await world.until(lambda: log == ["inhibit", "stop", "release"])
         await world.until(lambda: not world.bridge.interruptions)
         assert (await world.ui.state())["surface"] is None
-        assert not [entry for entry in world.bridge.log if entry[0] not in ("Guard", "End")]
+        assert not [entry for entry in world.bridge.log if entry[0] not in ("Guard", "Begin", "End")]
     finally:
         ambient.stop()
         portal.stop()

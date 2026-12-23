@@ -39,6 +39,7 @@ The **rendered** and **emulator** columns belong to the TV, web and Android suit
 | Direct mp4 and HLS go to the direct player (mpv stand-in) | `test_streams_mirror` | | | | real mpv output on the TV screen |
 | Honest problems: sign-in page, gone file, local and rebinding addresses, DRM; current show survives; invalid URL | `test_streams_mirror` | | | | |
 | AirPlay availability is honest (UxPlay unavailable) | `test_streams_mirror` | | | | |
+| Casts with sound over a film nobody cast: the bridge has it let go first; a phone that has to ask, a guest and open AirPlay wait for the TV; keep paused or resume, also after a crash; older bridges | `test_take_the_sound` (private-bus `FakeBridge`) | | | | a soundbar with a Dolby film (docs/DEVICE-TESTS.md, T01-T11) |
 | AirPlay with a stand-in `uxplay`: the PIN on the TV, mirroring as T12, Stop, music as what plays, a cast in between, changing access | `test_airplay` | | | | an iPhone, iPad or Mac: PIN entry, mirroring with sound, music, a YouTube video |
 | Home Assistant: redacted `cast` view, no updates from progress alone, control only when allowed, stop works | `test_room_controls`; bridge and HA worktrees' own suites (UPSTREAM.md) | | | | a real Home Assistant with the patched integration |
 | Private session: Home Assistant sees nothing identifying | `test_room_controls` | | | | |
