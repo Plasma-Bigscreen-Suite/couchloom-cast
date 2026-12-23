@@ -15,6 +15,7 @@ the lock. What still has to be tried on a real routed VLAN is in [DEVICE-TESTS.m
 | Mirroring's picture and sound | UDP, one port per TV address, for each mirror: any the system picks (Linux's default range: 32768-60999), or one of [your own range](#a-smaller-udp-range) | both ends, at the same time | yes, with a rule |
 | Finding the TV (mDNS, `_couchloom-cast._tcp`) | UDP 5353, multicast 224.0.0.251 | both ends | no: multicast stays on one network |
 | Browser access (Safari, guests) | TCP 8772 on 127.0.0.1 only, behind your own reverse proxy | the proxy | the proxy's port, not 8772 |
+| The same, for a reverse proxy on another computer; off unless its address is set on the TV | TCP 8773 (TLS) on the home network | the proxy | from the proxy only |
 
 8771 and 8772 are the defaults of `native_port` and `browser_port` in `receiver.json`.
 

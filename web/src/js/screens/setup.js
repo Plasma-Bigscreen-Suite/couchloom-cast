@@ -198,7 +198,7 @@ export function connectScreen(ctx) {
     const err = h('p', { class: 'field-error', role: 'alert', hidden: true });
     const s = sheet({ title: 'Enter TV address', opener: e.currentTarget, body: [
       h('div', { class: 'field' }, h('label', { for: 'tv-addr', text: 'TV address' }), h('div', { class: 'input-wrap' }, icon('globe', { cls: 'lead' }), input),
-        h('p', { class: 'field-help', id: 'tv-addr-help', text: 'The address the TV shows under Settings › Connections › Browser access. It must use a trusted certificate (https).' }), err),
+        h('p', { class: 'field-help', id: 'tv-addr-help', text: 'The address the TV shows under Settings › Browser access. It must use a trusted certificate (https).' }), err),
       btn('Open', { onClick: () => {
         const v = input.value.trim();
         let u = null;

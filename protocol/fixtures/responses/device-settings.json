@@ -1,0 +1,11 @@
+{
+ "_comment": "GET /api/v1/settings: what a phone with the configure permission may read and change.",
+ "_schema": "device_settings",
+ "value": {
+  "settings": {
+   "browser.origin": "https://cast.home.example",
+   "browser.proxy_address": "192.168.1.5",
+   "shortcut.url": null
+  }
+ }
+}

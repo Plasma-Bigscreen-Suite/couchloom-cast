@@ -153,6 +153,10 @@ async def run(args: argparse.Namespace, stop: asyncio.Event | None = None) -> in
             runners.append(runner)
             sockets = site._server.sockets if site._server else []  # type: ignore[union-attr]
             bound[listener + "_port"] = sockets[0].getsockname()[1] if sockets else port
+        receiver.browser.loopback_port = bound["browser_port"]
+        receiver.browser.lan_tls = context
+        receiver.browser.make_lan_app = Gateway(receiver, "browser", lan=True).app
+        await receiver.browser.apply()  # the port for a proxy on another machine, when one is set
         ui_path = args.ui_socket or Path(config.ui_socket or paths.runtime_dir / "ui.sock")
         hooks = None
         if fakes is not None:

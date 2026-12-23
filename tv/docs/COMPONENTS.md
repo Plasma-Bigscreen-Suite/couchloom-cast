@@ -16,11 +16,12 @@ at the pin: `KeyNavigationGroup`, `EnterKeyHandler` and `BackHandler` included.
 | `CastRow.qml` | `ButtonDelegate` | Settings and list rows: icon, title, description, value and chevron. Uses the delegate's leading and trailing slots. |
 | `CastSwitchRow.qml` | `SwitchDelegate`, `SwitchIndicator` | On/off rows (T11, T15, T16). |
 | `CastComboRow.qml` | `ComboBoxDelegate` | Choice rows (T11, T14, T15, T16). |
-| `ConfirmDialog.qml`, `TextDialog.qml` | `Dialog`, `DialogButtonBox`, `TextField` | Ask before removing things; edit the TV name and browser address. |
+| `ConfirmDialog.qml`, `TextDialog.qml` | `Dialog`, `DialogButtonBox`, `TextField` | Ask before removing things; edit the TV name, the browser address and the proxy's address. |
 | `ConnectionLayer.qml` | `PlaceholderMessage`, `BusyIndicator` | Connecting, offline and timed-out states with Try again. |
 | `SetupBackground.qml` | `AmbientBackground`, `BackdropImage` | Set-up screen backgrounds. |
 | `ArtImage.qml` | Kirigami `ShadowedImage`, `Icon` | Receiver artwork with a rounded placeholder. |
 | `Theme.qml` | Kirigami `Theme`, `Units` | Design tokens (see below). |
+| `BrowserText.qml` | (plain QML) | The words for the receiver's step ids and reason codes of browser access (T23, T25). |
 
 ## Custom pieces and why
 
@@ -71,6 +72,10 @@ at the pin: `KeyNavigationGroup`, `EnterKeyHandler` and `BackHandler` included.
 | T20 Playback recovery | `RecoveryView.qml` | `BackHandler`, `KeyNavigationGroup`, `Label` | DecisionPanel |
 | T21 Phones | `DevicesPage.qml` | `Page`, `ListView`, `PlaceholderMessage` | — |
 | T22 Cast history | `HistoryPage.qml` | `Page`, `ListView`, `ContextDrawer`, `PlaceholderMessage` | ConfirmDialog |
+| T23 Browser access | `BrowserPane.qml` | `ButtonDelegate`, `ContextDrawer`, `ContextDrawerHeader` | TextDialog, ConfirmDialog |
+| T24 Proxy configuration | `BrowserProxyPage.qml` | `Page`, `KeyNavigationGroup`, `Label` | QrPanel, FocusRing |
+| T25 Test of browser access | `BrowserTestPage.qml` | `Page`, `BusyIndicator`, `Label` | step lines |
+| T26 Set up an iPhone | `BrowserPhonePage.qml` | `Page`, `Label` | QrPanel |
 | Settings frame | `SettingsPage.qml`, `SettingsPane.qml` | `Page`, `KeyNavigationGroup`, `BackHandler` | the rows sit in a Flickable inset by the ring's reach, so the ring is never clipped |
 
 ## Library limits found at the pin

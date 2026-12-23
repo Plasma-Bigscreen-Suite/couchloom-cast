@@ -1,0 +1,21 @@
+{
+  "_comment": "Sample data for TV app screenshots and tests only. The address was just set, the proxy runs on this TV and nothing was tested yet.",
+  "extends": "update-idle",
+  "browser": {
+    "state": "set_up",
+    "reason": null,
+    "origin": "https://cast.home.example",
+    "checking": false,
+    "upstream": {
+      "place": "tv",
+      "url": "http://127.0.0.1:8772",
+      "proxy_address": null,
+      "listening": true
+    },
+    "phone": {
+      "setup_url": "https://cast.home.example/setup/iphone",
+      "shortcut_url": null
+    },
+    "last": null
+  }
+}

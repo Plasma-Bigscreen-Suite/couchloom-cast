@@ -1,21 +1,40 @@
 # Deploying the browser app
 
 The iPhone web app, guests and the Cast to Couchloom Shortcut all need one HTTPS address that
-phones trust. The receiver does not serve HTTPS to browsers itself. It listens on
-**`127.0.0.1:8772` (plain HTTP, loopback only)**. The owner runs a reverse proxy on the TV box
-that ends TLS and forwards to it.
+phones trust. The receiver cannot make such an address itself, so the owner runs a reverse proxy
+that has the certificate and forwards to the receiver. The proxy runs in one of two places:
 
 ```
-iPhone Safari ──HTTPS──> cast.example.net:443 (Caddy or nginx on the TV box) ──HTTP──> 127.0.0.1:8772 (receiver)
+A. on the TV box:        iPhone ──HTTPS──> proxy on the TV ──HTTP──> 127.0.0.1:8772 (receiver)
+B. on another computer:  iPhone ──HTTPS──> proxy ──HTTPS, over your LAN──> TV:8773 (receiver)
 ```
 
-This page covers four steps: choose a name, point it at the TV, get a trusted certificate, and
-configure the proxy. At the end, check the result with `web/tools/check-deploy.mjs`.
+Do you already run Caddy, nginx, Nginx Proxy Manager, Traefik or the Home Assistant add-on
+somewhere at home? Then B is the least work.
+
+## The short version
+
+1. Pick a name in a domain you own, such as `cast.example.net` ([step 1](#1-pick-an-owner-hostname)).
+2. Point it at the computer the proxy runs on ([step 2](#2-local-dns-point-the-name-at-the-proxy)).
+3. On the TV, open Couchloom Cast › **Settings › Browser access**. Enter the **Address**
+   (`https://cast.example.net`). If the proxy is on another computer, choose
+   **Reverse proxy runs on › Another computer** and enter that computer's address.
+4. Open **Proxy configuration** there and scan the code: it is the whole text for Caddy or nginx,
+   ready to paste. Give the proxy a certificate for the name
+   ([step 3](#3-certificate-dns-01-from-a-public-ca)) and reload it.
+5. Choose **Test**. Every step says what works, or what to change.
+6. Choose **Set up an iPhone** and scan the codes with the phone.
+
+The same settings can be printed on the TV box: `couchloom-cast-doctor --proxy-config caddy`
+(or `nginx`), and `couchloom-cast-doctor` runs the same test.
 
 There is no shortcut around the certificate. Safari will not run the app, keep its sign-in
 cookie or install it to the Home Screen on a certificate warning. Nothing in Couchloom Cast
-turns verification off. Do not use a self-signed certificate. Phones would have to install and
-fully trust a profile, which is a bigger risk than the problem it solves.
+turns verification off. Do not use a self-signed certificate or a CA of your own. Every iPhone would
+have to install a profile and then turn on full trust for it in **Settings › General › About ›
+Certificate Trust Settings**. Safari and the Home Screen app would work after that, but the phone
+would trust that CA for every site, guests would have to do the same, and **Test** on the TV reports
+such a certificate as not trusted.
 
 ## 1. Pick an owner hostname
 
@@ -27,10 +46,12 @@ certificates only for those names.
 - Not possible: `.local`, `.lan`, `.home.arpa`, a bare IP address, or a name you do not own.
   No public CA will issue for them.
 
-## 2. Local DNS: point the name at the TV box
+## 2. Local DNS: point the name at the proxy
 
-Phones on your Wi-Fi must resolve the name to the TV box's LAN address, for example
-`192.168.1.40`. Give the TV box a fixed address (a DHCP reservation in the router) first.
+Phones on your Wi-Fi must resolve the name to the LAN address of the computer the proxy runs on
+(the TV box in A, the other computer in B), for example `192.168.1.40`. Give that computer a
+fixed address (a DHCP reservation in the router) first. In B, give the TV box one too: the proxy
+connects to it by address.
 
 Choose one:
 - **Router or local DNS** (recommended). Add a host override: `cast.example.net → 192.168.1.40`.
@@ -50,7 +71,7 @@ resolver for this name.
 
 ## 3. Certificate: DNS-01 from a public CA
 
-The box is not reachable from the internet, so use the **DNS-01** challenge. The ACME client
+The proxy is not reachable from the internet, so use the **DNS-01** challenge. The ACME client
 proves you control the domain by creating a TXT record through your DNS provider's API. No port
 is opened to the internet.
 
@@ -70,7 +91,8 @@ is opened to the internet.
 ## 4. Reverse proxy
 
 The proxy must do all of the following:
-- Forward everything (`/`, `/api/…`, `/downloads/…`) to `http://127.0.0.1:8772`.
+- Forward everything (`/`, `/api/…`, `/downloads/…`) to the address **Proxy configuration** shows:
+  `http://127.0.0.1:8772` in A, `https://<TV address>:8773` in B (more on B [below](#a-proxy-on-another-computer)).
 - **Keep the browser's `Host`**, or send it as `X-Forwarded-Host`. The receiver refuses any
   host that is not exactly the one in `browser.origin`.
 - **Pass `Origin` through unchanged.** It is required for every state change and for the
@@ -83,9 +105,12 @@ The proxy must do all of the following:
 - Do not cache anything.
 - Leave the headers the receiver sends untouched (CSP, Referrer-Policy and so on).
 
-Then set the receiver's browser origin to exactly that address, for example
-`https://cast.example.net` (setting `browser.origin`, reported as `browser_origin`). With no
-origin set, the browser listener serves only a page that explains this step.
+The **Address** on the TV (setting `browser.origin`, reported as `browser_origin`) must be exactly
+what phones open, for example `https://cast.example.net`. With no address set, the browser listener
+serves only a page that explains this step.
+
+The files below are complete examples for a proxy on the TV box (A), with extras such as HSTS. The
+text on the TV is the smallest one that works, already filled in.
 
 ### Caddy
 
@@ -130,8 +155,8 @@ server {
     location / {
         proxy_pass http://127.0.0.1:8772;
         proxy_http_version 1.1;
-        proxy_set_header Host              $host;
-        proxy_set_header X-Forwarded-Host  $host;
+        proxy_set_header Host              $http_host;
+        proxy_set_header X-Forwarded-Host  $http_host;
         proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto https;
         proxy_set_header Origin            $http_origin;
@@ -149,13 +174,74 @@ server {
 }
 ```
 
-If the TV box uses a non-standard port (for example `:8443`), the origin includes it
+If the proxy uses a non-standard port (for example `:8443`), the origin includes it
 (`https://cast.example.net:8443`). The receiver's origin must then match it, and the
 Shortcut's address must include it too.
 
+### A proxy on another computer
+
+`127.0.0.1:8772` cannot be reached from another computer, and it stays that way. When you enter the
+proxy's address on the TV, the receiver opens a second port for it, **8773**, with these rules:
+
+- **Encrypted.** It speaks TLS with the TV's own certificate, so sign-in cookies never cross your
+  network in the clear. The proxy must check that certificate; the generated text includes it.
+- **One address.** Only the address you entered may connect. Everybody else is refused.
+- **A shared secret.** Every request must carry the `X-Couchloom-Proxy` header with the secret from
+  the generated text. Keep that text private, like a password.
+- It is closed again when you choose **This TV** or **Turn off**. Turning off also throws the secret
+  away, so copy the configuration again after turning browser access back on.
+- Renewing the TV's certificate, or a new address for the TV, needs a new copy too. **Test** then
+  says the proxy cannot reach the TV.
+
+If the TV box has a firewall, allow port 8773 from the proxy's address only.
+
+For **Caddy** and **nginx**, use the generated text. The certificate block at the end of the nginx
+text goes into its own file, as the comment there says. In others, set the same things by hand:
+
+| Proxy | What to set |
+|---|---|
+| Nginx Proxy Manager, Home Assistant's Nginx Proxy Manager add-on | Proxy host: scheme `https`, forward to the TV's address, port `8773`, **Websockets Support** on. In **Advanced**, paste the `proxy_set_header X-Couchloom-Proxy`, `proxy_set_header Host`, `proxy_ssl_…` and `client_max_body_size` lines of the nginx text, with the certificate file in a folder the add-on can read. |
+| Traefik | A router for the name, and a service with `https://<TV address>:8773`. A `serversTransport` with `serverName: couchloom-cast.local` and the certificate in `rootCAs`; a `headers` middleware with `customRequestHeaders: X-Couchloom-Proxy`. Traefik passes the host and WebSockets by itself. |
+
+Only the generated Caddy and nginx texts have been tried against the receiver. For the others, trust
+**Test**: it checks everything a phone needs.
+
+If the proxy runs in a container, the address the TV sees is usually that of its host. When it is
+another one, **Test** says which address connected.
+
+### Tailscale instead of a proxy
+
+If the TV box and the iPhone are in the same tailnet with HTTPS certificates on, Tailscale can
+be the proxy (A), without a domain or DNS of your own. On the TV box:
+
+```sh
+tailscale serve --bg 8772
+```
+
+Set the address it prints (`https://<tv>.<tailnet>.ts.net`) on the TV, with the proxy on **This TV**,
+and run **Test**. Guests are not in your tailnet, so guest access does not work this way. Do not
+use Funnel: it puts the TV on the internet. This path is not tested by the project.
+
 ## 5. Check it
 
-From a computer on the same Wi-Fi:
+On the TV: **Settings › Browser access › Test**. The TV opens its own address the way a phone does and
+sends a one-time code that only this receiver can answer. In order:
+
+| Step | What it checks |
+|---|---|
+| Name | The name resolves on the TV's network, to an address phones can use |
+| Connection | Something answers there |
+| Certificate | It is trusted, for this name and not expired; a warning when its renewal is overdue |
+| Reaches this TV | This receiver answers, not another site or another TV |
+| Headers | `Host` and `Origin` arrive as the browser sent them; a warning without `X-Forwarded-For` |
+| Sign-in cookie | A cookie comes back `Secure`, `HttpOnly`, `SameSite=Strict`, and is sent on |
+| Live updates | The WebSocket upgrade works |
+| Web app | The page opens, with its security headers |
+
+`couchloom-cast-doctor` runs the same test. The TV trusts the same public authorities as phones do,
+but it is not a phone: it cannot see that a phone uses another DNS server.
+
+From a computer on the same Wi-Fi, for a second opinion:
 
 ```sh
 node web/tools/check-deploy.mjs https://cast.example.net
@@ -176,8 +262,8 @@ The session cookie (`__Host-couchloom`) appears only after pairing, so the tool 
 not observable. On a paired iPhone, you can confirm it in Safari's Web Inspector from a Mac
 (see DEVICE-CHECKS.md).
 
-Then, on an iPhone, open the address, pair from **Settings › Connections › Browser access** on
-the TV, and send a link from the Shortcut.
+Then choose **Set up an iPhone** in **Settings › Browser access**, scan the first code with the
+iPhone, pair, and send a link from the Shortcut.
 
 ## Renewal
 
@@ -197,8 +283,10 @@ the TV, and send a link from the Shortcut.
 
 ## What not to do
 
-- Do not expose `127.0.0.1:8772` on the LAN or the internet, and do not bind it to `0.0.0.0`.
-  Only the proxy should reach it.
+- Do not expose port 8772 on the LAN or the internet, and do not bind it to `0.0.0.0`: it is plain
+  HTTP. For a proxy on another computer, use the setting on the TV, which opens 8773 with TLS.
+- Do not turn off the check of the TV's certificate in the proxy (`tls_insecure_skip_verify`,
+  `proxy_ssl_verify off`).
 - Do not port-forward 443 from the internet. Guests use the TV's guest QR while on your Wi-Fi.
 - Do not add a certificate-warning bypass, a self-signed CA profile, or
   `NODE_TLS_REJECT_UNAUTHORIZED=0` anywhere.

@@ -1,21 +1,25 @@
 # Couchloom Cast behind Caddy: iPhone (Safari) and guests reach the receiver's browser upstream
-# (127.0.0.1:8772) through HTTPS on a name of your own. Android phones do not need this: they use
+# through HTTPS on a name of your own. Android phones do not need this: they use
 # port 8771 with the TV's pinned certificate.
 #
-# 1. Pick a name that resolves to this TV on your network, e.g. cast.home.example (a DNS record
-#    on your router, or a public name you own pointing to the TV's LAN address).
-# 2. Set it on the TV: Couchloom Cast → Settings → Browser access → https://cast.home.example
+# The TV writes the smallest working file, filled in for you: Couchloom Cast → Settings → Browser
+# access → Proxy configuration, or `couchloom-cast-doctor --proxy-config caddy`. This is the longer
+# version, for Caddy on the TV itself (127.0.0.1:8772). All steps: web/docs/DEPLOY.md.
+#
+# 1. Pick a name you own that resolves to the computer Caddy runs on, e.g. cast.home.example (a DNS
+#    record on your router, or a public record with its LAN address).
+# 2. Set it on the TV: Couchloom Cast → Settings → Browser access → Address → https://cast.home.example
 #    (the receiver checks Host and Origin against exactly this value).
-# 3. Run Caddy with this file. It obtains and renews the certificate itself; couchloom-cast-doctor
-#    warns 14 days before it would expire.
+# 3. Run Caddy with this file. It obtains and renews the certificate itself.
+# 4. Choose Test on the TV; couchloom-cast-doctor runs the same test.
 
 cast.home.example {
 	# Public name with a DNS challenge (no port 80 open to the internet), for example:
 	#   tls {
 	#   	dns cloudflare {env.CF_API_TOKEN}
 	#   }
-	# Name only known on your LAN: Caddy's own CA (install its root on each iPhone once).
-	#   tls internal
+	# `tls internal` (Caddy's own CA) is not enough: each iPhone would have to install and fully
+	# trust that CA, and the TV's test reports it as not trusted.
 
 	encode zstd gzip
 
@@ -39,3 +43,19 @@ cast.home.example {
 	# No access log of query strings or fragments: share links and invites carry their secret in the
 	# fragment, which never reaches a server, and Caddy logs nothing here unless told to.
 }
+
+# Caddy on another computer: 127.0.0.1:8772 cannot be reached from there. Choose "Reverse proxy runs
+# on → Another computer" on the TV and enter that computer's address. The TV then listens on port 8773
+# with TLS, for that one address, and only with the secret header. Use the text the TV writes, which
+# holds the secret and the TV's certificate; it has this shape:
+#
+#	reverse_proxy https://<TV address>:8773 {
+#		header_up Host {hostport}
+#		header_up X-Couchloom-Proxy <secret>
+#		transport http {
+#			tls_server_name couchloom-cast.local
+#			tls_trust_pool inline {
+#				trust_der <the TV's certificate>
+#			}
+#		}
+#	}

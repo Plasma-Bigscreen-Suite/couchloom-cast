@@ -1,0 +1,76 @@
+{
+ "_comment": "GET /api/v1/browser (a phone with the configure permission) and the owner snapshot's browser block: the reverse proxy runs on another machine and the last test passed.",
+ "_schema": "browser",
+ "value": {
+  "state": "set_up",
+  "reason": null,
+  "origin": "https://cast.home.example",
+  "checking": false,
+  "upstream": {
+   "place": "lan",
+   "url": "https://couchloom-cast.local:8773",
+   "proxy_address": "192.168.1.5",
+   "listening": true
+  },
+  "phone": {
+   "setup_url": "https://cast.home.example/setup/iphone",
+   "shortcut_url": "https://www.icloud.com/shortcuts/0123456789abcdef0123456789abcdef"
+  },
+  "last": {
+   "at": "2026-12-23T19:05:44Z",
+   "origin": "https://cast.home.example",
+   "ok": true,
+   "reason": null,
+   "steps": [
+    {
+     "id": "name",
+     "state": "pass",
+     "reason": null,
+     "detail": "192.168.1.5"
+    },
+    {
+     "id": "connection",
+     "state": "pass",
+     "reason": null,
+     "detail": "192.168.1.5:443"
+    },
+    {
+     "id": "certificate",
+     "state": "pass",
+     "reason": null,
+     "detail": "61"
+    },
+    {
+     "id": "receiver",
+     "state": "pass",
+     "reason": null,
+     "detail": null
+    },
+    {
+     "id": "headers",
+     "state": "pass",
+     "reason": null,
+     "detail": null
+    },
+    {
+     "id": "cookies",
+     "state": "pass",
+     "reason": null,
+     "detail": null
+    },
+    {
+     "id": "websocket",
+     "state": "pass",
+     "reason": null,
+     "detail": null
+    },
+    {
+     "id": "page",
+     "state": "pass",
+     "reason": null,
+     "detail": null
+    }
+   ]
+  }
+ }
+}

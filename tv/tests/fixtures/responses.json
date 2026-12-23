@@ -127,5 +127,9 @@
   "name": "Immich",
   "state": "connected",
   "detail": null
+ },
+ "browser.config": {
+  "proxy": "caddy",
+  "text": "cast.home.example {\n\t# Not reachable from the internet? Prove the name by DNS:\n\t# tls {\n\t# \tdns <provider> <token>\n\t# }\n\treverse_proxy https://192.168.1.40:8773 {\n\t\theader_up Host {hostport}\n\t\theader_up X-Couchloom-Proxy sample\n\t\ttransport http {\n\t\t\ttls_server_name couchloom-cast.local\n\t\t\ttls_trust_pool inline {\n\t\t\t\ttrust_der MIIBsTCCAVegAwIBAgIUSampleSampleMIIBsTCCAVegAwIBAgIUSampleSampleMIIBsTCCAVegAwIBAgIUSampleSampleMIIBsTCCAVegAwIBAgIUSampleSampleMIIBsTCCAVegAwIBAgIUSampleSampleMIIBsTCCAVegAwIBAgIUSampleSampleMIIBsTCCAVegAwIBAgIUSampleSampleMIIBsTCCAVegAwIBAgIUSampleSampleMIIBsTCCAVegAwIBAgIUSampleSampleMIIBsTCCAVegAwIBAgIUSampleSampleMIIBsTCCAVegAwIBAgIUSampleSampleMIIBsTCCAVegAwIBAgIUSampleSampleMIIBsTCCAVegAwIBAgIUSampleSampleMIIBsTCCAVegAwIBAgIUSampleSampleMIIBsTCCAVegAwIBAgIUSampleSampleMIIBsTCCAVegAwIBAgIUSampleSampleMIIBsTCCAVegAwIBAgIUSampleSampleMIIBsTCCAVegAwIBAgIUSampleSample\n\t\t\t}\n\t\t}\n\t}\n}\n"
  }
 }

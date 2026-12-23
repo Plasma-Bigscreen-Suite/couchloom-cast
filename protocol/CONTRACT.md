@@ -27,9 +27,10 @@ All honour the `XDG_*` variables so tests run in private directories.
 |---|---|---|---|
 | Native TLS | `0.0.0.0:8771`, the TV's own long-lived identity certificate (self-signed, Ed25519/P-256) | Android app | Certificate pin (SPKI SHA-256, base64url) learned at pairing, then bearer device token |
 | Browser upstream | `127.0.0.1:8772` plain HTTP, only reachable through the owner's reverse proxy | Safari web app, guests, Shortcut handoff | `browser_origin` must be configured; exact `Origin`/`Host` match, `Secure; HttpOnly; SameSite=Strict` cookie, CSRF header |
+| Browser upstream for a proxy on another machine | `0.0.0.0:8773`, closed unless `browser.origin` and `browser.proxy_address` are set (section 13); TLS with the identity certificate | The same as the browser upstream | The one peer address `browser.proxy_address` and the shared secret in `X-Couchloom-Proxy`, then every rule of the browser upstream |
 | Local UI | Unix socket `$XDG_RUNTIME_DIR/couchloom-cast/ui.sock` (0600) | TV app, integrations, tests | Same Unix user |
 
-Both network listeners serve the same `/api/v1` routes through one authorization layer.
+The network listeners serve the same `/api/v1` routes through one authorization layer.
 With no `browser_origin` configured, the browser listener serves only a page that says how to
 enable browser pairing; nothing is ever served that asks a person to bypass a certificate warning.
 The bridge's bearer token and the Immich, Music Assistant and Home Assistant credentials never leave the receiver.
@@ -43,7 +44,7 @@ Discovery: mDNS `_couchloom-cast._tcp`, TXT `tv_id`, `name`, `protocol=1`, `fp=<
 | Role | Gets |
 |---|---|
 | `owner` | Local UI socket only. Everything. |
-| `device` | A paired phone or browser. Permissions per device: `interrupt` (`play_now`, `ask`, `queue_only`, `block`; new devices start at `ask`), `wake`, `remote`, `private_albums`, `history`. A device can never change its own permissions. |
+| `device` | A paired phone or browser. Permissions per device: `interrupt` (`play_now`, `ask`, `queue_only`, `block`; new devices start at `ask`), `wake`, `remote`, `private_albums`, `history`, `configure` (section 13; false for new devices). A device can never change its own permissions. |
 | `guest` | One TV, until the invite ends. May resolve, queue, ask to play now, see the queue (titles and first names only), manage its own pending items. Nothing else. |
 
 Every route checks the role and permission on the receiver. Errors use
@@ -191,7 +192,7 @@ previous app's focus through the bridge when the surface closes.
 
 Settings keys (per TV): `tv.name`, `cec.wake_and_switch` (false), `guest.decision`
 (`ask`|`queue_only`|`block`), `history.enabled` (false), `artwork.colors` (`artwork`|`theme`),
-`airplay.enabled` (false), `browser.origin` (null), `setup.done` (false).
+`airplay.enabled` (false), `browser.origin` (null), `browser.proxy_address` (null; section 13), `setup.done` (false).
 
 ## 9. Fresh install
 
@@ -350,3 +351,40 @@ and when the TV asks (`couchloom-cast-update.path`). The receiver never installs
   open; `transfer` while a file is `receiving` or `validating`.
 - **Setting.** `update.auto` (true): the nightly run is skipped (`auto_off`) when false. Update now
   works either way.
+
+## 13. Browser access (2026-12-23)
+
+Additive; logged in `CHANGES.md`. The owner's HTTPS address in front of the browser upstream, set on
+the TV (T23) or by a phone the owner allows to.
+
+- **Settings.** `browser.origin`: `https://host[:port]`, normalised (lower case, IDNA, no `:443`, no
+  trailing `/`); refused with a path, user info, query, another scheme, a name no phone can use
+  or an IP address (unless `browser_allow_ip_origin` in `receiver.json`). `browser.proxy_address`:
+  null while the reverse proxy runs on the TV, else the one private address it connects from.
+- **Upstream.** `tv`: `http://127.0.0.1:8772`. `lan`: `https://<TV address>:8773`, open only while both
+  settings are set. The proxy checks the identity certificate (name `couchloom-cast.local`) and sends
+  `X-Couchloom-Proxy: <secret>`. The secret is random, kept in a 0600 file, given out only by
+  `browser.config`, and replaced after `browser.off`. Host, Origin, cookie and CSRF rules do not change.
+- **State.** The owner snapshot carries `browser` [`browser`], and the owner-only event `browser` the same
+  object whenever it changes: `{"state": "off"|"set_up"|"problem", "reason": BROWSER_REASONS|null,
+  "origin", "checking": bool, "upstream": {"place": "tv"|"lan", "url", "proxy_address", "listening"},
+  "phone": {"setup_url", "shortcut_url"}, "last": browser_check|null}`. Phones and guests never get
+  the event.
+- **Test** [`browser_check`]. The receiver opens its own origin with a one-time nonce only it can
+  answer: `{"at", "origin", "ok", "reason", "steps": [{"id", "state": "pass"|"warn"|"fail"|"skipped",
+  "reason", "detail"}]}`, steps in the order of `BROWSER_STEPS`: `name`, `connection`, `certificate`,
+  `receiver`, `headers`, `cookies`, `websocket`, `page`. A `warn` does not fail the test. Clients word
+  `reason` themselves; `detail` is an address, a host, a status or a number of days. The origin may
+  resolve to a private address for this test and for nothing else.
+- **Local socket.** `browser.status` → [`browser`]; `browser.test` → [`browser`] at once, the result
+  arrives as the event; `browser.config {proxy: "caddy"|"nginx"}` → [`browser_config`] `{"proxy",
+  "text"}`; `browser.off` clears both settings, the secret and the last result → [`browser`].
+  `conflict` without an origin.
+- **Permission `configure`** (false for new devices; T15). It opens these routes, on the native
+  listener only: a browser session gets `forbidden`, so what browsers may do is never decided from a
+  browser.
+  - `GET /api/v1/settings` → [`device_settings`]; `PUT /api/v1/settings` `{"key", "value"}`
+    [`settings_put`] for `DEVICE_SETTINGS`: `browser.origin`, `browser.proxy_address`, `shortcut.url`.
+  - `GET /api/v1/browser` → [`browser`]; `DELETE /api/v1/browser` turns it off.
+  - `POST /api/v1/browser/test` → `{"check": browser_check}`, answered when the test ends (up to 45 s).
+  - `GET /api/v1/browser/config?proxy=caddy|nginx` → [`browser_config`].
