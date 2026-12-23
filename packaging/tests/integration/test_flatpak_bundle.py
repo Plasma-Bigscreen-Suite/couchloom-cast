@@ -333,23 +333,34 @@ def test_update_now_reaches_the_host_without_any_new_permission(receiver, instal
 
 
 def newer_bundle(installed, name: str) -> str:
-    """The same app as a new commit (as a newer release would be), as a bundle: the bundle imported
-    into a local repository, committed again on top of itself (``--force``: the content is the same)
-    and bundled."""
+    """A bundle of a newer commit of the installed app, as a newer release's bundle is to the
+    installed one: the installed commit, copied out of the private installation into a local
+    repository and committed again on top of itself (``--force``: the content is the same), bundled
+    as a delta from the installed commit. Only the commit differs, so making it takes seconds
+    instead of compressing the whole app again; ``flatpak install --bundle`` installs it through
+    the same steps as a full bundle (a delta bundle only also needs its source commit installed)."""
     repo = installed["HOME"] / "bundle-repo"
     ref = f"app/{APP_ID}/{flatpak('--default-arch').stdout.strip()}/stable"
+    before = installed_commit()
     out = installed["HOME"] / f"{name}.flatpak"
     steps = [
+        ["ostree", "init", "--mode=bare-user-only", f"--repo={repo}"],
+        ["ostree", "pull-local", f"--repo={repo}", str(installed["FLATPAK_USER_DIR"] / "repo"), before],
+        ["ostree", "refs", f"--repo={repo}", f"--create={ref}", before],
         ["flatpak", "build-commit-from", "--force", f"--src-ref={ref}", f"--subject={name}", str(repo), ref],
-        ["flatpak", "build-bundle", f"--runtime-repo={FLATHUB}", str(repo), str(out), APP_ID, "stable"],
+        [
+            "flatpak",
+            "build-bundle",
+            f"--from-commit={before}",
+            f"--runtime-repo={FLATHUB}",
+            str(repo),
+            str(out),
+            APP_ID,
+            "stable",
+        ],
     ]
-    if not repo.exists():
-        steps[:0] = [
-            ["ostree", "init", "--mode=archive-z2", f"--repo={repo}"],
-            ["flatpak", "build-import-bundle", str(repo), os.environ["COUCHLOOM_CAST_FLATPAK_BUNDLE"]],
-        ]
     for step in steps:
-        done = subprocess.run(step, capture_output=True, text=True, timeout=1800)
+        done = subprocess.run(step, capture_output=True, text=True, timeout=600)
         assert done.returncode == 0, (step, done.stdout, done.stderr)
     return str(out)
 
