@@ -310,6 +310,7 @@ DETAIL = Maybe(
         {"code": ID, "message": TEXT},
         {
             "player": Maybe(ID),
+            "player_name": Maybe(TEXT),
             "phase": Str(enum=C.PHASES),
             "shown": Str(enum=C.SHOWN),
             "partial": PARTIAL,

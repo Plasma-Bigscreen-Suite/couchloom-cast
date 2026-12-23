@@ -114,7 +114,8 @@ Routing and progress (added 2026-12-23, `info.capabilities.player_availability` 
 - `detail` also has `phase` (`resolving`, `opening_app`, `searching`, `shown`, `playing`), `shown`, what
   the app was observed to show (`item`, `search`, `now_playing`, `app`), and `partial`
   `{"code":"ui_not_opened","message","retry":"show"}` when the music plays and the app's screen did not
-  open. `opening` is acceptance, not success. An app that accepts an item and never confirms it gets
+  open. `player` is one of the `players[]` listed for the candidate, unless a person at the TV chose
+  another match; `player_name` names it either way. `opening` is acceptance, not success. An app that accepts an item and never confirms it gets
   `ready` when it was seen to show it, else `opening` with code `uncertain`, after a minute.
 - `POST /api/v1/commands/{command_id}/show` opens the app's screen again for what is on the TV now and
   answers like `GET /api/v1/commands/{command_id}`. It never plays anything. `conflict` when the

@@ -142,6 +142,11 @@ class Subscriber:
             self.queue.put_nowait(None)
 
 
+def _player_of(item: dict[str, Any]) -> dict[str, str]:
+    """The player in a ``detail``: its name too, as a phone may not have had it among its choices."""
+    return {"player": item["player"]["id"], "player_name": item["player"]["name"]}
+
+
 def _problem_dict(problem: Problem | None) -> dict[str, Any] | None:
     if problem is None:
         return None
@@ -304,6 +309,13 @@ class Receiver:
                 await asyncio.wait_for(player.close(), CALL_TIMEOUT)
             except Exception as error:
                 LOG.warning("Closing player %s failed: %s", getattr(player, "id", "?"), type(error).__name__)
+        for cid, connection in self.registry.connections.items():
+            close = getattr(connection, "close", None)  # optional: one that keeps a socket open
+            if close is not None:
+                try:
+                    await asyncio.wait_for(close(), CALL_TIMEOUT)
+                except Exception as error:
+                    LOG.warning("Closing connection %s failed: %s", cid, type(error).__name__)
         self._persist()
         self.store.close()
 
@@ -1415,7 +1427,7 @@ class Receiver:
         detail = cmd.get("detail") or {}
         if detail.get("code") != "not_saved":
             detail = {"code": phase, "message": message}
-        self._set_status(cmd, "opening", {**detail, "phase": phase, "player": item["player"]["id"]})
+        self._set_status(cmd, "opening", {**detail, "phase": phase, **_player_of(item)})
 
     def _observed(self, cmd: dict[str, Any], item: dict[str, Any], status: str) -> dict[str, Any] | None:
         """The detail for a status the player itself reported, with what is on the screen."""
@@ -1435,7 +1447,7 @@ class Receiver:
             detail = {"code": "opening_app", "message": f"{name} is loading this", "phase": phase}
         if cmd.get("saved") is False:
             detail.update(code="not_saved", message="Used once; this phone may not change defaults")
-        detail["player"] = item["player"]["id"]
+        detail.update(_player_of(item))
         if shown:
             detail["shown"] = shown
         if cmd.get("partial"):
@@ -1478,7 +1490,7 @@ class Receiver:
             cmd["partial"] = cmd["shown"] = None
             name = item["player"]["name"]
             detail = {"code": "opening_app", "message": f"Opening {name}", "phase": "opening_app"}
-            self._set_status(cmd, item["status"], {**detail, "player": item["player"]["id"]})
+            self._set_status(cmd, item["status"], {**detail, **_player_of(item)})
             self._spawn(self._present(item))
         return self._result(self._cmd(command_id))
 
@@ -1531,9 +1543,7 @@ class Receiver:
             self.emit_queue(changed=False)
             return
         message = f"{name} accepted this but has not confirmed that it plays"
-        self._set_status(
-            cmd, "opening", {"code": "uncertain", "message": message, "player": item["player"]["id"]}
-        )
+        self._set_status(cmd, "opening", {"code": "uncertain", "message": message, **_player_of(item)})
 
     def _idle(self) -> bool:
         return self.now is None or self.now["status"] in TERMINAL_STATUSES
@@ -2072,7 +2082,7 @@ class Receiver:
         if wait is None:
             wait = problem.code == "player_unreachable"
         LOG.info("Command %s failed: %s (%s)", cmd["command_id"], problem.code, item["player"]["id"])
-        detail = {"code": problem.code, "message": problem.message, "player": item["player"]["id"]}
+        detail = {"code": problem.code, "message": problem.message, **_player_of(item)}
         in_queue = any(q["item_id"] == item["item_id"] for q in self.queue)
         if in_queue:
             item["status"] = "failed"
@@ -2235,9 +2245,7 @@ class Receiver:
             if after_restart
             else "The TV app did not confirm it opened this"
         )
-        self._set_status(
-            cmd, "failed", {"code": "timeout", "message": message, "player": item["player"]["id"]}
-        )
+        self._set_status(cmd, "failed", {"code": "timeout", "message": message, **_player_of(item)})
         self._kick()
 
     def _confirmed(self, item: dict[str, Any], state: PlaybackState) -> None:
@@ -2274,7 +2282,7 @@ class Receiver:
             item["detail"] = {
                 "code": state.problem.code,
                 "message": state.problem.message,
-                "player": item["player"]["id"],
+                **_player_of(item),
             }
         return changed_status
 

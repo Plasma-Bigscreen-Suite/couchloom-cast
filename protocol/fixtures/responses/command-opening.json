@@ -11,7 +11,8 @@
    "code": "opening_app",
    "message": "Opening Stremio TV",
    "phase": "opening_app",
-   "player": "stremio"
+   "player": "stremio",
+   "player_name": "Stremio TV"
   }
  }
 }

@@ -12,6 +12,7 @@
    "message": "Couchside shows a search for this; choose what to play there",
    "phase": "shown",
    "player": "couchside",
+   "player_name": "Couchside",
    "shown": "search"
   }
  }

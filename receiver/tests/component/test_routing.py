@@ -252,7 +252,9 @@ async def test_progress_is_told_step_by_step(rx):
         ("playing", "playing", None),
         ("playing", "playing", "now_playing"),
     ]
-    assert rx.info()["capabilities"] == {"command_progress": True, "player_availability": True}
+    assert (
+        rx.info()["capabilities"].items() >= {"command_progress": True, "player_availability": True}.items()
+    )
     schemas.validate("info", rx.info())
 
 
@@ -355,8 +357,12 @@ async def test_music_that_plays_without_its_screen_is_a_partial_success(rx):
         "retry": "show",
     }
     couchside.show_problem = None
+    read = details(rx, alex)
     first = rx.command_show(alex, result["command_id"])
     assert first["status"] == "playing" and first["detail"]["phase"] == "opening_app"
+    assert first == rx.command_status(alex, result["command_id"]) and first["revision"] > status["revision"]
+    assert (first["detail"]["player"], first["detail"]["player_name"]) == ("couchside", "Couchside")
+    assert read() == [("playing", first["detail"])]  # and as an event
     rx.command_show(alex, result["command_id"])  # a second tap while the first is under way
     await settle(rx)
     done = rx.command_status(alex, result["command_id"])

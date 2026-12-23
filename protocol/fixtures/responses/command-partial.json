@@ -12,6 +12,7 @@
    "message": "Music is playing, but Couchside could not be opened.",
    "phase": "playing",
    "player": "couchside",
+   "player_name": "Couchside",
    "partial": {
     "code": "ui_not_opened",
     "message": "Music is playing, but Couchside could not be opened.",
