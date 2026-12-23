@@ -137,6 +137,8 @@ modules:
 
   # The decision surfaces (T05, T08, T12, T17, T20) are a layer-shell overlay on Plasma's Wayland
   # session (tv/docs/COMPONENTS.md); the runtime has no org.kde.layershell.
+  # KDE sources come from KDE's read-only mirror on GitHub, each pinned by commit: invent.kde.org
+  # refuses some build hosts with 403.
   - name: layer-shell-qt
     buildsystem: cmake-ninja
     config-opts:
@@ -145,7 +147,7 @@ modules:
       - -DBUILD_TESTING=OFF
     sources:
       - type: git
-        url: https://invent.kde.org/plasma/layer-shell-qt.git
+        url: https://github.com/KDE/layer-shell-qt.git
         tag: v6.8.4
         commit: 034a61bc3d1dce51906803eeaa8752abff4c297c
 
@@ -163,7 +165,7 @@ modules:
       - install -Dm644 -t ${FLATPAK_DEST}/share/licenses/${FLATPAK_ID}/bigscreen-ui LICENSES/*.txt
     sources:
       - type: git
-        url: https://invent.kde.org/libraries/bigscreen-ui.git
+        url: https://github.com/KDE/bigscreen-ui.git
         commit: ef7d939b8de6485ae2a64a7bce21182cd7991df6
 
   # The Python dependencies, from the hashed lock (requirements.txt): written by pydeps.py at
