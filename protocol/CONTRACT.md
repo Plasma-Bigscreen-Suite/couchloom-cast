@@ -195,7 +195,10 @@ fixture in `fixtures/responses/` (`{"_comment","_schema","value"}`; `value` vali
   `{"type":"mirror_signal","mirror_id","sdp":{"type":"answer","sdp"}}` that already carries the
   TV's host candidates (the TV does not trickle; other implementations may send `candidate`
   messages in the same shape). Only LAN host candidates are used. State is reported through the
-  `mirror` block (`connecting` → `live` → gone). Without WebRTC support on the TV,
+  `mirror` block (`connecting` → `live` → gone). When the TV ends a mirror that never showed a
+  picture it first sends `{"type":"mirror_signal","mirror_id","problem":{"code","message"}}`
+  (`timeout` with what was missing: no offer, no network route, no secure link or no picture;
+  `unsupported_media` for an unusable offer), so the phone can show the reason. Without WebRTC support on the TV,
   `POST /api/v1/mirror` answers `503 unavailable` with a plain message.
 - **History for phones.** Device snapshots never carry `history`; phones read
   `GET /api/v1/history` (only their own rows; the `history` permission is required). The `history`

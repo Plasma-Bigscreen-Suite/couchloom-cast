@@ -36,6 +36,14 @@ shipped source file (`docs/COVERAGE.md`).
 The Playwright WebKit suites (`web/tests/browser`, `web/tests/receiver`) are run by hand for the
 `rendered` label and accessibility checks; they are not a CI level.
 
+`tests/interop` is run by hand too (`sh tests/interop/run.sh`, Docker): screen mirroring with a
+real libwebrtc sender (Playwright's Chromium) against the real `couchloom-castd`, signalling as the
+Android app does (offer, trickled host candidates, end of candidates) over the native events
+socket. The receiver's own mirror sink feeds a recording `mpv`, which proves that whole frames
+arrive, that a landscape start stays landscape, and that turning the phone mid-stream restarts the
+picture at the new size with its aspect kept. It is not a CI level because it needs a browser
+build; the aiortc loopback tests in `media/tests/component` cover the same code in CI.
+
 ## Acceptance scenarios
 
 Acceptance scenarios (brief, "Acceptance tests") map to `tests/e2e/`:
