@@ -23,6 +23,8 @@ Bigscreen Bridge already solves both for Glance, Ambient and Assist (bigscreen-b
 name goes and the bridge ends the guard by itself. Without the bridge, or with an unpatched
 bridge, the surface still opens: the guard and the focus restore are skipped and logged.
 
+A ``mirror`` surface also holds the screen saver off and ends one that shows (``screensaver.py``).
+
 Usage by the receiver (agent 1) when it sends a ``surface`` event that raises a decision::
 
     ticket = await coordinator.opening("incoming_cast")   # before the TV app maps the surface
@@ -39,6 +41,7 @@ import uuid
 from dataclasses import dataclass
 
 from .bus import SessionBus, call, ok
+from .screensaver import ScreenSaver
 
 log = logging.getLogger(__name__)
 
@@ -53,12 +56,13 @@ APPS = ("couchside", "stremio", "flimmer", "vacuumtube")  # the bridge's fixed a
 FOCUS_TIMEOUT_S = 12.0  # the bridge waits for KWin to confirm the window; give it time
 
 
-@dataclass
+@dataclass(eq=False)
 class Ticket:
     surface: str
     guard_id: str | None  # None: no guard (no bridge, an unpatched bridge, or the bridge refused)
     previous_app: str | None  # the bridge's id of the application in front before the surface
     closed: bool = False
+    awake: asyncio.Task[str | None] | None = None  # a mirror holds the screen saver off meanwhile
 
 
 class SurfaceCoordinator:
@@ -67,7 +71,8 @@ class SurfaceCoordinator:
         (``CastService.ensure``); the bridge refuses a guard for an owner not on the bus."""
         self.bus = bus
         self.ensure_owner = ensure_owner
-        self._open: dict[str, Ticket] = {}
+        self.screen_saver = ScreenSaver(bus)
+        self._open: list[Ticket] = []
 
     async def opening(self, surface: str) -> Ticket:
         if surface not in SURFACES:
@@ -87,8 +92,9 @@ class SurfaceCoordinator:
         elif reply is not None:
             log.info("Bigscreen Bridge refused a guard for %s: %s", surface, reply.error_name)
         ticket = Ticket(surface, guard_id, previous)
-        if guard_id:
-            self._open[guard_id] = ticket
+        if surface == "mirror":  # not waited for: the surface opens without it
+            ticket.awake = asyncio.create_task(self.screen_saver.hold_off())
+        self._open.append(ticket)
         return ticket
 
     async def closed(self, ticket: Ticket, *, restore_focus: bool = True) -> None:
@@ -97,6 +103,10 @@ class SurfaceCoordinator:
         if ticket.closed:
             return
         ticket.closed = True
+        if ticket in self._open:
+            self._open.remove(ticket)
+        if ticket.awake is not None:
+            await self.screen_saver.release(await ticket.awake)
         bus = await self.bus.get()
         if bus is None:
             return
@@ -115,11 +125,10 @@ class SurfaceCoordinator:
             if not ok(reply):
                 log.info("Could not give the focus back to %s", ticket.previous_app)
         if ticket.guard_id:
-            self._open.pop(ticket.guard_id, None)
             await call(bus, BRIDGE, BRIDGE_PATH, INTERRUPTIONS, "End", "s", [ticket.guard_id])
 
     async def close_all(self) -> None:
-        for ticket in list(self._open.values()):
+        for ticket in list(self._open):
             await self.closed(ticket, restore_focus=False)
 
     @staticmethod
