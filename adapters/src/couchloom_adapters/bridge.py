@@ -232,6 +232,9 @@ class BridgeLink:
                 await self._drop()
                 self.last_error = "The Bigscreen Bridge is not running"
                 raise BridgeError("player_unreachable", self.last_error) from exc
+            except asyncio.CancelledError:  # stopped while connecting: leave no open session behind
+                await self._drop()
+                raise
             self.last_error = None
             self._state(first)
             self._reader = asyncio.create_task(self._read(self._ws))

@@ -97,6 +97,11 @@ class CouchsideAdapter(AdapterBase):
         self._changed = asyncio.Event()
         self._subscribed = None
 
+    async def close(self) -> None:
+        await super().close()
+        if self.bridge is not None:
+            await self.bridge.close()  # shared; closing it again does nothing
+
     # -- music assistant plumbing --------------------------------------------------------------
     async def _client(self):
         client = await self.music.get_client()

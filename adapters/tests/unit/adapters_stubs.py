@@ -55,7 +55,11 @@ class StubBridge:
         self.reachable = True
         self.controls: list[tuple[str, dict]] = []
         self.requests: list[tuple[str, dict]] = []
+        self.closed = False
         self.replies: dict[str, Any] = {}  # command -> result, or a BridgeError to raise
+
+    async def close(self) -> None:
+        self.closed = True
 
     def subscribe(self, listener):
         self.listeners.append(listener)

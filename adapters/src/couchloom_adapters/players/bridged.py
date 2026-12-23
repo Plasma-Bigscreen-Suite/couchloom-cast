@@ -100,6 +100,10 @@ class _Bridged(AdapterBase):
         self._changed = asyncio.Event()
         bridge.subscribe(self._snapshot)
 
+    async def close(self) -> None:
+        await super().close()
+        await self.bridge.close()  # shared; closing it again does nothing
+
     def _snapshot(self, _frame: dict) -> None:
         self._changed.set()
         state = self._state_now()

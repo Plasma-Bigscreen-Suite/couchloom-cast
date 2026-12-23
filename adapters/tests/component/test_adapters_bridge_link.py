@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import socket
 
@@ -220,3 +221,24 @@ async def test_websocket_messages_the_fake_bridge_does_not_understand(bridge):
             await ws.send_bytes(b"\x00")
             closing = await ws.receive()
             assert closing.type in (WSMsgType.CLOSE, WSMsgType.CLOSED, WSMsgType.CLOSING)
+
+
+async def test_stopping_while_it_connects_leaves_no_open_session():
+    """A receiver stopped during the handshake must not leave a socket (and a traceback) behind."""
+    accepted = asyncio.Event()
+
+    async def silent(reader, writer):
+        accepted.set()
+        await reader.read()
+        writer.close()
+
+    async with await asyncio.start_server(silent, "127.0.0.1", 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        client = BridgeLink(url=f"http://127.0.0.1:{port}/ws", token=TOKEN)
+        task = asyncio.create_task(client.connect())
+        await asyncio.wait_for(accepted.wait(), 5)
+        session = client._session
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert session.closed and client._session is None
