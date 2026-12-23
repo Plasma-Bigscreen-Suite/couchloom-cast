@@ -60,7 +60,7 @@ The updater asks GitHub for this repository's latest release (nothing else is co
 nothing is sent), never installs an older version, downloads over HTTPS and checks the file's
 SHA-256 before installing (the tarball against `SHA256SUMS`, the Flatpak bundle against its
 `.sha256`). It installs the per-user release with its own `install.sh`, or the Flatpak with
-`flatpak install --user --bundle --or-update`, and restarts the receiver only when it installed
+`flatpak install --user --bundle --reinstall` (as `install.sh --flatpak`), and restarts the receiver only when it installed
 something. While something is playing, mirroring or receiving a file it waits (every 10 minutes,
 for up to 4 hours) and otherwise tries again the next night. Update now while something plays
 asks on the TV first. T16 shows the version, the last check and its result, and the step under

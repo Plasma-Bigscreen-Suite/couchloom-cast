@@ -334,7 +334,8 @@ def test_update_now_reaches_the_host_without_any_new_permission(receiver, instal
 
 def test_the_host_updater_reads_and_reinstalls_the_bundle(installed):
     """The updater's own commands against the real flatpak: the installed version, and installing
-    a bundle over the same app (`--bundle --or-update`), which is what an update does."""
+    a bundle over the installed app (`--bundle --reinstall`), which is what an update does. (Plain
+    `--or-update` is refused for a bundle: "already installed".)"""
     units = installed["HOME"] / ".config/systemd/user"
     units.mkdir(parents=True, exist_ok=True)
     (units / "couchloom-castd.service").write_text(
@@ -352,7 +353,7 @@ def test_the_host_updater_reads_and_reinstalls_the_bundle(installed):
     assert state["install"] == "flatpak" and state["version"] and state["version"][0].isdigit()
     bundle = os.environ["COUCHLOOM_CAST_FLATPAK_BUNDLE"]
     again = flatpak(
-        "install", "--user", "--bundle", "--noninteractive", "--or-update", "-y", bundle, check=False
+        "install", "--user", "--bundle", "--noninteractive", "--reinstall", "-y", bundle, check=False
     )
     assert again.returncode == 0, again.stdout + again.stderr
 

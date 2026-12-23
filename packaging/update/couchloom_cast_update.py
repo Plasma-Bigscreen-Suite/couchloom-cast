@@ -361,7 +361,9 @@ def unpack(archive: Path, dest: Path) -> Path:
 def install(places: Places, version: str, path: Path, runner: Runner = run_quiet) -> None:
     if places.kind == FLATPAK:
         done = runner(
-            ["flatpak", "install", "--user", "--bundle", "--noninteractive", "--or-update", "-y", str(path)]
+            # --reinstall, as install.sh --flatpak: flatpak refuses a bundle of an installed app
+            # ("already installed") even with --or-update. Settings and pairings in ~/.var/app stay.
+            ["flatpak", "install", "--user", "--bundle", "--noninteractive", "--reinstall", "-y", str(path)]
         )
         if done.returncode != 0:
             raise UpdateError("install_failed", f"flatpak install exited with {done.returncode}")
