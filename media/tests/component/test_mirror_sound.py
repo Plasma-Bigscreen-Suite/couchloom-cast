@@ -127,6 +127,38 @@ def test_what_the_level_asks_for_is_done(bench, caplog):
     assert "ran out 0 time(s), 1 packet(s) left out" in caplog.text
 
 
+def test_a_latency_read_while_the_process_stood_still_is_read_again(bench):
+    """The defect of 2026-12-23: a pause between reading the latency and the time looked like a gap, and
+    20 ms of silence went into sound that was playing."""
+    b = bench()
+    read: list[float] = []
+    waits = [0.0, 0.0, 0.03, 0.0, 0.0, 0.03, 0.03, 0.03, 0.0]
+    seen = []
+
+    def latency() -> float:
+        if waits:
+            time.sleep(waits.pop(0))
+        read.append(0.06)
+        return 0.06
+
+    def plan(latency, waiting, now, seconds):
+        seen.append((latency, time.monotonic() - now < 0.02))
+        return 0.0, 0
+
+    b.feed(1)
+    b.outputs[0].latency = latency
+    b.player.prompt = 0.02
+    b.player.level.plan = plan
+    b.feed(2)
+    b.player.push(PACKET, 9)
+    until(lambda: len(b.outputs[0].written) == 4)
+    until(lambda: not waits)
+    b.player.close()
+    # the second packet's latency was read twice; the third's three times, and then left out
+    assert [latency for latency, _ in seen] == [0.06, 0.06, None] and all(prompt for _, prompt in seen)
+    assert b.player.queued == 0.06
+
+
 def test_a_slow_output_never_keeps_more_than_half_a_second(bench):
     b = bench()
     b.feed(1)

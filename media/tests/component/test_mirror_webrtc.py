@@ -4,6 +4,7 @@ address of this machine, with a window and a sound output the test controls."""
 from __future__ import annotations
 
 import asyncio
+import gc
 import logging
 import sys
 import threading
@@ -588,14 +589,33 @@ async def test_the_phones_sound_is_played_in_step(need, caplog):
             await asyncio.sleep(0.05)
     assert stats["audio"]["state"] == "playing" and stats["audio"]["codec"] == "OPUS"
     assert abs(stats["audio"]["drift"]) < 0.5
+    assert stats["audio"]["output_latency"] == 0.2
+    # in the receiver: the output's 0.2 s less the packet itself, and what it waited for the next one
+    assert 0.17 < stats["audio"]["latency"] < 0.35
+    assert stats["audio"]["ran_out"] == 0 and stats["audio"]["left_out"] >= 0
     assert output.played > 960
     assert 0 < receiver.sessions["m1"].sync.hold < 1 / 30
     await asyncio.sleep(0.6)
     assert "sound wanted, profile movie" in caplog.text and "Mirror m1: sound playing" in caplog.text
-    assert "ms behind the picture" in caplog.text and not privacy_findings(caplog.text)
+    assert "ms behind the picture" in caplog.text and "ms in the receiver, ran out 0 time(s)" in caplog.text
+    assert not privacy_findings(caplog.text)
     await phone.close()
     await receiver.stop("m1")
     assert output.closed.is_set()
+
+
+async def test_the_garbage_collector_leaves_what_was_there_alone(need):
+    """It stopped every thread for 60 ms a second to look through the whole receiver."""
+    need(aiortc_available(), "aiortc is not installed")
+    receiver = WebRTCMirrorReceiver(Windows(), connect_timeout=20)
+    before = gc.get_freeze_count()
+    assert (await receiver.start("m1", lambda _m: asyncio.sleep(0))).ok
+    try:
+        assert gc.get_freeze_count() > before + 10_000
+        assert len(gc.get_objects()) < 10_000  # what a collection looks through now
+    finally:
+        await receiver.stop("m1")
+    assert gc.get_freeze_count() == 0
 
 
 async def test_a_lost_packet_of_sound_is_not_waited_for(need):

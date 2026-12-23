@@ -79,6 +79,8 @@ All wait for audio.
 | S10 | Speak near the phone during S01 | the voice is never heard on the TV | manual, needs hardware |
 | S11 | Stop mirroring while music plays | the TV is silent at once and the phone plays by itself again | manual, needs hardware |
 | S12 | The per-user install on a TV without `libpulse-simple`, or with the sound server stopped | the picture is mirrored; the phone and the doctor say there is no sound | manual, needs hardware |
+| S13 | Play a 440 Hz tone for 11 minutes and record what the TV plays; note the log's last line about sound | `ran out 0 time(s), 0 packet(s) left out`; no silent 10 ms; every 10 s within 0.05 % of the average pitch | failed 2026-12-23 before the fix (19 times, 10 silences, 0.11 %); to do again |
+| S14 | Flash and beep together, at least 20 times; compare with `drift` and `latency` of `mirror.stats` at the same time | the measured offsets' median within 40 ms; its difference from `drift` stays the same from run to run (it is the phone's own); `latency` 60 to 150 ms | manual, needs hardware |
 
 ## Mirroring: remote and focus
 

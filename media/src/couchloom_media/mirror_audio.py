@@ -10,11 +10,15 @@ which a ``pacat`` or ``pw-cat`` child would not.
 **Buffer.** Everything that arrives goes to the sound server at once, which plays on while this
 process or the network is late; what waits here is bounded. How much must be there depends on the
 network: ``Level`` starts with ``START`` seconds and then looks at what the latest packet of the last
-ten seconds still found. It keeps that at ``SPARE``: a phone on Wi-Fi, whose packets come up to 100 ms
-late, gets about 110 ms, a quiet link half of that. The same measure shows the drift between the
-phone's sound clock and the TV's. Corrections are single packets one sample (0.1%) longer or shorter,
-which nobody hears. Where the sound did run out, a little silence is added, so that it does not run
-out again; a backlog after a pause of the network is cut out once, not played late.
+half minute still found, and keeps that at ``SPARE``. The same measure shows the drift between the
+phone's sound clock and the TV's. The correction is a rate, at most 0.04%, that changes slowly: a
+sample more or less in evenly spread packets, which nobody hears. Silence is only added where the sound
+did run out; a backlog after a pause of the network is cut out once, not played late.
+
+What tells that the sound ran out is the *playout offset*: now + latency - what was written. It stands
+still while the sound plays, whatever the buffer does, and steps by the length of a gap. A latency and
+a time that do not belong together (the process stood still between reading them) look the same, so
+``AudioPlayer`` never uses such a pair.
 
 **In step.** Sound sets the pace: it cannot be held or skipped without being heard. Both streams'
 RTCP sender reports map their timestamps to the phone's clock, so the delay from capture to the
@@ -22,6 +26,11 @@ speaker and from capture to the screen can be compared (``LipSync``). The pictur
 earlier; it is held for at most ``MAX_HOLD``, and never so long that the next picture would be
 dropped, so that the sound is no more than ``TOLERANCE`` behind.
 Without sound, or before both reports arrived, pictures are never held.
+
+**Measured.** ``LipSync.offset`` compares when the sound left the sound server's output with when the
+window took the picture, each since the phone's time stamp on it: neither the panel nor the speaker is
+in it, nor what the phone did before it stamped them. ``SoundDelay`` is the time from a packet's arrival
+to the same moment at the output.
 """
 
 from __future__ import annotations
@@ -34,6 +43,7 @@ import time
 from array import array
 from collections import deque
 from collections.abc import Callable
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -133,22 +143,46 @@ class PulseOutput:
         self._lib.pa_simple_free(self._stream)
 
 
+@lru_cache(maxsize=8)
+def _between(count: int, change: int) -> list[tuple[int, int, int, int, float, float, float, float]]:
+    """For each sample of ``count + change``: the four samples around its place, and their weights
+    (Catmull-Rom: straight lines would dull the treble)."""
+    step, table = (count - 1) / (count + change - 1), []
+    for i in range(count + change):
+        left = min(int(i * step), count - 2)
+        x = i * step - left
+        table.append(
+            (
+                max(left - 1, 0),
+                left,
+                left + 1,
+                min(left + 2, count - 1),
+                x * (x * (2 - x) - 1) / 2,
+                (x * x * (3 * x - 5) + 2) / 2,
+                x * (x * (4 - 3 * x) + 1) / 2,
+                x * x * (x - 1) / 2,
+            )
+        )
+    return table
+
+
 def stretch(pcm: bytes, change: int) -> bytes:
-    """The same sound in ``change`` more (or fewer) samples, linearly interpolated."""
+    """The same sound in ``change`` more (or fewer) samples."""
     source = array("h", pcm)
     count = len(source) // CHANNELS
     if not change or count < 2 or count + change < 2:
         return pcm
-    out = array("h")
-    step = (count - 1) / (count + change - 1)
-    for i in range(count + change):
-        at = i * step
-        left = min(int(at), count - 2)
-        part = at - left
-        for channel in range(CHANNELS):
-            a = source[left * CHANNELS + channel]
-            b = source[(left + 1) * CHANNELS + channel]
-            out.append(round(a + (b - a) * part))
+    table = _between(count, change)
+    out = array("h", bytes((count + change) * FRAME_BYTES))
+    for channel in range(CHANNELS):
+        one = source[channel::CHANNELS]
+        out[channel::CHANNELS] = array(
+            "h",
+            [
+                max(-32768, min(32767, round(one[a] * p + one[b] * q + one[c] * r + one[d] * s)))
+                for a, b, c, d, p, q, r, s in table
+            ],
+        )
     return out.tobytes()
 
 
@@ -157,68 +191,96 @@ class Level:
     no more. See the module's text."""
 
     START = 0.1  # silence before the first packet
-    SPARE = 0.03  # what the latest packet should still find; the server takes up to 21 ms at a time
-    ROOM = 0.02  # this much more is left alone
+    SPARE = 0.04  # what the latest packet should still find: the server takes up to 21 ms at a time
     REFILL = 0.02  # silence added where the sound ran out: this network needs more
     EXCESS = 0.12  # this much too much for a second is a backlog, not jitter: cut to ``KEEP``
     KEEP = 0.06
     SETTLE = 1.0  # seconds that show how much of the latency is the device's own
-    WINDOW = 10  # seconds the latest packet is looked for in
-    JUMP = 0.01  # the latency is this far from what was written: the sound ran out, or moved
-    STEP = 1  # samples per packet, 0.1%: two hundredths of a semitone
+    WINDOW = 30  # seconds the latest packet is looked for in
+    JUMP = 0.01  # the playout offset is this far from where it was: the sound ran out, or moved
+    BLOCK = 0.025  # with less than this the server may already play silence
+    SURE = 3  # packets in a row that say the sound moved to another output
+    LIMIT = 0.0004  # the most the rate is changed: 0.7 cents
+    FAR = 0.06  # this much too much is brought down at ``FAST``: 1.7 cents
+    FAST = 0.001
+    PULL = 40.0  # seconds a deviation is corrected in, where ``LIMIT`` allows it
+    SLEW = 2e-6  # the most the rate changes per packet: from none to ``LIMIT`` in four seconds
 
     def __init__(self) -> None:
+        self.gaps = 0  # how often the sound ran out, on every output of the session
         self.restart()
 
     def restart(self) -> None:
         self.floor: float | None = None  # latency that is not ours: the device's own
-        self.gaps = 0
-        self._start: float | None = None
+        self._start: float | None = None  # when the first sample would play on a device without latency
+        self._written = 0.0
+        self._offset = 0.0  # now + latency - written: stands still while the sound plays
         self._early: list[float] = []
-        self._fill = 0.0  # ours, by the clock, until ``floor`` is known
-        self._last = 0.0
-        self._expected = 0.0  # latency right after the last write
+        self._odd = 0
         self._moved = 0.0  # what the corrections added since the start
         self._lows: deque[tuple[int, float]] = deque()  # per second, less ``_moved`` of then
-        self._steer = 0
+        self._rate = 0.0
+        self._due = 0.0  # the part of a sample the rate asks for and no packet had yet
         self._cut = 0
 
-    def plan(self, latency: float, waiting: float, now: float, seconds: float) -> tuple[float, int] | None:
+    def plan(
+        self, latency: float | None, waiting: float, now: float, seconds: float
+    ) -> tuple[float, int] | None:
         """Before a packet of ``seconds`` is written, with ``waiting`` seconds more behind it: the
         seconds of silence to put before it and the samples to add to it (negative: to take away).
-        None: leave the packet out."""
+        ``latency`` is None when it could not be read at ``now``. None: leave the packet out."""
         if self._start is None:
-            self._start = self._last = now
-            return self._write(latency, seconds, self.START, 0)
-        passed, self._last = now - self._last, now
-        expected = self._expected - passed
+            self._start = now
+            return self._write(seconds, self.START, 0)
+        offset = None if latency is None else now + latency - self._written
         if self.floor is None:
-            self._fill = max(self._fill - passed, 0.0)
-            self._early.append(latency - self._fill)
-            empty = self._fill == 0.0
-            if now - self._start >= self.SETTLE:
-                self.floor = max(sorted(self._early)[len(self._early) // 2], 0.0)
-            return self._write(latency, seconds, self.REFILL if empty else 0.0, 0)
-        jump = latency - expected
-        if abs(jump) > self.JUMP:  # ran out: only the device's own is left; else another device
-            self.floor = max(latency if expected <= self.floor else self.floor + jump, 0.0)
-        silence = 0.0
-        if jump > self.JUMP or latency - self.floor < 0.002:
-            self.gaps += 1
-            silence = self.REFILL
-        self._note(latency - self.floor, now)
+            return self._write(seconds, self._settle(offset, now), 0)
+        silence = 0.0 if offset is None else self._follow(offset, now)
+        self._note(self._offset + self._written - now - self.floor, now)
         if self._too_much(waiting, seconds):
             self._moved -= seconds
-            self._expected = latency
             return None
-        return self._write(latency, seconds, silence, self._correction(waiting))
+        return self._write(seconds, silence, self._correction(waiting, seconds))
 
-    def _write(self, latency: float, seconds: float, silence: float, change: int) -> tuple[float, int]:
-        written = seconds + silence + change / RATE
-        self._fill += written
-        self._expected = latency + written
+    def _write(self, seconds: float, silence: float, change: int) -> tuple[float, int]:
+        self._written += seconds + silence + change / RATE
         self._moved += silence + change / RATE
         return silence, change
+
+    def _settle(self, offset: float | None, now: float) -> float:
+        """The first second: by the clock, until the device's own latency is known."""
+        assert self._start is not None
+        silence = 0.0
+        if now - self._start >= self._written:  # nothing left
+            self._start = now - self._written
+            self._early.clear()
+            silence = self.REFILL
+        elif offset is not None:
+            self._early.append(offset)
+            if self._written >= self.START + self.SETTLE:
+                self._offset = sorted(self._early)[len(self._early) // 2]
+                self.floor = max(self._offset - self._start, 0.0)
+        return silence
+
+    def _follow(self, offset: float, now: float) -> float:
+        """Keep up with the playout offset. The silence to add when it says that the sound ran out."""
+        assert self.floor is not None
+        step = offset - self._offset
+        if abs(step) <= self.JUMP:
+            self._odd = 0
+            self._offset += step / 10  # what the server says swings by some milliseconds
+            return 0.0
+        if step > 0 and self._offset + self._written - now - self.floor < self.BLOCK:
+            self._odd = 0
+            self._offset = offset
+            self.gaps += 1
+            return self.REFILL
+        self._odd += 1
+        if self._odd == self.SURE:  # another output, with another latency
+            self._odd = 0
+            self._offset = offset
+            self.floor = max(self.floor + step, 0.0)
+        return 0.0
 
     def _note(self, fill: float, now: float) -> None:
         second, low = int(now), fill - self._moved
@@ -242,17 +304,20 @@ class Level:
         self._cut -= 1
         return True
 
-    def _correction(self, waiting: float) -> int:
+    def _correction(self, waiting: float, seconds: float) -> int:
         over = self._low(self.WINDOW) - self.SPARE
-        if self._steer * over >= 0:  # there
-            self._steer = 0
+        rate = max(-self.LIMIT, min(self.LIMIT, -over / self.PULL))
+        if over > self.FAR:
+            rate = -self.FAST
+        if over > 0 and len(self._lows) <= self.WINDOW:  # a late packet may still come
+            rate = 0.0
         if waiting:  # the server is full, or this process was held up: longer would only be later
-            self._steer = min(self._steer, 0)
-        elif over < -self.ROOM / 2:
-            self._steer = 1
-        if over > self.ROOM and len(self._lows) > self.WINDOW:
-            self._steer = -1
-        return self._steer * self.STEP
+            rate = min(rate, 0.0)
+        self._rate += max(-self.SLEW, min(self.SLEW, rate - self._rate))
+        self._due += self._rate * seconds * RATE
+        change = int(self._due)
+        self._due -= change
+        return change
 
 
 class AudioPlayer:
@@ -260,6 +325,7 @@ class AudioPlayer:
     for longer than ``close_timeout``."""
 
     close_timeout = 1.0
+    prompt = 0.005  # a latency that took longer to read belongs to no time
 
     def __init__(
         self,
@@ -278,6 +344,7 @@ class AudioPlayer:
         self._closing = False
         self.state = "off"
         self.skipped = 0
+        self.queued: float | None = None  # seconds from the sound server to the speaker, as it says
         self.level = Level()
         self._thread = threading.Thread(target=self._run, name="mirror-audio", daemon=True)
         self._thread.start()
@@ -325,6 +392,16 @@ class AudioPlayer:
         self.level.restart()
         return output
 
+    def _latency(self, output: Output) -> tuple[float | None, float]:
+        """The latency and the time it was read at; None when this process stood still each time."""
+        for _ in range(3):
+            before = time.monotonic()
+            latency = output.latency()
+            now = time.monotonic()
+            if now - before < self.prompt:
+                return latency, now
+        return None, now
+
     def _run(self) -> None:
         output: Output | None = None
         retry_at = 0.0
@@ -338,13 +415,17 @@ class AudioPlayer:
                     continue
             seconds = len(pcm) / FRAME_BYTES / RATE
             try:
-                plan = self.level.plan(output.latency(), waiting * seconds, time.monotonic(), seconds)
+                latency, now = self._latency(output)
+                plan = self.level.plan(latency, waiting * seconds, now, seconds)
                 if plan is None:
                     self.skipped += 1
                     continue
                 silence, change = plan
                 output.write(bytes(int(silence * RATE) * FRAME_BYTES) + stretch(pcm, change))
-                self._heard(timestamp, time.monotonic() + output.latency() - seconds)
+                latency, now = self._latency(output)
+                if latency is not None:
+                    self.queued = latency
+                    self._heard(timestamp, now + latency - seconds)
             except AudioError as error:
                 LOG.info("Mirrored sound stopped: %s", error)
                 output.close()
@@ -397,6 +478,7 @@ class LipSync:
         self.video = SenderClock(90000)
         self.audio = SenderClock(RATE)
         self._picture: float | None = None  # capture to ready to show, on our clock
+        self._shown: float | None = None  # capture to taken by the window
         self._sound: float | None = None  # capture to heard, on our clock
         self._ready: float | None = None  # when the last picture was
         self._interval = 1 / 30
@@ -407,6 +489,10 @@ class LipSync:
         self._ready = at
         if (captured := self.video.captured(timestamp)) is not None:
             self._picture = _smooth(self._picture, at - captured)
+
+    def picture_shown(self, timestamp: int | None, at: float) -> None:
+        if (captured := self.video.captured(timestamp)) is not None:
+            self._shown = _smooth(self._shown, at - captured)
 
     def sound_heard(self, timestamp: int | None, at: float) -> None:
         if (captured := self.audio.captured(timestamp)) is not None:
@@ -431,6 +517,28 @@ class LipSync:
 
     @property
     def offset(self) -> float | None:
-        """Seconds the sound is behind the picture as shown (negative: ahead)."""
-        lag = self.lag
-        return None if lag is None else lag - self.hold
+        """Seconds the sound left the output after the window took its picture (negative: before).
+        Measured, holding and all; what is seen is about ``DISPLAY`` later."""
+        return None if self._sound is None or self._shown is None else self._sound - self._shown
+
+
+class SoundDelay:
+    """How long sound is in the receiver: from a packet's arrival to its first sample at the output."""
+
+    KEEP = 100  # packets on their way: two seconds
+
+    def __init__(self) -> None:
+        self.seconds: float | None = None
+        self._arrived: dict[int, float] = {}  # by RTP timestamp, oldest first
+
+    def arrived(self, timestamp: int, at: float) -> None:
+        self._arrived.setdefault(timestamp, at)
+        while len(self._arrived) > self.KEEP:
+            self._arrived.pop(next(iter(self._arrived)), None)
+
+    def heard(self, timestamp: int | None, at: float) -> None:
+        if timestamp is not None and (arrived := self._arrived.pop(timestamp, None)) is not None:
+            self.seconds = _smooth(self.seconds, at - arrived)
+
+    def ended(self) -> None:
+        self.seconds = None
