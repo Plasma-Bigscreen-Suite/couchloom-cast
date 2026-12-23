@@ -389,6 +389,25 @@ def test_a_replaced_player_window_does_not_keep_the_keys(mirroring):
     player.close()
 
 
+def test_the_receivers_count_of_player_windows_takes_the_keys_back(mirroring):
+    """`mirror.window` changed: the player opened another window. Nothing is asked for then."""
+    from PySide6.QtGui import QWindow
+
+    app = mirroring()
+    app.find("mirrorGuard", app.surface).setProperty("settleFor", 200)
+    app.set_mirror(window=1)
+    pump(0.5)
+    player = QWindow()
+    player.show()
+    player.requestActivate()
+    assert pump(1, player.isActive)
+    assert not pump(0.6, app.surface.isActive)  # the same window: something the person opened
+    app.set_mirror(window=2)
+    assert pump(2, app.surface.isActive)
+    assert not app.sent("mirror.stats")
+    player.close()
+
+
 def test_home_or_closing_the_task_leaves_mirroring(qapp):
     """MirrorTask alone: its window going off the screen, as a compositor minimizing it does."""
     from PySide6.QtCore import QUrl
