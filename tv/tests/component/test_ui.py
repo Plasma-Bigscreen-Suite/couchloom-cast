@@ -283,18 +283,6 @@ def test_recovery_first_way_forward_and_back_closes(run):
     assert app2.sent("recovery.choose")[-1]["choice"] == "close"
 
 
-def test_mirror_back_asks_before_stopping(run):
-    app = decision(run, "mirror")
-    mirror_id = app.model.snapshot["mirror"]["mirror_id"]
-    app.press("back", settle=0.5)
-    assert not app.sent("mirror.stop")
-    assert app.focus_name() in ("confirmButton", "keepButton")
-    app.press("back", settle=0.5)
-    assert app.focus_name() == "stopMirroring" and not app.sent("mirror.stop")
-    app.press("ok")
-    assert app.sent("mirror.stop")[-1]["mirror_id"] == mirror_id
-
-
 # -- long strings, right-to-left, reduced motion ------------------------------------------------------
 
 

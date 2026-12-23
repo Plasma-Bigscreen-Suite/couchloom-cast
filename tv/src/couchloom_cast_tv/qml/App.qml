@@ -228,5 +228,14 @@ BigscreenUI.ApplicationWindow {
         Kirigami.Theme.textColor: Theme.text
     }
 
+    // This window may be the one behind the phone's picture: then it is black.
+    Rectangle {
+        objectName: "mirrorBlack"
+        anchors.fill: parent
+        z: 70
+        visible: !!root.surfaceWindow && root.surfaceWindow.content.mirroring
+        color: "black"
+    }
+
     function notify(text: string, icon: string): void { toast.show(text, icon || "") }
 }

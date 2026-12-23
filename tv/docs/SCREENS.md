@@ -32,7 +32,7 @@ Fixtures named without a folder are looked up in `tests/fixtures/` first, then i
 | T09 | Immich gallery | `PhotosPage.qml` | `photos` | D-pad walk |
 | T10 | Slideshow | `SlideshowPage.qml` | `photos` | reduced motion |
 | T11 | Slideshow options | `SlideshowOptions.qml` | `photos` | Back closes the drawer, focus returns to Options |
-| T12 | Screen mirror | `MirrorView.qml` | `mirror-frame` (`mirror` in tests) | Back asks first, Stop sends `mirror.stop` |
+| T12 | Screen mirror | `MirrorView.qml`, `MirrorDetails.qml` | `mirror-frame` (also `mirror-landscape`, `mirror-connecting`) | `test_mirror.py`: nothing over the picture, OK, D-pad, Back and volume with the controls shown and hidden, sound and details, rotation, a lost phone or receiver; real receiver test |
 | T13 | Connections | `ConnectionsPane.qml` | `household-owner` + `responses.json` | D-pad walk; real receiver list shapes |
 | T14 | Default players | `PlayersPane.qml` | `household-owner` + `responses.json` | D-pad walk; real receiver list shapes |
 | T15 | Phone permissions | `PermissionsPane.qml` | `household-owner` | D-pad walk |
@@ -77,8 +77,11 @@ States with a way forward:
 - **T11 header.** `ContextDrawerHeader` shows a large centred icon and title.
 - **Switches.** The `SwitchIndicator` is a little smaller than in the reference.
 - **T09.** Location lines come from the fixture data.
-- **T12.** The phone picture is a still from the fixture (`_mirror_frame`). On the TV it is the
-  mirror player's own window, so the stand-in has no live phone interface.
+- **T12.** The reference frames the phone between a title and a Stop button on a teal backdrop. The
+  app shows the phone's screen on the whole TV instead: as large as fits, black around it, and
+  nothing else once the controls have gone. The controls are T05's card. The picture in the
+  renders is a still from the fixture (`_mirror_frame`); on the TV it is the mirror player's own
+  window.
 - **T13.** The rows show the receiver's `detail` text. Set-up and changes happen on a phone (they
   need typing); the TV says where to do them.
 - **T14.** The receiver lists players by media type. The rows group those types (YouTube, Movies
@@ -100,6 +103,54 @@ States with a way forward:
   the sample pictures directly.
 - **Glow.** The soft teal light from the top right is a still radial gradient (no motion), and it
   is not drawn when a high-contrast theme is active.
+
+## Mirroring and the remote
+
+A mirrored phone is a session, not a question, so T12 holds the screen and every key from its
+`surface` event until the snapshot's `mirror` goes.
+
+| Key | Controls hidden | Controls shown |
+|---|---|---|
+| OK | shows them | the focused control; focus starts on Hide controls, so OK twice does nothing |
+| D-pad | nothing (the key is used up) | moves between the controls |
+| Back | "Stop mirroring?", focus on Keep | closes the connection details, else the same question |
+| Home | the home screen, and mirroring ends | the same |
+| Volume, mute, power | as always | as always |
+
+- **Controls** come up with the first picture and go after 3 seconds without a key, except while the
+  details or the question is open. They name the phone, say whether its sound plays here
+  (`mirror.audio`) and offer Hide controls, Connection details and Stop mirroring. Hiding them moves
+  no focus out of the surface.
+- **A phone that vanishes** leaves its last picture until the receiver gives the connection up. The
+  keys above work all that time. When the receiver says so (`mirror.stalled`: nothing for 3 seconds;
+  it ends the session after 10), the controls come up with "The phone has stopped sending its
+  screen" and stay until OK.
+- **Connection details** ask the receiver (`mirror.stats`) once a second while they are open. What
+  is not measured, or an older receiver that knows no such command, reads "Not available".
+- **Windows on Wayland**, from the top: the overlay (`SurfaceWindowLayer`, clear, keyboard
+  exclusive), the mirror player's window, `MirrorTask`, and a black curtain on the bottom layer over
+  the home screen. The overlay never depends on the picture's size. The player fits the picture.
+  Fill and zoom are not offered: they would need the player to crop.
+- **Keyboard.** KWin activates every window that opens, also under an exclusive overlay, so the
+  player's window would get the D-pad. `MirrorGuard` takes the keyboard back within a fifth of a
+  second, for 5 seconds after the session starts or its state or picture size changes, and whenever
+  another window of this app has it. When the keyboard goes at any other moment, it asks
+  `mirror.stats` whether the player's window had to be replaced, and only then takes it back. A
+  Glance panel, the home overlay or the power menu that the person opens later keeps it until it
+  closes.
+- **Home** minimizes every application window, which an overlay is not. `MirrorTask`, a clear
+  application window, goes with the others and so tells the app: it sends `mirror.stop` with
+  `restore_focus: false` and lets go.
+- **Never locked.** The surface goes when `mirror` goes (the phone stops or is lost), at once on
+  Stop (also when the receiver doesn't answer: the stop is sent again on reconnection), and when the
+  receiver has been away for 3 seconds. If the player dies the screen is black, and Back works.
+- **Decisions** (T05, T17, T08, T20) show over mirroring, which is back when they are answered.
+- **Screen saver and Ambient** are held off by the player's window, which keeps the TV from counting
+  as idle while it is there, also under the overlay. This app holds nothing of its own.
+
+Offscreen tests cannot see what a compositor does with these windows. After changing them, check
+in a nested `kwin_wayland --virtual` with Plasma's Bigscreen shell which window gets the keys while
+a player window opens, closes and opens again, and after Home and Meta.
 
 ## When a decision surface closes
 

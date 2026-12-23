@@ -1,0 +1,19 @@
+{
+  "_comment": "Sample data for TV app screenshots and tests only. T12 with the phone turned on its side.",
+  "extends": "mirror-frame",
+  "mirror": {
+    "mirror_id": "m-alex",
+    "sender": {
+      "id": "d-alex",
+      "name": "Alex",
+      "device": "Alex’s Pixel",
+      "role": "device"
+    },
+    "kind": "webrtc",
+    "state": "live",
+    "width": 2400,
+    "height": 1080,
+    "started_at": "2026-12-21T20:40:00Z",
+    "audio": "playing"
+  }
+}

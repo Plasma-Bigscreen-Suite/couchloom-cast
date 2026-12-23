@@ -7,18 +7,39 @@ import org.kde.bigscreen.ui as BigscreenUI
 // and the matching object in the snapshot says what to ask. A decision hides the surface at
 // once; if the receiver refuses it the surface comes back. Nothing is decided by a timeout here:
 // the receiver applies each request's default when it expires and clears the surface.
+//
+// Mirroring is a session, not a decision: from the `surface` event that names it until the
+// snapshot's `mirror` goes, this surface stays up and keeps the remote's keys. A decision that
+// comes in between is shown over it, and mirroring is back the moment that is decided.
+//
+// A surface can only be answered through the receiver. When the receiver is gone for `lostAfter`
+// (not the blink of a reconnect), nothing here can be, so everything is hidden and the keys let go.
 FocusScope {
     id: content
     objectName: "surfaceContent"
 
     readonly property var snap: cast.snapshot
     readonly property var info: snap.surface || null
-    readonly property var subject: find(info)
-    readonly property string kind: subject ? info.kind : ""
-    readonly property string key: subject ? info.kind + ":" + info.id : ""
+    readonly property var decision: find(info)
+    readonly property string decisionKey: decision ? info.kind + ":" + info.id : ""
+    readonly property bool deciding: decisionKey !== "" && decisionKey !== answered
+
+    readonly property var mirror: snap.mirror && snap.mirror.state !== "ended" ? snap.mirror : null
+    readonly property string mirrorId: mirror ? mirror.mirror_id : ""
+    property string mirrorRaised: ""        // the session the receiver raised the surface for
+    property string mirrorStopped: ""       // the session stopped here (hidden until it is gone)
+    property string stopId: ""              // that command's id, to bring it back if refused
+    readonly property bool mirroring: mirrorId !== "" && mirrorId === mirrorRaised && mirrorId !== mirrorStopped
+                                      && !receiverLost
+    property int lostAfter: 3000
+    property bool receiverLost: false
+
+    readonly property string kind: deciding ? info.kind : mirroring ? "mirror" : ""
+    readonly property var subject: deciding ? decision : mirroring ? mirror : null
+    readonly property string key: deciding ? decisionKey : mirroring ? "mirror:" + mirrorId : ""
     property string answered: ""            // the key just decided (hidden until the receiver moves on)
     property string answerId: ""            // its command id, to bring it back if refused
-    readonly property bool shown: kind !== "" && key !== answered
+    readonly property bool shown: kind !== "" && !receiverLost
 
     function find(s: var): var {
         if (!s || !s.kind)
@@ -31,8 +52,6 @@ FocusScope {
             return snap.match && snap.match.command_id === s.id ? snap.match : null
         if (s.kind === "recovery")
             return snap.recovery && snap.recovery.recovery_id === s.id ? snap.recovery : null
-        if (s.kind === "mirror")
-            return snap.mirror && snap.mirror.mirror_id === s.id && snap.mirror.state !== "ended" ? snap.mirror : null
         return null
     }
 
@@ -41,8 +60,32 @@ FocusScope {
         const id = cast.send(command, args)
         if (id === "")
             return
-        answered = key
+        answered = decisionKey
         answerId = id
+    }
+
+    // End the mirroring session and let go of the screen and the keys at once, also when the phone
+    // or the receiver no longer answers: a stop that did not arrive is sent again on reconnection.
+    // `wentHome`: the person pressed Home, so the app from before must not come to the front.
+    function stopMirror(wentHome: bool): void {
+        if (!mirroring)
+            return
+        const id = mirrorId
+        stopId = cast.send("mirror.stop", wentHome ? { mirror_id: id, restore_focus: false } : { mirror_id: id })
+        mirrorStopped = id
+    }
+
+    function raise(): void {
+        if (info && info.kind === "mirror")
+            mirrorRaised = info.id
+    }
+    onInfoChanged: raise()
+    Component.onCompleted: raise()
+
+    Timer {
+        interval: content.lostAfter
+        running: cast.ready && cast.connection !== "online"
+        onTriggered: content.receiverLost = true
     }
 
     // A new decision replacing one on screen starts again at its default button.
@@ -55,6 +98,16 @@ FocusScope {
                 content.answered = ""
                 content.answerId = ""
             }
+            // refused, and not because the session is over already: it is still on the screen
+            if (id === content.stopId && !ok && (error || {}).code !== "not_found")
+                content.mirrorStopped = ""
+        }
+        function onConnectionChanged() {
+            if (cast.connection !== "online")
+                return
+            content.receiverLost = false
+            if (content.mirrorId !== "" && content.mirrorId === content.mirrorStopped)
+                content.stopId = cast.send("mirror.stop", { mirror_id: content.mirrorId })
         }
     }
 
@@ -78,7 +131,7 @@ FocusScope {
         focus: true
         active: content.shown
         sourceComponent: ({ incoming_cast: incoming, pairing_request: pairing, match: match,
-                            recovery: recovery, mirror: mirror })[content.kind] || null
+                            recovery: recovery, mirror: mirrorSession })[content.kind] || null
         onLoaded: item.forceActiveFocus()
     }
 
@@ -86,5 +139,5 @@ FocusScope {
     Component { id: pairing; PairingRequestView { request: content.subject; surface: content } }
     Component { id: match; MatchView { match: content.subject; surface: content } }
     Component { id: recovery; RecoveryView { recovery: content.subject; surface: content } }
-    Component { id: mirror; MirrorView { mirror: content.subject; surface: content } }
+    Component { id: mirrorSession; MirrorView { mirror: content.mirror || ({}); surface: content } }
 }

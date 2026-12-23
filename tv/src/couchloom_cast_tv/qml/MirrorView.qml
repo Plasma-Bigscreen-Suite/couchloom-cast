@@ -1,14 +1,19 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
-import QtQuick.Shapes
-import org.kde.kirigami as Kirigami
 import org.kde.bigscreen.ui as BigscreenUI
 
-// T12 Screen mirror: a visible live session from a phone. The phone's picture is drawn by the
-// mirror sink (media/, an mpv window under this surface); this view frames it at the phone's
-// aspect ratio, says whose screen it is and keeps Stop mirroring one press away. Back asks
-// before stopping, so a stray press doesn't end someone's session.
+// T12 Screen mirror: a phone's screen, full screen. The picture is the mirror player's own window
+// under this surface; it fits, centres and letterboxes the picture itself, so nothing here depends
+// on the picture's size and turning the phone changes nothing. This view is the clear pane over it
+// that holds the remote's keys for the whole session:
+//
+//   OK      shows the controls, and hides them again (focus starts on Hide controls);
+//   D-pad   moves between the controls; while they are hidden it does nothing;
+//   Back    closes the connection details, else asks whether to stop.
+//
+// The controls go away by themselves after `hideAfter`. Until the first picture (and again if the
+// player has to start over) the pane is black, so what is behind never shows.
 FocusScope {
     id: view
     objectName: "mirrorView"
@@ -16,126 +21,226 @@ FocusScope {
     property var mirror: ({})
     property Item surface
     readonly property var sender: mirror.sender || {}
-    readonly property real aspect: (mirror.width > 0 && mirror.height > 0) ? mirror.width / mirror.height : 9 / 16
+    readonly property string device: sender.device || sender.name || i18n("A phone")
+    readonly property bool live: mirror.state === "live" && mirror.width > 0   // the player has its window
 
-    // the picture's place: as tall as the screen allows, centred, at the phone's aspect ratio
-    readonly property real frameHeight: Math.max(0, Math.min(height - 70, (width * 0.5) / Math.max(0.1, aspect)))
-    readonly property rect frame: Qt.rect((width - frameHeight * aspect) / 2, (height - frameHeight) / 2,
-                                          frameHeight * aspect, frameHeight)
+    // the phone sends nothing any more; the session ends by itself when the connection is given up
+    readonly property bool stalled: live && mirror.stalled === true
 
-    function resetFocus(): void { stopButton.forceActiveFocus() }
-    Component.onCompleted: resetFocus()
+    property bool controls: false       // the temporary controls are up
+    property bool details: false        // with the connection details, asked for by the person
+    property int hideAfter: 3000
+
+    function resetFocus(): void {
+        (controls ? hideButton : keys).forceActiveFocus()
+    }
+    function wake(): void {             // the person does something: the controls stay a little longer
+        if (idle.running)
+            idle.restart()
+    }
+    function show(): void {
+        controls = true
+        resetFocus()
+    }
+    function hide(): void {
+        controls = false
+        details = false
+        resetFocus()
+    }
+    function stop(): void { surface.stopMirror(false) }
+
+    onLiveChanged: if (live && !confirm.visible) show()
+    onStalledChanged: if (stalled && !confirm.visible) show()
+    Component.onCompleted: live ? show() : resetFocus()
+
+    Timer {
+        id: idle
+        interval: view.hideAfter
+        running: view.controls && !view.details && !view.stalled && !confirm.visible
+        onTriggered: view.hide()
+    }
+
     BigscreenUI.BackHandler.enabled: !confirm.visible
-    BigscreenUI.BackHandler.onActivated: confirm.ask(stopButton)
-
-    // The backdrop around the picture, drawn in four bands so the picture's place stays clear for
-    // the mirror sink underneath.
-    Repeater {
-        model: [
-            Qt.rect(0, 0, view.width, view.frame.y),
-            Qt.rect(0, view.frame.y + view.frame.height, view.width, view.height - view.frame.y - view.frame.height),
-            Qt.rect(0, view.frame.y, view.frame.x, view.frame.height),
-            Qt.rect(view.frame.x + view.frame.width, view.frame.y, view.width - view.frame.x - view.frame.width, view.frame.height)
-        ]
-        delegate: Item {
-            required property rect modelData
-            x: modelData.x; y: modelData.y; width: modelData.width; height: modelData.height
-            clip: true
-            Shape {
-                x: -parent.x; y: -parent.y; width: view.width; height: view.height
-                ShapePath {
-                    strokeWidth: -1
-                    fillGradient: RadialGradient {
-                        centerX: view.width * 0.42; centerY: view.height * 0.5
-                        centerRadius: view.width * 0.62
-                        focalX: centerX; focalY: centerY
-                        GradientStop { position: 0; color: Theme.palette ? "#11403F" : Theme.raised }
-                        GradientStop { position: 1; color: Theme.palette ? "#070B10" : Theme.canvas }
-                    }
-                    startX: 0; startY: 0
-                    PathLine { x: view.width; y: 0 }
-                    PathLine { x: view.width; y: view.height }
-                    PathLine { x: 0; y: view.height }
-                    PathLine { x: 0; y: 0 }
-                }
-            }
+    BigscreenUI.BackHandler.onActivated: {
+        if (view.details) {
+            view.details = false
+            detailsButton.forceActiveFocus()
+        } else {
+            confirm.ask(view.controls ? hideButton : keys)
         }
     }
 
-    // Fixture mode only: a still stands in for the phone's live picture.
+    // Whatever the controls don't use ends here: OK brings them up, the D-pad goes nowhere. Volume
+    // and the other keys are left alone.
+    Keys.onPressed: event => {
+        const ok = [Qt.Key_Return, Qt.Key_Enter, Qt.Key_Select].indexOf(event.key) >= 0
+        const dpad = [Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down].indexOf(event.key) >= 0
+        if (!ok && !dpad)
+            return
+        event.accepted = true
+        if (view.controls)
+            view.wake()
+        else if (ok && !event.isAutoRepeat)
+            view.show()
+    }
+    Item {
+        id: keys
+        objectName: "mirrorKeys"
+        focus: true
+        Accessible.role: Accessible.Pane
+        Accessible.name: i18n("Screen mirroring from %1. OK shows the controls.", view.device)
+    }
+
+    // Fixture mode only: a still stands in for the phone's picture, fitted as the player fits it.
     Rectangle {
         objectName: "mirrorStandIn"
+        anchors.fill: parent
         visible: cast.fixtureMode
-        x: view.frame.x; y: view.frame.y; width: view.frame.width; height: view.frame.height
-        color: "#05080C"
+        color: "black"
         ArtImage {
+            readonly property real fit: view.mirror.width > 0 && view.mirror.height > 0
+                                        ? Math.min(view.width / view.mirror.width, view.height / view.mirror.height) : 0
+            objectName: "mirrorStandInPicture"
             anchors.centerIn: parent
-            width: parent.width
-            height: parent.width
+            width: (view.mirror.width || 0) * fit
+            height: (view.mirror.height || 0) * fit
             radius: 0
+            color: "black"
             ref: cast.snapshot._mirror_frame || null
         }
     }
 
     Rectangle {
-        objectName: "mirrorFrame"
-        x: view.frame.x - 1; y: view.frame.y - 1
-        width: view.frame.width + 2; height: view.frame.height + 2
-        radius: 14
-        color: "transparent"
-        border.width: 2
-        border.color: Theme.alpha(Theme.text, 0.14)
+        objectName: "mirrorCover"
+        anchors.fill: parent
+        visible: !view.live
+        color: "black"
+        Column {
+            anchors.centerIn: parent
+            spacing: 18
+            BigscreenUI.BusyIndicator {
+                anchors.horizontalCenter: parent.horizontalCenter
+                running: !view.live
+            }
+            BigscreenUI.Label {
+                objectName: "mirrorConnecting"
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: i18n("Connecting to %1…", view.device)
+                color: Theme.secondary
+                font.pixelSize: Theme.body
+            }
+        }
     }
 
-    ColumnLayout {
-        x: 72
-        width: view.frame.x - 72 - 40
-        anchors.bottom: parent.bottom
-        anchors.bottomMargin: 99
-        spacing: 0
-        InfoLine {
-            iconName: "monitor-symbolic"
-            pixelSize: 20
-            text: i18n("Screen mirroring")
+    Item {
+        id: overlay
+        objectName: "mirrorControls"
+        anchors.fill: parent
+        opacity: view.controls ? 1 : 0
+        visible: opacity > 0
+        Behavior on opacity { NumberAnimation { duration: Theme.quick } }
+
+        DecisionPanel {
+            id: card
+            objectName: "mirrorCard"
+            x: 62
+            y: parent.height - 61 - height
+            width: Math.min(760, parent.width - 124)
+            height: column.implicitHeight + 58
         }
-        BigscreenUI.Label {
-            objectName: "mirrorTitle"
-            Layout.fillWidth: true
-            Layout.topMargin: 26
-            text: view.sender.device || view.sender.name || i18n("A phone")
-            color: Theme.text
-            font.pixelSize: 40
-            font.weight: Font.Bold
-            font.letterSpacing: -1
-            wrapMode: Text.Wrap
-            maximumLineCount: 2
-            elide: Text.ElideRight
-            Accessible.role: Accessible.Heading
-        }
-        BigscreenUI.Label {
-            Layout.fillWidth: true
-            Layout.topMargin: 6
-            visible: view.mirror.state !== "live"
-            text: view.mirror.state === "connecting" ? i18n("Connecting…") : i18n("Waiting for the picture…")
-            color: Theme.secondary
-            font.pixelSize: Theme.body
-        }
-        CastButton {
-            id: stopButton
-            objectName: "stopMirroring"
-            Layout.topMargin: 36
-            iconName: "media-playback-stop-symbolic"
-            text: i18n("Stop mirroring")
-            onClicked: view.surface.decide("mirror.stop", { mirror_id: view.mirror.mirror_id })
+        ColumnLayout {
+            id: column
+            x: card.x + 29
+            y: card.y + 29
+            width: card.width - 58
+            spacing: 0
+            InfoLine {
+                iconName: "monitor-symbolic"
+                pixelSize: 17
+                color: Theme.mint
+                text: i18n("Screen mirroring")
+            }
+            BigscreenUI.Label {
+                objectName: "mirrorTitle"
+                Layout.fillWidth: true
+                Layout.topMargin: 12
+                text: view.device
+                color: Theme.text
+                font.pixelSize: Theme.heading
+                font.weight: Font.Bold
+                elide: Text.ElideRight
+                Accessible.role: Accessible.Heading
+            }
+            InfoLine {
+                objectName: "mirrorAudio"
+                readonly property bool playing: view.mirror.audio === "playing"
+                Layout.fillWidth: true
+                Layout.topMargin: 8
+                visible: text !== ""      // a receiver that doesn't share sound says nothing about it
+                iconName: playing ? "audio-volume-high-symbolic" : "audio-volume-muted-symbolic"
+                iconColor: playing ? Theme.mint : Theme.secondary
+                color: Theme.secondary
+                pixelSize: 18
+                bold: false
+                text: ({ playing: i18n("Sound plays on this TV"),
+                         off: i18n("Sound stays on the phone"),
+                         unavailable: i18n("Sound isn’t available") })[view.mirror.audio] || ""
+            }
+            InfoLine {
+                objectName: "mirrorStalled"
+                Layout.fillWidth: true
+                Layout.topMargin: 8
+                visible: view.stalled
+                iconName: "network-disconnect-symbolic"
+                iconColor: Theme.warning
+                color: Theme.warning
+                pixelSize: 18
+                bold: false
+                text: i18n("The phone has stopped sending its screen")
+            }
+            MirrorDetails {
+                id: detailsPanel
+                Layout.fillWidth: true
+                Layout.topMargin: 22
+                visible: view.details
+                mirrorId: view.mirror.mirror_id || ""
+            }
+            RowLayout {
+                Layout.topMargin: 28
+                spacing: 22
+                BigscreenUI.KeyNavigationGroup.orientation: Qt.Horizontal
+                CastButton {
+                    id: hideButton
+                    objectName: "hideControls"
+                    primary: true
+                    text: i18n("Hide controls")
+                    onClicked: view.hide()
+                    onActiveFocusChanged: view.wake()
+                }
+                CastButton {
+                    id: detailsButton
+                    objectName: "connectionDetails"
+                    text: view.details ? i18n("Hide details") : i18n("Connection details")
+                    onClicked: view.details = !view.details
+                    onActiveFocusChanged: view.wake()
+                }
+                CastButton {
+                    objectName: "stopMirroring"
+                    iconName: "media-playback-stop-symbolic"
+                    text: i18n("Stop mirroring")
+                    onClicked: view.stop()
+                    onActiveFocusChanged: view.wake()
+                }
+            }
         }
     }
 
     ConfirmDialog {
         id: confirm
         objectName: "stopMirroringConfirm"
-        title: i18n("Stop mirroring %1?", view.sender.device || view.sender.name || "")
+        title: i18n("Stop mirroring %1?", view.device)
         message: i18n("The phone’s screen stops showing on this TV.")
         confirmText: i18n("Stop mirroring")
-        onConfirmed: view.surface.decide("mirror.stop", { mirror_id: view.mirror.mirror_id })
+        onConfirmed: view.stop()
     }
 }

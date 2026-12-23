@@ -230,3 +230,44 @@ def test_artwork_and_history_replay_from_the_receiver(qapp, castd):
         finished, model.send("history.replay", {"history_id": history[0]["history_id"], "action": "later"})
     )
     assert not ok and error["code"] == "invalid_request"
+
+
+def test_mirroring_from_the_receiver_to_the_end(qapp, castd):
+    """The real app on the receiver's mirroring session: it holds the keys, answers the details
+    whatever the receiver measures, and Back then Stop ends the session at the receiver."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    from couchloom_cast_tv.app import QML_DIR, build, parse_args
+
+    receiver = castd("mirror")
+    _app, engine, model, _backend = build(parse_args(["--socket", str(receiver.socket)]))
+    engine.load(str(QML_DIR / "Main.qml"))
+    surface = engine.rootObjects()[0].property("surfaceWindow")
+    failed = []
+    model.commandFinished.connect(lambda _id, command, ok, _r, error: ok or failed.append((command, error)))
+    model.start()
+    assert pump(10, surface.isVisible)
+
+    def press(*keys) -> str:
+        for key in keys:
+            surface.requestActivate()
+            pump(0.1)
+            QTest.keyClick(surface, key)
+            pump(0.5)
+        item = surface.activeFocusItem()
+        return item.objectName() if item is not None else ""
+
+    pump(0.5)
+    assert surface.activeFocusItem().objectName() == "hideControls"
+    assert press(Qt.Key.Key_Return) == "mirrorKeys"
+    assert press(Qt.Key.Key_Left, Qt.Key.Key_Down) == "mirrorKeys"
+    assert press(Qt.Key.Key_Return, Qt.Key.Key_Right, Qt.Key.Key_Return) == "connectionDetails"
+    assert pump(5, lambda: not model.pending("mirror.stats"))
+    assert failed == []
+    press(Qt.Key.Key_Escape)
+    assert press(Qt.Key.Key_Escape) == "keepButton"
+    press(Qt.Key.Key_Left, Qt.Key.Key_Return)
+    assert not surface.isVisible()
+    assert pump(5, lambda: model.snapshot.get("mirror") is None and model.surface is None), failed
+    engine.deleteLater()

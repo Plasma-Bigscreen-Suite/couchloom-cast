@@ -127,5 +127,33 @@
   "name": "Immich",
   "state": "connected",
   "detail": null
+ },
+ "mirror.stats": {
+  "connection": "connected",
+  "since": 754.0,
+  "video": {
+   "codec": "H.264",
+   "decoder": "software",
+   "width": 1080,
+   "height": 2400,
+   "received_fps": 59.6,
+   "decoded_fps": 59.6,
+   "presented_fps": 58.9,
+   "bitrate": 7840000,
+   "packets_lost": 3,
+   "jitter": 0.004,
+   "dropped": 12,
+   "pending": 1,
+   "longest_stall": 0.1,
+   "renderer": {
+    "backpressure": false,
+    "restarts": 0
+   }
+  },
+  "audio": {
+   "state": "playing",
+   "codec": "Opus",
+   "drift": 0.012
+  }
  }
 }
