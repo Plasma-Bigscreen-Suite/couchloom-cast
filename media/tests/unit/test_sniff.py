@@ -109,3 +109,23 @@ def test_protected_mp4_is_not_playable():
     found = sniff.detect(b"\x00\x00\x00\x20ftypisom" + b"pssh" + b"\x00" * 64)
     assert found.drm and not found.playable
     assert sniff.FILE_EXTENSIONS["matroska"] == ".mkv"
+
+
+def test_a_gzipped_manifest_is_read_and_anything_else_gzipped_is_not_media():
+    import gzip
+
+    master = b"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000\nv1/playlist.m3u8\n"
+    found = sniff.detect(
+        gzip.compress(master), "application/x-mpegURL", "https://cdn.example/a/playlist.m3u8"
+    )
+    assert found.kind == "hls" and found.nested == ("https://cdn.example/a/v1/playlist.m3u8",)
+    cut = gzip.compress(master + b"#EXT-X-STREAM-INF:BANDWIDTH=1\nv2.m3u8\n" * 50)[
+        :60
+    ]  # a Range cut it short
+    assert sniff.detect(cut, None, "https://cdn.example/p.m3u8").kind == "hls"
+    mpd = b'<?xml version="1.0"?><MPD type="static"></MPD>'
+    assert sniff.detect(gzip.compress(mpd), None, "https://cdn.example/m.mpd").kind == "dash"
+    assert sniff.detect(gzip.compress(b"<html>not a manifest</html>")).kind != "hls"
+    assert not sniff.detect(b"\x1f\x8b\x08 broken").playable
+    bomb = gzip.compress(b"#EXTM3U\n" + b"#" * 50_000_000)
+    assert len(bomb) < 100_000 and sniff.detect(bomb).kind == "hls"  # read up to GZIP_LIMIT only
