@@ -44,7 +44,7 @@ from typing import Any
 from couchloom_protocol.ports import ControlResult, MirrorState, Problem
 
 from .mirror_audio import FRAME_BYTES, AudioPlayer, LipSync, Output
-from .mirror_net import install_estimator, keep_to_lan, lan_address, tune_answer
+from .mirror_net import LanBitrateEstimator, install_estimator, keep_to_lan, lan_address, tune_answer
 from .mirror_stats import VideoStats
 from .mirror_video import LatestFrame, Window, WindowError
 
@@ -191,6 +191,7 @@ class Session:
     player: AudioPlayer | None = None
     heard: float | None = None  # when anything at all last came from the phone
     replaced: float | None = None  # when the window was last replaced
+    estimator: LanBitrateEstimator | None = None  # how fast the phone may send
     counted: Window | None = None  # the window last counted in ``state.window``
     stall_logged: float | None = None
 
@@ -397,6 +398,13 @@ class WebRTCMirrorReceiver:
             await asyncio.sleep(next(waits, self.report_every))
             if session.state.state == "live":
                 self._log_stats(mirror_id, await self.stats(mirror_id))
+                if (allowed := session.estimator) is not None:
+                    LOG.info(
+                        "Mirror %s: the phone may send %.1f Mbit/s; lowered %d time(s) for a full link",
+                        mirror_id,
+                        allowed.estimate / 1_000_000,
+                        allowed.cuts,
+                    )
 
     @staticmethod
     def _log_stats(mirror_id: str, stats: dict[str, Any] | None) -> None:
@@ -622,7 +630,7 @@ class WebRTCMirrorReceiver:
             wanted = False
             if transceiver.kind == "video" and session.video is None:
                 wanted, session.video = True, receiver
-                install_estimator(receiver)
+                session.estimator = install_estimator(receiver)
                 _listen(receiver, session.sync.video, session.stats.packet)
             elif transceiver.kind == "audio" and session.wants_sound and session.audio is None:
                 wanted, session.audio = True, receiver

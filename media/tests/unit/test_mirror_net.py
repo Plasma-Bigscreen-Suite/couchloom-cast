@@ -85,16 +85,14 @@ def test_a_port_range_is_checked():
 # -- the bitrate ----------------------------------------------------------------------------------
 
 
-class Link:
+class Detector:
     """aiortc's estimator as far as ours looks at it."""
 
     ssrcs = (7,)
 
     def __init__(self) -> None:
         self.slow = False
-        self.arriving: int | None = 4_000_000
         self.detector = SimpleNamespace(state=self.state)
-        self.incoming_bitrate = SimpleNamespace(rate=lambda now: self.arriving)
 
     def state(self):
         from aiortc.rate import BandwidthUsage
@@ -105,41 +103,103 @@ class Link:
         self.last = packet
 
 
-def told(estimator, now: int):
-    answer = estimator.add(arrival_time_ms=now, abs_send_time=1, payload_size=1000, ssrc=7)
-    return answer and answer[0]
+class Phone:
+    """Packets of 1200 bytes over a link: ``sends`` pictures, and what the TV answered to them."""
+
+    def __init__(self, estimator, link: float) -> None:
+        self.estimator = estimator
+        self.link = link  # bits per second
+        self.free = 0.0  # when the link has carried everything so far
+        self.told: list[tuple[float, int]] = []
+
+    def sends(self, start: float, stop: float, rate, fps: int = 30, first: float = 1, leaves=50e6) -> None:
+        """``rate``: bits per second, or what makes it from the TV's last answer. ``first``: how many
+        times larger the first picture is. ``leaves``: how fast packets leave the phone."""
+        for n in range(round((stop - start) * fps)):
+            at = start + n / fps
+            bits = rate(self.told[-1][1]) if callable(rate) else rate
+            for k in range(max(1, round(bits / fps * (first if n == 0 else 1) / 9600))):
+                sent = at + k * 9600 / leaves
+                self.free = max(self.free, sent) + 9600 / self.link
+                answer = self.estimator.add(
+                    arrival_time_ms=round(self.free * 1000) + 5,
+                    abs_send_time=int(sent * (1 << 18)) % (1 << 24),
+                    payload_size=1200,
+                    ssrc=7,
+                )
+                if answer:
+                    self.told.append((self.free, answer[0]))
+
+    def between(self, start: float, stop: float) -> list[int]:
+        return [value for at, value in self.told if start <= at < stop]
 
 
 def test_a_quiet_phone_is_not_told_to_slow_down():
-    link = Link()
-    link.arriving = 60_000  # a still screen
-    estimator = LanBitrateEstimator(link)
-    first = told(estimator, 0)
-    assert first >= LanBitrateEstimator.START  # from the first packet, not after three seconds
-    assert told(estimator, 100) is None  # two messages a second are enough
-    values = [told(estimator, now) for now in range(500, 10_000, 500)]
-    assert all(value >= first for value in values)
-    assert values[-1] == LanBitrateEstimator.CEILING
-    assert link.last["payload_size"] == 1000
+    link = Detector()
+    phone = Phone(LanBitrateEstimator(link), 100e6)
+    phone.sends(0, 10, 60_000, fps=4)  # a still screen
+    first = phone.told[0]
+    assert first[0] < 0.1 and first[1] >= LanBitrateEstimator.START  # at once, not after three seconds
+    values = [value for _, value in phone.told]
+    assert values == sorted(values) and values[-1] == LanBitrateEstimator.CEILING
+    assert len(values) <= 21  # two messages a second are enough
+    assert link.last["payload_size"] == 1200
 
 
 def test_a_full_link_slows_the_phone_down_and_lets_it_recover():
-    link = Link()
+    link = Detector()
     estimator = LanBitrateEstimator(link)
-    told(estimator, 0)
+    phone = Phone(estimator, 4e6)
+    phone.sends(0, 1, 4e6)
     link.slow = True
-    assert told(estimator, 100) == 3_400_000  # at once: 85% of what arrives
-    link.arriving = 2_000_000
-    assert told(estimator, 200) is None  # one cut has not worked its way through yet
-    assert told(estimator, 600) == 1_700_000
-    link.arriving = 100_000
-    assert told(estimator, 1200) == LanBitrateEstimator.FLOOR  # never less than a screen needs
-    assert estimator.cuts == 3
-    link.arriving = None  # nothing measured: no reason to change anything
-    assert told(estimator, 1800) == LanBitrateEstimator.FLOOR
+    phone.sends(1, 1.2, 4e6)
+    assert estimator.cuts == 1  # at once, and one cut has to work its way through first
+    assert estimator.estimate == pytest.approx(3.4e6, rel=0.02)  # 85% of what arrives
+    phone.link = 1e6
+    phone.sends(1.5, 2.5, 1e6)
+    assert estimator.estimate == LanBitrateEstimator.FLOOR  # never less than a screen needs
     link.slow = False
-    assert told(estimator, 2100) is None
-    assert told(estimator, 2300) > LanBitrateEstimator.FLOOR
+    phone.link = 50e6
+    phone.sends(3.5, 6, 1e6)
+    assert estimator.estimate > 1.5 * LanBitrateEstimator.FLOOR
+
+
+def test_too_few_packets_say_nothing_about_the_link():
+    link = Detector()
+    link.slow = True
+    estimator = LanBitrateEstimator(link)
+    Phone(estimator, 100e6).sends(0, 5, 60_000, fps=4)
+    assert estimator.cuts == 0
+
+
+@pytest.mark.parametrize(("rate", "least"), [(4e6, 6e6), (8e6, 7e6)])
+def test_a_burst_after_a_still_screen_is_not_punished(rate, least):
+    """The phone's encoder makes several times its target at first; the link carries 10 Mbit/s."""
+    phone = Phone(LanBitrateEstimator(), 10e6)
+    phone.sends(0, 20, 150_000, fps=4)
+    phone.sends(20, 30, rate, first=8)
+    assert min(phone.between(20, 30)) > least  # it was told 3.7 for seconds
+
+
+def test_a_phone_that_sends_too_much_anyway_is_told_what_the_link_carries():
+    estimator = LanBitrateEstimator()
+    phone = Phone(estimator, 10e6)
+    phone.sends(0, 10, 150_000, fps=4)
+    phone.sends(10, 13, 20e6)  # its encoder overshoots, whatever it is told
+    assert phone.told[-1][1] == pytest.approx(8.5e6, rel=0.05)  # and no lower each time
+    phone.sends(13, 25, lambda allowed: min(allowed, 6e6))  # then it listens
+    assert phone.free < 25.1 and min(phone.between(13, 25)) > 6e6
+
+
+def test_send_times_wrap_and_may_go_back():
+    estimator = LanBitrateEstimator()
+    phone = Phone(estimator, 50e6)
+    phone.sends(0, 140, 1e6, fps=10)
+    assert estimator.cuts == 0
+    estimator.add(
+        arrival_time_ms=140_010, abs_send_time=int(139.95 * (1 << 18)) % (1 << 24), payload_size=9, ssrc=7
+    )
+    assert not estimator.overusing()
 
 
 def test_another_aiortc_keeps_its_own_estimate(caplog):
