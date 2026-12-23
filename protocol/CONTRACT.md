@@ -415,12 +415,26 @@ AirPlay part cannot say leaves them out):
  "available":true,                                          // the AirPlay program is on this TV
  "running":true,
  "reason":null|"not_installed"|"codecs"|"password_missing"|"access_unsupported"|"port_in_use"
-          |"no_mdns"|"starting"|"stopped"|"not_visible",     // why it is on and not reachable
+          |"no_mdns"|"starting"|"stopped"|"not_visible"
+          |"not_answering"|"failing",                         // why it is on and not reachable
  "access":"anyone"|"pin"|"password",
- "password_set":false,"active":false}                       // receiver.airplay only, never in info
+ "password_set":false,"active":false,                       // receiver.airplay only, never in info
+ "health":{"version":"1.73.7","running_since":"…Z"|null,    // the same; optional
+           "checked_at":"…Z"|null,"restarts":2,
+           "last_exit":null|{"at":"…Z","reason":"not_answering","status":-15}}}
 ```
 
 `active` is true while a phone is connected. The password itself is never sent.
+
+**Watching the program** [`airplay_health`, `airplay_log`]. The receiver starts UxPlay again when it
+ends (after 1, 2, 5, 10, 30, 60 and then every 300 seconds), and also when it still runs but took no
+connection for 90 seconds (`not_answering`) or its name was not announced for 180 (`not_visible`);
+never for these two while a phone is connected. After five failures in a row the reason is
+`failing`, and it is still tried. `health` counts from the receiver's start: `restarts` are the ones
+nobody asked for, `status` is the exit status, negative for a signal, `checked_at` the last time
+UxPlay took a connection (a new time alone sends no event). UI socket command `airplay.log` →
+`{"lines":[{"at","text"}],"left_out":n}`: the last 200 lines, without names, addresses, PINs or
+titles; `unavailable` when the AirPlay part keeps none.
 
 **Who may use it.** `airplay.enabled` and `airplay.access` are settings. `pin`: a device that
 connects for the first time enters the four digits the TV shows; UxPlay remembers it afterwards.

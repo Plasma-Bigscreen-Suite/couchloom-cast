@@ -164,13 +164,21 @@ seven-day cooldown, the update is auto-merged once CI passes, and every merge to
 release that the nightly updater installs. A broken yt-dlp never breaks a cast: the link opens in
 the browser as it would without yt-dlp, with the reason. The doctor prints the bundled version.
 
-**AirPlay.** UxPlay 1.73.7 (pinned tag and commit, GPL-3.0-or-later) is built from source as a program
+**AirPlay.** UxPlay (pinned tag and commit, GPL-3.0-or-later) is built from source as a program
 of its own: the receiver starts it and reads its output, nothing links to it, and Couchloom Cast's code
 stays MIT. Its licence, and those of llhttp (MIT, inside it), libplist (LGPL-2.1-or-later) and Avahi's
 DNS-SD library (LGPL-2.1-or-later), are in `/app/share/licenses/<app id>/`. The runtime lacks only those
 two libraries. It has OpenSSL and every GStreamer element UxPlay uses: H.264, H.265, AAC and ALAC from
 gst-libav, VA-API (`vah264dec`, used when the GPU offers it), playbin3 with HLS, `waylandsink` and
 `pulsesink`. `-DNO_MARCH_NATIVE=ON` keeps the build from being tuned to the build machine's processor.
+
+Dependabot does not read Flatpak manifests, so `.github/workflows/uxplay-update.yml` looks for a newer
+UxPlay every day (`packaging/uxplay/couchloom_uxplay_bump.py`): a full release that is a week old gets a
+pull request that changes the tag and the commit. CI builds that UxPlay into the Flatpak, runs it under
+the receiver, kills it and expects it back. These pull requests are not merged by themselves, unlike
+yt-dlp's: the receiver knows what UxPlay does only from the lines it prints, so somebody should read
+what changed. Merging makes a release, which the nightly updater installs. By hand:
+`python3 packaging/uxplay/couchloom_uxplay_bump.py --write` (needs `gh`).
 
 **The background receiver.** The receiver must keep a cast alive when the TV view closes and
 start with the TV's session. A Flatpak cannot install a systemd unit, so the host's user unit
@@ -283,7 +291,8 @@ GStreamer elements and licences; the web app, icons and licences inside; `appstr
 
 One of them runs the receiver's unit in your own `systemd --user`, because `flatpak run` talks to no
 other: the unit of 0.3.0 leaving its receiver behind, the update from it, restarting, stopping, and
-a receiver that hangs. It is skipped unless `COUCHLOOM_CAST_TEST_USER_MANAGER=1` is set. Never set
+a receiver that hangs. Another one runs the bundled UxPlay in it, with the machine's Avahi, and kills
+it. Both are skipped unless `COUCHLOOM_CAST_TEST_USER_MANAGER=1` is set. Never set
 that on a TV: it takes the place of `couchloom-castd.service`.
 
 To update the Python lock: edit `requirements.in`, then `sh packaging/flatpak/lock.sh`.

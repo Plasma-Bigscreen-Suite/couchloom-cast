@@ -688,3 +688,67 @@ def test_the_command_line_with_a_phones_address(home, capsys, monkeypatch):
     assert "Not checked: whether mirroring's UDP gets from the phone to the TV" in findings
     doctor.run(arguments)
     assert "ping" not in capsys.readouterr().out
+
+
+HEALTH = {
+    "version": "1.73.7",
+    "running_since": "2026-12-23T18:00:02Z",
+    "checked_at": "2026-12-23T19:00:00Z",
+    "restarts": 1,
+    "last_exit": {"at": "2026-12-23T18:00:00Z", "reason": "not_answering", "status": -15},
+}
+
+
+@pytest.mark.parametrize(
+    "changes, health, level, words",
+    [
+        (
+            {"reachable": True},
+            HEALTH,
+            "ok",
+            ["1.73.7", "since 2026-12-23T18:00:02Z", "working 2026-12"],
+        ),
+        ({"reachable": True}, HEALTH, "ok", ["again 1 times", "(not_answering, exit status -15)"]),
+        (
+            {"reachable": False, "reason": "failing"},
+            {"version": None, "running_since": None, "checked_at": None, "restarts": 5, "last_exit": None},
+            "warn",
+            ["unknown version", "not running", "not found working yet", "again 5 times"],
+        ),
+    ],
+)
+def test_airplay_says_since_when_it_runs(places, changes, health, level, words):
+    airplay = {"available": True, "enabled": True, **changes, "health": health}
+    server = speaking_socket(places.runtime, json.dumps({"receiver": {"airplay": airplay}}).encode() + b"\n")
+    try:
+        first, second = doctor.check_airplay(places)
+    finally:
+        server.close()
+    assert second.level == level and all(word in second.what for word in words)
+    assert first.level == level and (level == "ok" or "--airplay-log" in first.advice)
+
+
+def test_the_airplay_log_is_printed_on_request(places, capsys, monkeypatch):
+    monkeypatch.setattr(doctor.Places, "from_env", classmethod(lambda cls, env=None, kind="": places))
+    assert doctor.run(["--airplay-log", "--install", "native"]) == 1
+    assert "journalctl --user -t couchloom-uxplay" in capsys.readouterr().err
+    log = {"lines": [{"at": "2026-12-23T18:00:02Z", "text": "UxPlay 1.73.7 started"}], "left_out": 7}
+    asked = []
+
+    def answer():
+        client, _ = server.accept()
+        with client:
+            asked.append(json.loads(client.makefile("rb").readline())["command"])
+            client.sendall(json.dumps({"id": 1, "ok": True, "result": log}).encode() + b"\n")
+
+    places.runtime.mkdir(parents=True, exist_ok=True)
+    with socket.socket(socket.AF_UNIX) as server:
+        server.bind(str(places.runtime / "ui.sock"))
+        server.listen()
+        threading.Thread(target=answer, daemon=True).start()
+        assert doctor.run(["--airplay-log", "--install", "native"]) == 0
+    assert asked == ["airplay.log"]
+    assert capsys.readouterr().out.splitlines() == [
+        "2026-12-23T18:00:02Z UxPlay 1.73.7 started",
+        "(7 other lines of UxPlay left out)",
+    ]

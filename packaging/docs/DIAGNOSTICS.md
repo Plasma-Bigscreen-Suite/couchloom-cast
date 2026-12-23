@@ -46,9 +46,12 @@ python3 "$(flatpak info --show-location io.github.plasmabigscreensuite.Couchloom
 The receiver's own log is in the user journal:
 
 ```sh
-journalctl --user -u couchloom-castd -n 200          # the per-user install
-journalctl --user _COMM=couchloom-castd -n 200       # the Flatpak: -u has only systemd's lines
+journalctl --user _COMM=couchloom-castd -n 200     # the receiver's lines, for both installs
+journalctl --user -u couchloom-castd -n 50         # systemd's: when the service started and stopped
 ```
+
+With the Flatpak the second one shows none of the receiver's own lines, because `flatpak run` moves
+the receiver out of the service into a scope of its own.
 
 The log holds no tokens, cookies, invite links, signed URLs, album keys or temporary paths; the e2e
 suite checks this after every scenario. When you share a log, it is still worth reading it first.
@@ -181,12 +184,34 @@ get out too.
 | uxplay is too old | `access_unsupported` | another kind of access, or a newer `uxplay` |
 | Another program uses the ports | `port_in_use` | <code>ss -lntup &#124; grep -E ':710[0-2]'</code>; often a second UxPlay |
 | Avahi is not running | `no_mdns` | `sudo systemctl enable --now avahi-daemon` |
-| stopped and is being started again | `stopped` | the journal, below |
+| stopped and is being started again | `stopped` | nothing, once; when it repeats, the log below |
+| stopped answering | `not_answering` | nothing: UxPlay ran but took no connections, and is started again |
+| is not running: it keeps stopping | `failing` | the log below says why. It is tried again every 5 minutes, and at once when you change who can use AirPlay |
 | Not reachable | `not_visible` | `avahi-browse -rt _airplay._tcp` on another computer must list the TV |
 
-**In the journal** (<code>journalctl --user -u couchloom-castd &#124; grep -i airplay</code>): each start
-and stop of the program with its reason, and each session by a random id and kind. Never a device's
-name or address, the PIN, the password or what is played.
+**Is it alive?** On the TV: Settings, Connections, **AirPlay receiver**, OK. Under the title it says
+since when UxPlay runs, how often it had to be started again and its version. The doctor says the
+same, and when UxPlay last proved to work. The receiver makes sure every 30 seconds that UxPlay takes a
+connection and that Avahi announces the TV. It starts UxPlay again when it ends, when it took no
+connection for 90 seconds or when its name was gone for 3 minutes, but never for the last two while a
+phone is connected.
+
+**The log.** What UxPlay said and each start, stop and restart with its reason:
+
+```sh
+couchloom-cast-doctor --airplay-log                # per-user install: the last 200 lines
+flatpak run --command=couchloom-cast-doctor io.github.plasmabigscreensuite.CouchloomCast --airplay-log
+journalctl --user -t couchloom-uxplay -n 200       # both installs; also from before a restart
+journalctl --user -t couchloom-uxplay -f           # live, while you try something
+```
+
+UxPlay's lines are shown only when they are of a known, harmless kind, at most 30 a minute, with
+names, addresses and links masked. Never a PIN, the password or what is played. For everything UxPlay
+says, turn AirPlay off on the TV and run `uxplay -d` yourself.
+
+**UxPlay's version.** With the Flatpak it comes with Couchloom Cast: a newer UxPlay arrives with a
+nightly update ([how](../flatpak/README.md)). With the per-user install it is the distribution's
+package: `sudo apt upgrade uxplay`, then `systemctl --user restart couchloom-castd`.
 
 **The phone connects and nothing shows.** UDP is blocked, or the app's video is protected: Netflix,
 Disney+ and the Apple TV app mirror as a black picture. Of the apps that send a video by themselves,

@@ -347,8 +347,11 @@ AIRPLAY_ELEMENTS = (
 
 
 def test_uxplay_runs_inside_with_its_gstreamer_elements_and_licences(installed):
+    import couchloom_uxplay_bump as bump
+
     helped = in_app("uxplay", "-h")
-    assert "UxPlay 1.73" in helped.stdout + helped.stderr
+    version = bump.pinned((bump.ROOT / bump.MANIFEST).read_text(encoding="utf-8"))["tag"][1:]
+    assert f"UxPlay {version}:" in helped.stdout + helped.stderr
     for option in ("-pin", "-reg", "-pw", "-hls", "-p "):  # what couchloom_media.airplay passes
         assert option in helped.stdout, option
     check = f'for e in {AIRPLAY_ELEMENTS}; do gst-inspect-1.0 --exists "$e" || echo "missing $e"; done'
@@ -633,7 +636,7 @@ def service(installed, receiver, monkeypatch):
     # with a name that is taken. Its sandbox keeps its mounts. (An update is always a new commit.)
     removed = installed["FLATPAK_USER_DIR"] / ".removed"
     if removed.exists():
-        removed.rename(removed.with_name(".removed-before"))
+        removed.rename(removed.with_name(f".removed-{time.time_ns()}"))  # each test here may leave one
     bystanders = {pid for pid, _ in doctor.flatpak_receivers()}
     assert len(bystanders) == 1
     made = Service(units, bystanders)
@@ -713,3 +716,41 @@ def test_stopping_restarting_and_updating_the_service_replaces_the_receiver(serv
     finally:
         os.killpg(tv_app.pid, signal.SIGTERM)
         tv_app.wait(30)
+
+
+def test_the_real_uxplay_is_looked_after(service):
+    """The unit as a TV has it, with the bundled UxPlay and the machine's Avahi: it proves to work, a
+    kill does not end AirPlay, and what happened is in the journal and in ``airplay.log``."""
+    service.use((PACKAGING / "flatpak" / SERVICE).read_text())
+    service.systemctl("start", SERVICE)
+    service.listening()
+    ui = Path(os.environ["XDG_RUNTIME_DIR"]) / "app" / APP_ID / "couchloom-cast/ui.sock"
+
+    def journal() -> str:
+        command = ["journalctl", "--user", "-t", "couchloom-uxplay", "-n", "100", "--no-pager", "-o", "cat"]
+        return subprocess.run(command, capture_output=True, text=True, timeout=60, check=False).stdout
+
+    def airplay(check) -> dict:
+        import couchloom_cast_doctor as doctor
+
+        deadline = time.monotonic() + 90
+        while time.monotonic() < deadline:
+            state = doctor.ui_snapshot(ui).get("receiver", {}).get("airplay", {})
+            if check(state, state.get("health") or {}):
+                return state
+            time.sleep(0.5)
+        pytest.fail(f"AirPlay did not get there: {state}\n{ui_call(ui, 'airplay.log')}\n{journal()}")
+
+    first = airplay(lambda state, health: state.get("reachable") and health.get("checked_at"))
+    assert first["running"] and first["health"]["restarts"] == 0
+    killed = subprocess.run(["pkill", "-KILL", "-x", "uxplay"], timeout=30, check=False)
+    assert killed.returncode == 0
+    again = airplay(lambda state, health: state.get("reachable") and health.get("restarts") == 1)
+    assert again["health"]["last_exit"]["reason"] == "stopped"
+    assert again["health"]["last_exit"]["status"] == -signal.SIGKILL
+    lines = "\n".join(line["text"] for line in ui_call(ui, "airplay.log")["result"]["lines"])
+    version = again["health"]["version"]
+    for text in (journal(), lines):
+        assert f"UxPlay {version} started" in text and "exit status -9" in text
+    # and not under the unit, whose scope `flatpak run` leaves (packaging/docs/DIAGNOSTICS.md)
+    assert "UxPlay" not in service.journal()

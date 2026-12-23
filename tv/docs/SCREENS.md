@@ -33,7 +33,7 @@ Fixtures named without a folder are looked up in `tests/fixtures/` first, then i
 | T10 | Slideshow | `SlideshowPage.qml` | `photos` | reduced motion |
 | T11 | Slideshow options | `SlideshowOptions.qml` | `photos` | Back closes the drawer, focus returns to Options |
 | T12 | Screen mirror | `MirrorView.qml`, `MirrorDetails.qml` | `mirror-frame` (also `mirror-landscape`, `mirror-connecting`, `airplay-mirror`) | `test_mirror.py`: nothing over the picture, OK, D-pad, Back and volume with the controls shown and hidden, sound and details, rotation, a lost phone or receiver; real receiver test |
-| T13 | Connections | `ConnectionsPane.qml` | `household-owner` + `responses.json` (also `airplay-ready`, `airplay-problem`) | D-pad walk; real receiver list shapes; who can use AirPlay, its password, the question while a phone uses it, every reason it does not work |
+| T13 | Connections | `ConnectionsPane.qml` | `household-owner` + `responses.json` (also `airplay-ready`, `airplay-problem`) | D-pad walk; real receiver list shapes; who can use AirPlay, its password, the question while a phone uses it, every reason it does not work; since when it runs, its restarts and version |
 | T14 | Default players | `PlayersPane.qml` | `household-owner` + `responses.json` | D-pad walk; real receiver list shapes |
 | T15 | Phone permissions | `PermissionsPane.qml` | `household-owner` | D-pad walk |
 | T16 | TV preferences | `PreferencesPane.qml` | `household-owner` (also `update-idle`, `update-running`, `update-unavailable`) | D-pad walk to Update now, long strings, Update now (asks while something plays), the 1080p picture |

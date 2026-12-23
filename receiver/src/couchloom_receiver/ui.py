@@ -264,6 +264,7 @@ class UiServer:
             ),
             "mirror.stats": lambda s, d: r.mirror_stats(p(s), d.get("mirror_id")),
             "airplay.close_pin": sync(lambda s, d: r.airplay.close_pin(_arg(d, "pin_id"))),
+            "airplay.log": sync(lambda s, d: r.airplay.log()),
             "recovery.choose": sync(
                 lambda s, d: r.recovery_choose(p(s), _arg(d, "recovery_id"), _arg(d, "choice"))
             ),

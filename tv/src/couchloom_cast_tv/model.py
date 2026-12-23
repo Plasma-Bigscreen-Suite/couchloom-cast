@@ -182,13 +182,21 @@ class CastModel(QObject):
     @Slot(str, result=str)
     def dateText(self, instant: str) -> str:
         """A day in the TV's language ("Sunday, 20 December")."""
+        return self._day(instant, "dddd, d MMMM")
+
+    @Slot(str, result=str)
+    def shortDate(self, instant: str) -> str:
+        """A day for a narrow place ("20 Dec")."""
+        return self._day(instant, "d MMM")
+
+    def _day(self, instant: str, pattern: str) -> str:
         from PySide6.QtCore import QDate, QLocale
 
         moment = timefmt.parse_instant(instant)
         if not moment:
             return ""
         day = self._local(moment).date()
-        return QLocale().toString(QDate(day.year, day.month, day.day), "dddd, d MMMM")
+        return QLocale().toString(QDate(day.year, day.month, day.day), pattern)
 
     @Slot(str, result=str)
     def countdown(self, instant: str) -> str:

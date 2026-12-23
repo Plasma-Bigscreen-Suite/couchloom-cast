@@ -11,7 +11,7 @@ Every shipped source file, whether a test loads it or not:
 | Part | Files | How unloaded files count |
 |---|---|---|
 | Python packages | `protocol/src`, `receiver/src`, `media/src`, `adapters/src`, `integrations/src` (their `testing/` helpers included: they ship) | `--cov=<package>/src` in each python.yml call |
-| Packaging | `packaging/checks`, `packaging/doctor`, `packaging/flatpak/pydeps.py`, `packaging/update` (the updater) | `--cov` on the four folders |
+| Packaging | `packaging/checks`, `packaging/doctor`, `packaging/flatpak/pydeps.py`, `packaging/update` (the updater), `packaging/uxplay` (its release bump) | `--cov` on the five folders |
 | TV app | `tv/src/couchloom_cast_tv/*.py` | `--cov=src` in `tv/tools/ci-tests.sh` |
 | Web app | every `.js` under `web/src` (screens, UI helpers, `app.js`, router, routes, the service worker) | `c8 --all --include='web/src/**/*.js'` in `web/tools/test-level.sh` |
 | Shortcut generator | `shortcuts/build/**` | `c8 --all --include='shortcuts/build/**'` |

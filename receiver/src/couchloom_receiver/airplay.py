@@ -18,7 +18,14 @@ from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any
 
 from couchloom_protocol.constants import AIRPLAY_ACCESS, AIRPLAY_PASSWORD_PATTERN
-from couchloom_protocol.ports import AirPlayReceiver, AirPlaySession, AirPlayState, ControlResult, Problem
+from couchloom_protocol.ports import (
+    AirPlayHealth,
+    AirPlayReceiver,
+    AirPlaySession,
+    AirPlayState,
+    ControlResult,
+    Problem,
+)
 
 from .util import ApiError, digest, iso, new_id
 from .views import view_mirror
@@ -149,17 +156,47 @@ class AirPlay:
             "name": settings["tv.name"],
             "access": settings["airplay.access"],
         }
-        if state is not None and self.source is not None:
+        if state is not None:
+            source = self.source
             out.update(
                 {
                     "available": state.available,
                     "running": state.running,
                     "reason": state.reason if enabled else None,
-                    "password_set": self.source.password_set(),
+                    "password_set": source is not None and source.password_set(),
                     "active": self.active,
                 }
             )
+            if state.health is not None:
+                out["health"] = self._health_wire(state.health)
         return out
+
+    def _health_wire(self, health: AirPlayHealth) -> dict[str, Any]:
+        last = None
+        if health.last_exit_at is not None:
+            last = {
+                "at": iso(health.last_exit_at),
+                "reason": health.last_exit_reason,
+                "status": health.last_exit_status,
+            }
+        return {
+            "version": health.version,
+            "running_since": iso(health.running_since),
+            "checked_at": iso(getattr(self.source, "checked_at", None)),
+            "restarts": health.restarts,
+            "last_exit": last,
+        }
+
+    def log(self) -> dict[str, Any]:
+        """The last lines about the program, without private data (``airplay.log``)."""
+        read = getattr(self.connection, "airplay_log", None)
+        if read is None:
+            raise ApiError("unavailable", "This AirPlay part keeps no log")
+        log = read()
+        return {
+            "lines": [{"at": iso(at), "text": text} for at, text in log["lines"]],
+            "left_out": log["left_out"],
+        }
 
     # -- news from the program ------------------------------------------------------------------------
     def _on_state(self, state: AirPlayState) -> None:

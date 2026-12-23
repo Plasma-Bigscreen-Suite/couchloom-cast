@@ -759,6 +759,8 @@ def test_a_phone_that_connected_in_the_meantime_is_asked_about_too(run):
         ({"reason": "no_mdns"}, "Not working", "Avahi"),
         ({"reason": "stopped"}, "Not working", "started again"),
         ({"reason": "not_visible"}, "Not working", "same network"),
+        ({"reason": "not_answering"}, "Not working", "stopped answering"),
+        ({"reason": "failing"}, "Not working", "AirPlay is not running"),
         ({"reason": None}, "Not reachable", "same network"),
     ],
 )
@@ -767,6 +769,39 @@ def test_the_airplay_row_says_what_is_wrong(run, state, value, words):
     airplay_now(app, **state)
     row = app.find("connection_airplay")
     assert row.property("value") == value and words in row.property("description")
+
+
+HEALTH = {
+    "version": "1.73.7",
+    "running_since": "2026-12-20T18:40:00Z",
+    "checked_at": "2026-12-20T19:00:00Z",
+    "restarts": 0,
+    "last_exit": None,
+}
+
+
+def test_the_airplay_menu_says_since_when_it_runs(run):
+    app = run("airplay-ready", "T13")
+    airplay_menu(app)
+    header = app.find("connectionMenuHeader")
+    assert header.property("subtitle") == ""  # a receiver that does not say
+    airplay_now(app, health=HEALTH)
+    assert header.property("subtitle").startswith("Running since ")
+    assert header.property("subtitle").endswith(" · UxPlay 1.73.7")
+    last = {"at": "2026-12-20T18:39:58Z", "reason": "not_answering", "status": -15}
+    airplay_now(app, health={**HEALTH, "restarts": 2, "last_exit": last})
+    assert " · Restarts: 2, last " in header.property("subtitle")
+    earlier = {**last, "at": "2026-11-23T18:39:58Z"}  # another day, twice: the longest line still fits
+    airplay_now(app, health={**HEALTH, "running_since": earlier["at"], "restarts": 27, "last_exit": earlier})
+    line = header.property("subtitle")
+    assert "since 23 Nov · Restarts: 27, last 23 Nov · " in line
+    shown = [i for i in app.items() if i.property("text") == line and i.isVisible()]
+    assert shown and not any(i.property("truncated") for i in shown)
+    stopped = {**HEALTH, "running_since": None, "version": None, "restarts": 5, "last_exit": last}
+    airplay_now(app, reachable=False, reason="failing", health=stopped)
+    assert header.property("subtitle").startswith("Not running · Restarts: 5, last ")
+    airplay_now(app, enabled=False)
+    assert header.property("subtitle") == ""
 
 
 def test_the_airplay_guide_says_what_it_carries_and_who_may_use_it(run):
