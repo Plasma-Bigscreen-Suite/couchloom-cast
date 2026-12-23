@@ -101,6 +101,7 @@ def github(tmp_path, monkeypatch):
     cert, key = tmp_path / "site.pem", tmp_path / "site.key"
     make_cert(cert, 30, host="localhost", key_path=key)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.load_cert_chain(cert, key)
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     server.socket = context.wrap_socket(server.socket, server_side=True)
