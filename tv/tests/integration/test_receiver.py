@@ -289,3 +289,34 @@ def test_browser_access_is_set_up_tested_and_turned_off(qapp, castd):
     assert send("browser.off", {})[0]
     assert pump(5, lambda: model.snapshot["browser"]["state"] == "off")
     assert not resyncs
+
+
+def test_how_airplay_does_reaches_the_connections_menu(qapp, castd, tmp_path, monkeypatch):
+    """`receiver.airplay.health` of the real receiver, in the words of the AirPlay menu."""
+    from PySide6.QtCore import Q_ARG, QMetaObject, QObject
+
+    from couchloom_cast_tv.app import QML_DIR, build, parse_args
+
+    source = Path(__file__).resolve().parents[3] / "protocol" / "fixtures"
+    household = json.loads((source / "household-owner.json").read_text(encoding="utf-8"))
+    health = json.loads((source / "responses" / "airplay-health.json").read_text(encoding="utf-8"))["value"]
+    household["receiver"]["airplay"]["health"] = health
+    folder = tmp_path / "fixtures"
+    folder.mkdir()
+    (folder / "airplay-watched.json").write_text(json.dumps(household), encoding="utf-8")
+    monkeypatch.setenv("COUCHLOOM_CAST_FIXTURES", str(folder))
+    receiver = castd("airplay-watched")
+    _app, engine, model, _backend = build(parse_args(["--socket", str(receiver.socket), "--windowed"]))
+    engine.load(str(QML_DIR / "Main.qml"))
+    window = engine.rootObjects()[0].property("window")
+    model.start()
+    assert pump(10, lambda: model.ready and model.connection == "online")
+    got = model.snapshot["receiver"]["airplay"]["health"]
+    assert got == {**health, "checked_at": None}  # nothing looks after the sample household's
+    QMetaObject.invokeMethod(window, "openSettings", Q_ARG("int", 0))
+    assert pump(5, lambda: window.findChild(QObject, "connection_airplay") is not None)
+    QMetaObject.invokeMethod(window.findChild(QObject, "connection_airplay"), "clicked")
+    header = window.findChild(QObject, "connectionMenuHeader")
+    assert pump(5, lambda: "Restarts: 2, last " in header.property("subtitle"))
+    assert header.property("subtitle").endswith("UxPlay 1.73.7")
+    engine.deleteLater()

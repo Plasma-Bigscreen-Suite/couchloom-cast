@@ -744,7 +744,7 @@ class Receiver:
         """What anyone may ask before signing in: nothing about who uses it."""
         view = self.airplay.view()
         view["name"] = view["name"] if view["enabled"] else None
-        return {k: v for k, v in view.items() if k not in ("password_set", "active")}
+        return {k: v for k, v in view.items() if k not in ("password_set", "active", "health")}
 
     def session_info(self, p: Principal) -> dict[str, Any]:
         out: dict[str, Any] = {

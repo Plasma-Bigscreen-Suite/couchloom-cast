@@ -299,6 +299,26 @@ AIRPLAY_FIELDS = {
     "reason": Maybe(Str(enum=C.AIRPLAY_REASONS)),
     "access": Str(enum=C.AIRPLAY_ACCESS),
 }
+# How its program has been doing since the receiver started: `receiver.airplay` only.
+AIRPLAY_HEALTH = Obj(
+    {
+        "version": Maybe(Str(16)),
+        "running_since": Maybe(INSTANT),
+        "checked_at": Maybe(INSTANT),
+        "restarts": Int(0),
+        "last_exit": Maybe(
+            Obj(
+                {"at": INSTANT, "reason": Str(enum=C.AIRPLAY_REASONS), "status": Maybe(Int())},
+                extra=True,
+            )
+        ),
+    },
+    extra=True,
+)
+# The answer to `airplay.log`: what UxPlay said last and what the receiver did with it.
+AIRPLAY_LOG = Obj(
+    {"lines": Arr(Obj({"at": INSTANT, "text": Str(300)}, extra=True)), "left_out": Int(0)}, extra=True
+)
 SENDER = Obj(
     {"name": Maybe(NAME), "role": Str(enum=C.SENDER_ROLES)},
     {"id": Maybe(ID), "device": Maybe(NAME)},
@@ -606,7 +626,13 @@ RECEIVER = Obj(
         "browser_origin": Maybe(URL),
         "airplay": Obj(
             {"enabled": Bool(), "reachable": Bool()},
-            {"name": Maybe(NAME), **AIRPLAY_FIELDS, "password_set": Bool(), "active": Bool()},
+            {
+                "name": Maybe(NAME),
+                **AIRPLAY_FIELDS,
+                "password_set": Bool(),
+                "active": Bool(),
+                "health": AIRPLAY_HEALTH,
+            },
             extra=True,
         ),
         "cec": Obj(
@@ -976,6 +1002,8 @@ RESPONSES: dict[str, Schema] = {
     "history": HISTORY_LIST,
     "stale_revision": STALE_REVISION,
     "mirror_signal_out": MIRROR_SIGNAL_OUT,
+    "airplay_health": AIRPLAY_HEALTH,
+    "airplay_log": AIRPLAY_LOG,
     "update": UPDATE,
     "update_state": UPDATE_STATE,
     "update_status": UPDATE_STATUS,

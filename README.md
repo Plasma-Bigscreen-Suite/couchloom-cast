@@ -97,7 +97,7 @@ access until you give the TV an HTTPS name ([web/docs/DEPLOY.md](web/docs/DEPLOY
 
 ## AirPlay
 
-The Flatpak brings [UxPlay](https://github.com/FDH2/UxPlay) 1.73.7, a separate program under the
+The Flatpak brings [UxPlay](https://github.com/FDH2/UxPlay), a separate program under the
 GPL-3.0 that the receiver starts and watches; its licence is in the Flatpak. AirPlay is on after the
 install, under the TV's name. With the per-user install, install the distribution's packages
 (Debian, Ubuntu, KDE neon: `uxplay gstreamer1.0-libav avahi-daemon`) and turn it on.
@@ -113,7 +113,11 @@ install, under the TV's name. With the per-user install, install the distributio
 network, **PIN shown on the TV** (the default: once for each new device) or Password. The PIN keeps
 ordinary iPhones, iPads and Macs out until someone reads it off the TV, but UxPlay lets a purpose-made
 sender on your network past it; the password is checked before any mirroring or sound. Changing it while a phone is
-connected asks first. Ports and problems: [DIAGNOSTICS](packaging/docs/DIAGNOSTICS.md#airplay).
+connected asks first.
+
+**Is it alive**: the same place shows since when AirPlay runs and how often it had to be started again; the
+receiver restarts it when it ends or stops answering. `journalctl --user -t couchloom-uxplay` is its log.
+Ports and problems: [DIAGNOSTICS](packaging/docs/DIAGNOSTICS.md#airplay).
 
 ## Share links from a phone
 

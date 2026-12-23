@@ -21,7 +21,7 @@ it sets the photo source, the transfer store and the mirror receiver, and adds t
 | `immich` | Read-only by construction: an allow-list of GET paths plus `POST /api/search/metadata` with a key allow-list, checked **before** any I/O (`ReadOnlyViolation`); same-origin redirects only; `x-api-key` header never logged. Albums, exact asset lists in order, shared links, thumbnails, originals, video playback. `ImmichConnection`: address + key stored 0600, tested before saving, never echoed | Fake Immich recording every request |
 | `music_assistant` | `MAClient` for the Music Assistant WebSocket API (server info, `auth` from schema 28, commands, partial results, events). `MusicAssistantConnection`: address, token, the TV's speaker and room → player map, stored 0600, tested before saving, rolled back on failure | Fake MA |
 | `mirror` | `WebRTCMirrorReceiver` on aiortc: one session at a time, LAN-only candidates (RFC 1918, link-local, IPv6 ULA, `.local`; srflx/relay dropped), receive-only answer, frames to a sink (`MpvY4MSink` in production), audio reported as unsupported, closed on timeout, failure or the phone hanging up | **aiortc loopback** (a real WebRTC peer, VP8 frames over the LAN address) on macOS and on the build host |
-| `airplay` | `UxPlayConnection`: finds `uxplay` and the GStreamer decoders, runs one UxPlay on a pseudo-terminal, starts it again after 1, 2, 5, 10, 30 and then 60 seconds, and reads its output for the PIN and the session (`airplay_output.py`); unique name (`"<room> 2"` when the name is taken); access by `-pin -reg`, `-pw` or none; `connected` only while our child runs **and** Avahi resolves the name as `_airplay._tcp` | Stub uxplay, fake advertisement, Avahi and screen saver on a private bus |
+| `airplay` | `UxPlayConnection`: finds `uxplay` and the GStreamer decoders, runs one UxPlay on a pseudo-terminal, starts it again after 1, 2, 5, 10, 30, 60 and then every 300 seconds, makes sure every 30 seconds that it takes a connection and is announced, and reads its output for the PIN and the session (`airplay_output.py`); unique name (`"<room> 2"` when the name is taken); access by `-pin -reg`, `-pw` or none; `connected` only while our child runs **and** Avahi resolves the name as `_airplay._tcp` | Stub uxplay, fake advertisement, Avahi and screen saver on a private bus |
 
 ### Nested playlist, segment and redirect enforcement
 
@@ -58,7 +58,7 @@ decodes them). Showing the frames on the real screen (`MpvY4MSink`) and a real p
 
 ### AirPlay notes
 
-- UxPlay 1.73.7 is what the Flatpak has. Options an older `uxplay` does not list in `-h` are left
+- The Flatpak has the release its manifest pins (`packaging/uxplay` moves it). Options an older `uxplay` does not list in `-h` are left
   out; a kind of access it lacks is reported (`access_unsupported`), never silently weakened.
 - It carries the screen (H.264) with sound, sound alone (ALAC, AAC) and, with `-hls`, the YouTube
   app's videos. Protected video (Netflix, the Apple TV app) cannot be shown.
@@ -66,7 +66,12 @@ decodes them). Showing the frames on the real screen (`MpvY4MSink`) and a real p
   VacuumTube or Stremio. Use the Couchloom Shortcut for that.
 - TCP and UDP 7100-7102 (`port` in `airplay.json` is the first) and UDP 5353.
 - The password is in a private file UxPlay reads (`UXPLAYRC`), never in its arguments. Its output is
-  not logged: it holds device names, addresses and the PIN.
+  not logged as it is: it holds device names, addresses and the PIN. `airplay_log.py` lets known lines
+  through, masked, to the journal (tag `couchloom-uxplay`) and the last 200 to `airplay.log`.
+- **Whether it works.** The receiver opens a connection to UxPlay's port and waits for UxPlay's own
+  "Accepted … client" line; the kernel alone would accept for a program that hangs. It sends
+  nothing: UxPlay takes any request with a `CSeq` for a phone and would refuse a real one meanwhile.
+  Not done while a phone is connected.
 - **PIN limit.** UxPlay accepts the older transient pairing also with `-pin`, so a purpose-made sender
   gets in without the PIN. Apple's own devices always ask for it. The password is checked when a
   mirroring or sound session is set up, whichever pairing was used (not again for a video address).

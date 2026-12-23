@@ -6,6 +6,7 @@ Standard library only; reads, never changes anything. Exit status 1 when somethi
 the browser address (Settings, Browser access, Test on the TV), or only its certificate when the
 receiver does not answer. ``--proxy-config caddy`` (or ``nginx``) prints the reverse proxy's
 configuration instead; it may hold the proxy's shared secret, so it is printed only when asked.
+``--airplay-log`` prints what the AirPlay program said last and stops.
 
 It knows three installs (``--install``, found by itself when not given):
 
@@ -153,6 +154,7 @@ def ui_snapshot(sock: Path, timeout: float = 5.0) -> dict:
     return data if isinstance(data, dict) else {}
 
 
+AIRPLAY_TAG = "couchloom-uxplay"  # its lines in the journal, for every kind of install
 # Why AirPlay does not work (`receiver.airplay.reason`, protocol/CONTRACT.md section 14): what to do.
 AIRPLAY_ADVICE = {
     "codecs": "Install GStreamer's libav plugins (gst-libav, or gstreamer1.0-libav)",
@@ -161,7 +163,7 @@ AIRPLAY_ADVICE = {
     "port_in_use": "See which program has the ports: ss -lntup | grep -E ':710[0-2]'",
     "no_mdns": "Start Avahi: sudo systemctl enable --now avahi-daemon",
     "starting": "Run this again in a minute",
-    "stopped": f"journalctl --user -u {UNIT} | grep -i airplay",
+    "stopped": f"See why: couchloom-cast-doctor --airplay-log, or journalctl --user -t {AIRPLAY_TAG}",
     "not_visible": "Phones must be on the same network (not a guest network or another VLAN)",
 }
 AIRPLAY_PORTS = "TCP and UDP 7100-7102, and UDP 5353 for finding the TV"
@@ -177,14 +179,44 @@ def check_airplay(places: Places) -> list[Finding]:
         return [Finding("ok", "AirPlay is not installed (optional: the distribution's uxplay package)")]
     if not airplay.get("enabled"):
         return [Finding("ok", "AirPlay is off (TV settings, Connections, AirPlay receiver)")]
+    health = airplay_health(airplay.get("health"))
     if airplay.get("reachable"):
-        return [Finding("ok", f"AirPlay is on; a firewall must let in {AIRPLAY_PORTS}")]
+        return [Finding("ok", f"AirPlay is on; a firewall must let in {AIRPLAY_PORTS}"), *health]
     reason = airplay.get("reason") or "unknown"
-    return [
-        Finding(
-            "warn", f"AirPlay does not work ({reason})", AIRPLAY_ADVICE.get(reason, AIRPLAY_ADVICE["stopped"])
-        )
+    advice = AIRPLAY_ADVICE.get(reason, AIRPLAY_ADVICE["stopped"])
+    return [Finding("warn", f"AirPlay does not work ({reason})", advice), *health]
+
+
+def airplay_health(health: object) -> list[Finding]:
+    """The AirPlay program's version, since when it runs, its restarts and the last check."""
+    if not isinstance(health, dict):
+        return []
+    since, checked, last = health.get("running_since"), health.get("checked_at"), health.get("last_exit")
+    parts = [
+        f"UxPlay {health.get('version') or '(unknown version)'}",
+        f"running since {since}" if since else "not running",
+        f"last found working {checked}" if checked else "not found working yet",
+        f"started again {health.get('restarts', 0)} times",
     ]
+    if last:
+        parts.append(f"last ended {last['at']} ({last['reason']}, exit status {last['status']})")
+    return [Finding("ok" if since else "warn", ", ".join(parts))]
+
+
+def print_airplay_log(places: Places) -> int:
+    """The receiver's last lines about AirPlay (at most 200, without names, addresses or PINs)."""
+    log = ask_receiver(places.runtime / "ui.sock", "airplay.log")
+    if log is None:
+        print(
+            "The receiver does not answer, or has no AirPlay log. "
+            f"Older lines: journalctl --user -t {AIRPLAY_TAG}",
+            file=sys.stderr,
+        )
+        return 1
+    for line in log["lines"]:
+        print(line["at"], line["text"])
+    print(f"({log['left_out']} other lines of UxPlay left out)")
+    return 0
 
 
 def check_service(kind: str = NATIVE, places: Places | None = None) -> list[Finding]:
@@ -631,6 +663,7 @@ def run(argv: list[str] | None = None) -> int:
         choices=("caddy", "nginx"),
         help="print the reverse proxy's configuration for browser access and stop",
     )
+    parser.add_argument("--airplay-log", action="store_true", help="print the last AirPlay lines and stop")
     parser.add_argument(
         "--install",
         choices=(NATIVE, FLATPAK, SANDBOX),
@@ -639,6 +672,8 @@ def run(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     kind = args.install or install_kind()
     places = Places.from_env(kind=kind)
+    if args.airplay_log:
+        return print_airplay_log(places)
     if args.proxy_config:
         answer = ask_receiver(places.runtime / "ui.sock", "browser.config", proxy=args.proxy_config)
         if answer is None:

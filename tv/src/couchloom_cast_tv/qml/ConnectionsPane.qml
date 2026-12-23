@@ -164,7 +164,9 @@ SettingsPane {
         }
         header: BigscreenUI.ContextDrawerHeader {
             title: pane.menuFor ? pane.menuFor.name || "" : ""
-            subtitle: pane.menuFor && pane.menuFor.message ? pane.menuFor.message : ""
+            objectName: "connectionMenuHeader"
+            // For AirPlay, live: since when it runs, how often it had to be started again, its version.
+            subtitle: !pane.menuFor ? "" : pane.menuFor.airplay ? airplay.healthText : pane.menuFor.message || ""
             iconSource: "network-connect-symbolic"
         }
         content: ColumnLayout {
