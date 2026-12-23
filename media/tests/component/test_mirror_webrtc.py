@@ -65,6 +65,7 @@ class Windows:
 class FakeOutput:
     def __init__(self) -> None:
         self.played = 0
+        self.delay = 0.05
         self.times: list[float] = []
         self.closed = threading.Event()
 
@@ -73,7 +74,7 @@ class FakeOutput:
         self.times.append(time.monotonic())
 
     def latency(self) -> float:
-        return 0.05
+        return self.delay
 
     def close(self) -> None:
         self.closed.set()
@@ -568,6 +569,7 @@ async def test_the_phones_sound_is_played_in_step(need, caplog):
 
     caplog.set_level(logging.INFO)
     output = FakeOutput()
+    output.delay = 0.2  # a slow output: pictures are held a little for it
     receiver = WebRTCMirrorReceiver(Windows(), output=lambda: output, connect_timeout=20)
     receiver.reports = (0.2,)
     receiver.report_every = 0.5
@@ -584,6 +586,7 @@ async def test_the_phones_sound_is_played_in_step(need, caplog):
     assert stats["audio"]["state"] == "playing" and stats["audio"]["codec"] == "OPUS"
     assert abs(stats["audio"]["drift"]) < 0.5
     assert output.played > 960
+    assert 0 < receiver.sessions["m1"].sync.hold < 1 / 30
     await asyncio.sleep(0.6)
     assert "sound wanted, profile movie" in caplog.text and "Mirror m1: sound playing" in caplog.text
     assert "ms behind the picture" in caplog.text and not privacy_findings(caplog.text)
