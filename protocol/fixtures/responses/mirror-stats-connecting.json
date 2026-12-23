@@ -27,7 +27,11 @@
   "audio": {
    "state": "off",
    "codec": null,
-   "drift": null
+   "drift": null,
+   "latency": null,
+   "output_latency": null,
+   "ran_out": null,
+   "left_out": null
   }
  }
 }

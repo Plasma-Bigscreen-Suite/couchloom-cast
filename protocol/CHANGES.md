@@ -3,6 +3,13 @@
 Additive changes to `CONTRACT.md` and `ports.py`, newest first. One line each: date, who, what, why.
 Read this before relying on anything not in the base contract.
 
+### 2026-12-23: how long mirrored sound waits (`fix/mirror-sound-gaps`)
+
+Additive; the protocol stays 1.
+
+- `mirror_stats.audio` gains optional `latency`, `output_latency` (seconds or null), `ran_out` and `left_out` (counts or null). Why: the delay of the sound and its gaps were only in the log, or nowhere.
+- `mirror_stats.audio.drift` keeps its name and unit and is now measured where the window took the picture. Why: it was worked out from how long pictures were meant to be held, less 20 ms assumed for the panel, so it read 40 ms whenever pictures were held.
+
 ### 2026-12-23: mirroring with sound, and casts that open in the right app
 
 All additive; the protocol stays 1. An absent field or key means an older receiver, and a 404 from a
