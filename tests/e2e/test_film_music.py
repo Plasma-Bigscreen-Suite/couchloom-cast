@@ -55,3 +55,28 @@ async def test_music_links_play_once_in_this_room(world, link):
     assert repr(world.ma.plays[0]).count(fx.ROOM_PLAYER) >= 1 and fx.KITCHEN_PLAYER not in repr(
         world.ma.plays
     )
+
+
+async def test_a_shared_netflix_link_opens_the_same_title_in_stremio_tv_in_one_step(world):
+    phone = await paired(world)
+    url = "https://www.netflix.com/title/80000001"
+    preview = await phone.resolve(url)
+    # What quick share on the phone checks: one candidate, nothing to choose, no problem.
+    [candidate] = preview["candidates"]
+    assert not preview["ambiguous"] and preview["problem"] is None
+    assert candidate["media"]["source"] == "Stremio TV · matched from a Netflix link"
+    assert [p["id"] for p in candidate["players"] if p["default"]] == ["stremio"]
+    sent = await phone.cast(world.tv_id, url, "play_now")
+    await world.until(lambda: [c for c in world.apps.calls if c.get("app") == "stremio"], within=15)
+    stremio = [c for c in world.apps.calls if c.get("app") == "stremio"]
+    assert stremio[0]["content_id"] == "tt9000002" and sent["status"] in (
+        "opening",
+        "ready",
+        "awaiting_approval",
+    )
+
+
+async def test_a_short_link_is_followed_to_its_title(world):
+    phone = await paired(world)
+    preview = await phone.resolve("https://boxd.it/2a1m")
+    assert preview["candidates"][0]["media"]["ref"] == {"imdb_id": "tt9000002"}

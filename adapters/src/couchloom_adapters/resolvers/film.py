@@ -11,9 +11,16 @@ catalog is **Cinemeta**, Stremio's own official metadata add-on
 account or key; only the title (or id) is sent, through the receiver's ``SafeFetcher``. The base
 URL is configurable, and ``None`` disables lookups (known ids are then opened without a check).
 
-Outcomes: one exact match → one candidate; several → ``ambiguous`` (T08), never a guess;
-none → ``no_match`` offering ``manual_search``. Episodes are exact: the series' own video list
-must contain that season and episode, and the candidate carries ``series_id`` and ``video_id``.
+Before a title search, the public page of a TMDB, Trakt or Letterboxd link is read (through the
+``SafeFetcher``): when it states exactly one IMDb title id (JSON-LD ``sameAs`` or a link to the
+IMDb title page) that id is used, and its JSON-LD/OpenGraph year fills in a year the address
+lacks. A page that cannot be read changes nothing.
+
+Outcomes: one exact match (same normalised title, year within one when a year is known, same
+kind) → one candidate; several → ``ambiguous`` (T08), never a guess; a match found by title
+alone, with no year to check, carries the ``confirm`` marker so a person confirms it; none →
+``no_match`` offering ``manual_search``. Episodes are exact: the series' own video list must
+contain that season and episode, and the candidate carries ``series_id`` and ``video_id``.
 """
 
 from __future__ import annotations
@@ -26,10 +33,15 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from couchloom_protocol.ports import Candidate, Media, Problem, Resolution, SafeFetcher
 
+from .fetching import fetch_head
+from .page import PageMeta, ld_types, one_imdb_id, parse_page
+
 IMDB = re.compile(r"tt\d{5,10}")
 STREMIO_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9:._-]{0,255}")
 CINEMETA = "https://v3-cinemeta.strem.io"
 MANUAL = ("manual_search",)
+CONFIRM = "confirm"  # Candidate.notes marker: a person must confirm this match (CHANGES 2026-12-23)
+BY_TITLE = "Matched by title only; check it is the right one"
 
 
 @dataclass(frozen=True)
@@ -81,6 +93,8 @@ def parse(url: str) -> FilmQuery | None:
     if host in ("imdb.com", "www.imdb.com", "m.imdb.com"):
         if len(seg) >= 2 and seg[0] == "title" and IMDB.fullmatch(seg[1]):
             return FilmQuery(None, known_id=seg[1])
+        if seg[:1] == ["name"]:
+            raise ValueError("This IMDb link is a person, not a film or series")
         raise ValueError("This IMDb link does not name a title")
     if host in ("themoviedb.org", "www.themoviedb.org"):
         if len(seg) >= 2 and seg[0] in ("movie", "tv"):
@@ -224,7 +238,21 @@ class FilmResolver:
             return Resolution(problem=Problem("invalid_url", str(exc), MANUAL))
         if query is None:
             return Resolution(problem=Problem("invalid_url", "This is not a film or series link"))
+        if query.title and query.season is None and urlsplit(url).scheme in ("http", "https"):
+            query = await self._from_page(url, query)
         return await self.lookup(query)
+
+    async def _from_page(self, url: str, query: FilmQuery) -> FilmQuery:
+        """The IMDb id (exactly one) and the year the page itself states, when it can be read."""
+        meta = await read_page(self.catalog.fetcher, url)
+        if meta is None:
+            return query
+        facts = page_title(meta)
+        if facts.known_id:
+            return FilmQuery(query.kind, known_id=facts.known_id)
+        if query.year is None and facts.year is not None and _norm(facts.title) == _norm(query.title):
+            return FilmQuery(query.kind, title=facts.title, year=facts.year)
+        return query
 
     async def lookup(self, query: FilmQuery) -> Resolution:
         try:
@@ -255,12 +283,19 @@ class FilmResolver:
                 return Resolution(candidates=(Candidate(media, player_ids=("stremio",)),))
             if not meta:
                 continue
-            if q.video_id:
+            if q.video_id or q.season is not None:
                 video = next(
                     (
                         v
                         for v in meta.get("videos") or []
-                        if isinstance(v, dict) and v.get("id") == q.video_id
+                        if isinstance(v, dict)
+                        and (
+                            v.get("id") == q.video_id
+                            if q.video_id
+                            else v.get("season") == q.season
+                            and (v.get("episode") or v.get("number")) == q.episode
+                            and isinstance(v.get("id"), str)
+                        )
                     ),
                     None,
                 )
@@ -283,7 +318,8 @@ class FilmResolver:
             for meta in await self.catalog.search(kind, q.title):
                 if _norm(meta.get("name")) != _norm(q.title):
                     continue
-                if q.year is not None and _year(meta) not in (q.year, None):
+                year = _year(meta)
+                if q.year is not None and year is not None and abs(year - q.year) > 1:
                     continue
                 found.append((kind, meta))
         if not found:
@@ -291,7 +327,10 @@ class FilmResolver:
                 problem=Problem("no_match", f"No film or series called {q.title} was found", MANUAL)
             )
         if q.season is None:
-            candidates = [Candidate(_media(kind, meta), player_ids=("stremio",)) for kind, meta in found]
+            notes = () if q.year is not None else (CONFIRM, BY_TITLE)
+            candidates = [
+                Candidate(_media(kind, meta), player_ids=("stremio",), notes=notes) for kind, meta in found
+            ]
             return Resolution(candidates=tuple(candidates), ambiguous=len(candidates) > 1)
         candidates = []
         for _kind, summary in found:
@@ -314,3 +353,84 @@ class FilmResolver:
                 problem=Problem("no_match", f"Season {q.season} episode {q.episode} was not found", MANUAL)
             )
         return Resolution(candidates=tuple(candidates), ambiguous=len(candidates) > 1)
+
+
+async def read_page(fetcher: SafeFetcher, url: str) -> PageMeta | None:
+    """The page's public metadata, or None when it cannot be read (blocked, an error, not HTML)."""
+    result = await fetch_head(fetcher, url, max_bytes=1_048_576)
+    if not result.ok or result.status != 200:
+        return None
+    if "html" not in (result.content_type or "text/html"):
+        return None
+    return parse_page(result.body, result.final_url or url)
+
+
+_KINDS = {"Movie": "movie", "TVSeries": "series", "TVSeason": "series", "TVEpisode": "episode"}
+_OG_KINDS = {"video.movie": "movie", "video.tv_show": "series", "video.episode": "episode"}
+
+
+def _ld_year(obj: dict) -> int | None:
+    event = obj.get("releasedEvent")
+    if isinstance(event, list) and event and isinstance(event[0], dict):
+        obj = {**obj, "startDate": obj.get("startDate") or event[0].get("startDate")}
+    for key in ("datePublished", "dateCreated", "startDate", "releaseDate", "copyrightYear"):
+        found = re.match(r"(\d{4})", str(obj.get(key) or ""))
+        if found:
+            return int(found[1])
+    return None
+
+
+def _ld_number(value: Any) -> int | None:
+    if isinstance(value, dict):
+        value = value.get("seasonNumber")
+    try:
+        return int(str(value))
+    except ValueError:
+        return None
+
+
+@dataclass(frozen=True)
+class PageTitle:
+    """What a title page states about itself: never a guess from elsewhere."""
+
+    kind: str | None = None  # movie | series | None
+    title: str | None = None
+    year: int | None = None
+    known_id: str | None = None
+    season: int | None = None
+    episode: int | None = None
+
+
+def page_title(meta: PageMeta, clean=lambda text: text) -> PageTitle:
+    """JSON-LD ``Movie``/``TVSeries``/``TVSeason``/``TVEpisode`` first, then OpenGraph. An episode
+    maps to its series, with the season and episode numbers when the page states both."""
+    known = one_imdb_id(meta)
+    for obj in meta.linked_data:
+        kinds = [_KINDS[t] for t in ld_types(obj) if t in _KINDS]
+        if not kinds or not isinstance(obj.get("name"), str):
+            continue
+        if kinds[0] == "episode":
+            series = obj.get("partOfSeries") if isinstance(obj.get("partOfSeries"), dict) else {}
+            name = series.get("name")
+            if not isinstance(name, str):
+                continue
+            season = _ld_number(obj.get("partOfSeason"))
+            episode = _ld_number(obj.get("episodeNumber"))
+            both = season is not None and episode is not None
+            return PageTitle(
+                "series",
+                clean(name),
+                _ld_year(series),
+                None,  # an episode page's own IMDb id is the episode's, not the series'
+                season if both else None,
+                episode if both else None,
+            )
+        if kinds[0] == "series" and "TVSeason" in ld_types(obj):
+            series = obj.get("partOfSeries") if isinstance(obj.get("partOfSeries"), dict) else obj
+            return PageTitle("series", clean(str(series.get("name"))), _ld_year(series), None)
+        return PageTitle(kinds[0], clean(obj["name"]), _ld_year(obj), known)
+    title = clean(meta.title) if meta.title else None
+    kind = _OG_KINDS.get(meta.og_type or "")
+    if kind == "episode":
+        return PageTitle("series", None, None, None)
+    return PageTitle(kind, title or None, meta.year, known)

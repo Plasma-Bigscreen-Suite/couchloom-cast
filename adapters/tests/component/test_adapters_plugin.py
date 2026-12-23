@@ -16,8 +16,24 @@ def test_the_entry_point_is_installed():
 
 def test_register_with_defaults(registry):
     register(registry)
-    assert [r.id for _p, r in registry.resolvers] == ["immich", "music", "youtube", "film", "web"]
-    assert [p for p, _r in registry.resolvers] == [200, 100, 50, 40, -100]
+    ids = [r.id for _p, r in registry.resolvers]
+    assert ids == [
+        "short_link",
+        "immich",
+        "music",
+        "podcast",
+        "video_sites",
+        "youtube",
+        "streaming",
+        "film",
+        "web",
+    ]
+    assert [p for p, _r in registry.resolvers] == [300, 200, 100, 60, 55, 50, 45, 40, -100]
+    short = registry.resolvers[0][1]
+    assert [r.id for r in short.resolvers] == ids[1:]  # a short link's target goes to the others
+    web = next(r for _p, r in registry.resolvers if r.id == "web")
+    music = next(r for _p, r in registry.resolvers if r.id == "music")
+    assert music.media_at == web.media_at
     assert set(registry.players) == {
         "vacuumtube",
         "stremio",
@@ -42,3 +58,7 @@ def test_register_with_settings(registry, tmp_path):
     assert film.catalog.base is None
     assert registry.players["vacuumtube"].bridge.config_path == tmp_path / "bridge.json"
     assert registry.resolver_for("stremio:///detail/movie/tt9000002").id == "film"
+    assert registry.resolver_for("https://www.netflix.com/title/80000001").id == "streaming"
+    assert registry.resolver_for("https://spotify.link/AbCdEf12345").id == "short_link"
+    assert registry.resolver_for("https://vimeo.com/76979871").id == "video_sites"
+    assert registry.resolver_for("https://pca.st/episode/0c1d2e3f").id == "podcast"
