@@ -355,6 +355,7 @@ class MirrorState:
     audio: str = "off"  # off | playing | unavailable (changed 2026-12-23; was none | unsupported)
     problem: Problem | None = None
     stalled: bool = False  # added 2026-12-23: live, and nothing at all has come from the phone for seconds
+    window: int = 0  # added 2026-12-23: how many picture windows have shown a picture so far
 
 
 @runtime_checkable

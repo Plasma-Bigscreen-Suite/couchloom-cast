@@ -588,6 +588,7 @@ MIRROR = Obj(
         "started_at": INSTANT,
         "audio": Str(enum=C.MIRROR_AUDIO),  # added 2026-12-23
         "stalled": Bool(),  # added 2026-12-23
+        "window": Int(0),  # added 2026-12-23
     },
     extra=True,
 )

@@ -143,7 +143,7 @@ def _problem_dict(problem: Problem | None) -> dict[str, Any] | None:
     return {"code": problem.code, "message": problem.message, "alternatives": list(problem.alternatives)}
 
 
-_MIRROR_KEYS = ("state", "width", "height", "audio", "stalled")  # what a mirror receiver reports
+_MIRROR_KEYS = ("state", "width", "height", "audio", "stalled", "window")  # what a mirror receiver reports
 
 
 class Receiver:
@@ -2793,6 +2793,7 @@ class Receiver:
             "height": None,
             "audio": "off",
             "stalled": False,
+            "window": 0,
             "started_at": iso(self.clock.time()),
             "command_id": body["command_id"],
         }
@@ -2897,6 +2898,7 @@ class Receiver:
         if (audio := getattr(state, "audio", None)) in MIRROR_AUDIO:
             message["audio"] = audio
         message["stalled"] = bool(getattr(state, "stalled", False))
+        message["window"] = int(getattr(state, "window", 0))
         self._spawn(self._mirror_state(str(getattr(state, "mirror_id", "")), message))
 
     async def _stop_mirror(self) -> None:

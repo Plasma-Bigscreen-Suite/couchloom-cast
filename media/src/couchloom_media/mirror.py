@@ -191,6 +191,7 @@ class Session:
     player: AudioPlayer | None = None
     heard: float | None = None  # when anything at all last came from the phone
     replaced: float | None = None  # when the window was last replaced
+    counted: Window | None = None  # the window last counted in ``state.window``
     stall_logged: float | None = None
 
 
@@ -517,7 +518,9 @@ class WebRTCMirrorReceiver:
             LOG.info("Mirror %s: first picture after %.1f s, %dx%d", mirror_id, now - session.started, *size)
         elif (previous.width, previous.height) != size:
             LOG.info("Mirror %s: picture now %dx%d", mirror_id, *size)
-        self._set(mirror_id, state="live", width=frame.width, height=frame.height)
+        windows = previous.window + (session.window is not session.counted)
+        session.counted = session.window
+        self._set(mirror_id, state="live", width=frame.width, height=frame.height, window=windows)
         recent = session.stall_logged is not None and now - session.stall_logged < 10
         if stall > LONG_STALL and previous.state == "live" and not recent:
             session.stall_logged = now
