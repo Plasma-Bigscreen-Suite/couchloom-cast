@@ -224,6 +224,7 @@ class UiServer:
             ),
             "art.get": lambda s, d: r.art_get(p(s), d.get("path", d.get("art"))),
             "commands.get": sync(lambda s, d: r.command_status(p(s), _arg(d, "command_id"))),
+            "commands.show": sync(lambda s, d: r.command_show(p(s), _arg(d, "command_id"))),
             "commands.cancel": sync(lambda s, d: r.cancel_command(p(s), _arg(d, "command_id"))),
             "queue.list": sync(lambda s, d: r.queue_wire(p(s))),
             "queue.move": sync(lambda s, d: r.queue_move(p(s), body(d))),
