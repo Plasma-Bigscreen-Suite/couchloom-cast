@@ -454,6 +454,12 @@ test('queue: skip, clear after confirming, the paused banners and an empty queue
   mock.bump('queue', q);
   await page.see('The queue waits until someone picks a source on the TV.');
   assert.equal(page.$('h1 small').textContent, 'Living Room TV · 1 person');
+  q.paused_reason = 'tv_in_use';
+  mock.bump('queue', q);
+  await page.see('The queue waits: something else is playing on the TV.');
+  q.paused_reason = 'stopped';
+  mock.bump('queue', q);
+  await page.see('The queue is paused. Skip to the next item to go on.');
   q.paused_reason = 'player_missing'; q.contributors = 0;
   mock.bump('queue', q);
   await page.see('The queue is paused: the player for the next item is not available.');
