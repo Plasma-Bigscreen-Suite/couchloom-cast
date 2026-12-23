@@ -288,7 +288,7 @@ def test_the_flatpak_is_updated_checked_and_the_receiver_restarted(tmp_path):
         "at": "2027-01-15T08:00:00Z",
     }
     install = next(c for c in runner.calls if c[:2] == ["flatpak", "install"])
-    assert install[2:7] == ["--user", "--bundle", "--noninteractive", "--reinstall", "-y"]
+    assert install[:-1] == up.FLATPAK_INSTALL
     assert install[-1].endswith(BUNDLE)
     restart = runner.calls.index(["systemctl", "--user", "restart", "couchloom-castd.service"])
     assert ["systemctl", "--user", "daemon-reload"] in runner.calls[:restart]

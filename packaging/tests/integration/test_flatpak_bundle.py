@@ -332,10 +332,31 @@ def test_update_now_reaches_the_host_without_any_new_permission(receiver, instal
     assert f"%h/.var/app/{APP_ID}/data/couchloom-cast/update/request" in watched
 
 
-def test_the_host_updater_reads_and_reinstalls_the_bundle(installed):
-    """The updater's own commands against the real flatpak: the installed version, and installing
-    a bundle over the installed app (`--bundle --reinstall`), which is what an update does. (Plain
-    `--or-update` is refused for a bundle: "already installed".)"""
+def newer_bundle(installed, name: str) -> str:
+    """The same app as a new commit (as a newer release would be), as a bundle: the bundle imported
+    into a local repository, committed again on top of itself and bundled."""
+    repo = installed["HOME"] / "bundle-repo"
+    if not repo.exists():
+        flatpak("build-import-bundle", str(repo), os.environ["COUCHLOOM_CAST_FLATPAK_BUNDLE"])
+    ref = f"app/{APP_ID}/{flatpak('--default-arch').stdout.strip()}/stable"
+    flatpak("build-commit-from", f"--src-ref={ref}", f"--subject={name}", str(repo), ref)
+    out = installed["HOME"] / f"{name}.flatpak"
+    flatpak("build-bundle", f"--runtime-repo={FLATHUB}", str(repo), str(out), APP_ID, "stable")
+    return str(out)
+
+
+def installed_commit() -> str:
+    info = flatpak("info", "--user", APP_ID).stdout
+    return next(
+        line.split(":", 1)[1].strip() for line in info.splitlines() if line.strip().startswith("Commit:")
+    )
+
+
+def test_the_host_updater_reads_the_version_and_installs_a_newer_bundle(installed):
+    """The updater's own commands against the real flatpak: the installed version (``--init``), and
+    its install command (FLATPAK_INSTALL) with a bundle of a newer commit of the installed app."""
+    import couchloom_cast_update as up
+
     units = installed["HOME"] / ".config/systemd/user"
     units.mkdir(parents=True, exist_ok=True)
     (units / "couchloom-castd.service").write_text(
@@ -351,11 +372,24 @@ def test_the_host_updater_reads_and_reinstalls_the_bundle(installed):
         (installed["HOME"] / ".var/app" / APP_ID / "data/couchloom-cast/update/state.json").read_text()
     )
     assert state["install"] == "flatpak" and state["version"] and state["version"][0].isdigit()
-    bundle = os.environ["COUCHLOOM_CAST_FLATPAK_BUNDLE"]
-    again = flatpak(
-        "install", "--user", "--bundle", "--noninteractive", "--reinstall", "-y", bundle, check=False
-    )
-    assert again.returncode == 0, again.stdout + again.stderr
+    before = installed_commit()
+    # Each way of installing a newer bundle, each with its own newer commit, so their outcomes can
+    # be compared in the log; the updater's own command must work.
+    outcomes = {}
+    for name, command in (
+        ("or-update", ["install", "--user", "--bundle", "--noninteractive", "--or-update", "-y"]),
+        ("reinstall", ["install", "--user", "--bundle", "--noninteractive", "--reinstall", "-y"]),
+        ("plain", ["install", "--user", "--noninteractive", "-y"]),
+        ("updater", up.FLATPAK_INSTALL[1:]),
+    ):
+        bundle = newer_bundle(installed, name)
+        result = flatpak(*command, bundle, check=False)
+        outcomes[name] = (result.returncode, installed_commit() != before, result.stderr.strip()[-200:])
+        before = installed_commit()
+    print(json.dumps(outcomes, indent=1))
+    assert outcomes["updater"][:2] == (0, True), outcomes
+    # the app still runs after the update
+    assert in_app("couchloom-castd", "--version").returncode == 0
 
 
 def test_the_web_app_and_the_icons_are_inside(installed):

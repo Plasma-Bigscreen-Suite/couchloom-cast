@@ -61,6 +61,9 @@ FLATPAK_FILES = {
     "couchloom-cast-update": "bin",
 }
 FLATPAK, USER = "flatpak", "user"
+# Installing a newer bundle over the installed app (packaging/tests/integration/test_flatpak_bundle.py
+# runs exactly this against a real bundle with a newer commit).
+FLATPAK_INSTALL = ["flatpak", "install", "--user", "--bundle", "--noninteractive", "--or-update", "-y"]
 WAIT_SECONDS = 600
 MAX_WAITS = 24  # 24 x 10 minutes = 4 hours
 STEP_SECONDS = 5  # while waiting, how often a new request is looked for
@@ -360,11 +363,7 @@ def unpack(archive: Path, dest: Path) -> Path:
 
 def install(places: Places, version: str, path: Path, runner: Runner = run_quiet) -> None:
     if places.kind == FLATPAK:
-        done = runner(
-            # --reinstall, as install.sh --flatpak: flatpak refuses a bundle of an installed app
-            # ("already installed") even with --or-update. Settings and pairings in ~/.var/app stay.
-            ["flatpak", "install", "--user", "--bundle", "--noninteractive", "--reinstall", "-y", str(path)]
-        )
+        done = runner([*FLATPAK_INSTALL, str(path)])
         if done.returncode != 0:
             raise UpdateError("install_failed", f"flatpak install exited with {done.returncode}")
         refresh_host_files(places, runner)
