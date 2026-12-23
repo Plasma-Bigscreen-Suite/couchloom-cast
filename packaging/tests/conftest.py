@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 PACKAGING = Path(__file__).resolve().parents[1]
-for folder in ("doctor", "checks"):
+for folder in ("doctor", "checks", "flatpak"):
     if str(PACKAGING / folder) not in sys.path:
         sys.path.insert(0, str(PACKAGING / folder))
 

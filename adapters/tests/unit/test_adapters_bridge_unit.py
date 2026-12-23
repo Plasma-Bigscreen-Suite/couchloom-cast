@@ -34,6 +34,21 @@ def test_the_default_config_is_the_bridges_own_under_xdg_config_home(monkeypatch
     assert default_config_path().parts[-3:] == (".config", "bigscreen-bridge", "config.json")
 
 
+def test_inside_the_flatpak_the_config_is_the_hosts_one(monkeypatch, tmp_path):
+    """The sandbox's XDG_CONFIG_HOME is its private folder; the manifest exposes the host's
+    ~/.config/bigscreen-bridge read-only at its own path, so that is where it is read."""
+    from couchloom_protocol import sandbox
+
+    app_id = "io.github.plasmabigscreensuite.CouchloomCast"
+    info = tmp_path / ".flatpak-info"
+    info.write_text(f"[Application]\nname={app_id}\n")
+    monkeypatch.setattr(sandbox, "FLATPAK_INFO", info)
+    monkeypatch.setenv("FLATPAK_ID", app_id)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / f"home/.var/app/{app_id}/config"))
+    assert default_config_path() == tmp_path / "home/.config/bigscreen-bridge/config.json"
+
+
 def test_config_must_be_private_and_hold_a_usable_token(tmp_path):
     good = write_config(tmp_path / "bridge", {"token": TOKEN, "port": 8765})
     assert load_bridge_config(good)["token"] == TOKEN

@@ -1,6 +1,6 @@
 # CI on every push and pull request; every push to main that passes CI is released as vX.Y.Z with
-# the install tarball (wheels for the TV, packaging, the TV app's source), get.sh, install.sh and
-# SHA256SUMS attached. Keep the job id `report`: the required status check is `report / CI passed`.
+# the install tarball (wheels for the TV, packaging, the TV app's source), get.sh, install.sh,
+# SHA256SUMS and the x86_64 Flatpak bundle attached. Keep the job id `report`: the required status check is `report / CI passed`.
 #
 # Three test levels everywhere, each in its own directory (<part>/tests/unit, component,
 # integration), as in the other suite repositories:
@@ -59,7 +59,7 @@ jobs:
       lint: |
         ruff check: ruff check --output-format=github .
         ruff format: ruff format --check .
-        shell syntax: for f in packaging/*.sh packaging/scripts/*.sh packaging/bigscreen-ui/*.sh tv/tools/*.sh web/tools/*.sh; do sh -n "$f"; done
+        shell syntax: for f in packaging/*.sh packaging/scripts/*.sh packaging/bigscreen-ui/*.sh packaging/flatpak/*.sh tv/tools/*.sh web/tools/*.sh; do sh -n "$f"; done
         privacy: python packaging/checks/privacy.py
 
   # The receiver daemon. Component: in process, real listeners on loopback, private bus.
@@ -135,10 +135,11 @@ jobs:
       lint: ""
       dependency-review: false
 
-  # The doctor and the privacy check. Component: install.sh and uninstall.sh in a private HOME
-  # with a stub systemctl, the doctor against stand-ins. Integration: the doctor and the privacy
-  # check as processes against the real couchloom-castd. Runs as the runner's user (install.sh
-  # refuses root).
+  # The doctor, the privacy check and the Flatpak's dependency generator (pydeps.py). Component:
+  # install.sh and uninstall.sh in a private HOME with a stub systemctl and flatpak, the doctor
+  # against stand-ins. Integration: the doctor and the privacy check as processes against the real
+  # couchloom-castd; the Flatpak bundle's tests (marker `flatpak`) run in the flatpak job. Runs as
+  # the runner's user (install.sh refuses root).
   packaging:
     permissions:
       contents: read
@@ -148,10 +149,10 @@ jobs:
       python-version: "3.12"
       install: pip install -r requirements-test.txt && pip install --no-deps -e protocol -e receiver -e media -e adapters -e integrations
       apt-packages: dbus-daemon
-      source: packaging/checks packaging/doctor
+      source: packaging/checks packaging/doctor packaging/flatpak
       unit: packaging/tests/unit
       component: packaging/tests/component
-      integration: packaging/tests/integration
+      integration: packaging/tests/integration -m "not flatpak"
       lint: ""
       dependency-review: false
 
@@ -244,8 +245,59 @@ jobs:
       integration: sh tv/tools/ci-tests.sh integration
       timeout-minutes: 45
 
+  # The Flatpak (packaging/flatpak/README.md): packaging/flatpak/build.sh builds it with
+  # flatpak-builder and makes the single-file bundle, then the bundle's tests
+  # (packaging/tests/integration/test_flatpak_bundle.py) install it into a private user
+  # installation and run it: couchloom-castd --version, the Python imports and plugins, the QML
+  # modules offscreen, the receiver in fixture mode answering on its socket and over HTTP, the TV
+  # app offscreen, the doctor inside and on the host, the bundled mpv playing a file, and
+  # appstreamcli and desktop-file-validate on the installed files. Under CI a missing tool fails.
+  # flatpak-builder's downloads and build cache are kept between runs, keyed on the manifest and
+  # the lock.
+  flatpak:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    outputs:
+      test-levels: integration
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Python and the tools
+        uses: shreyasajj/ci/actions/python-setup@latest
+        with:
+          python-version: "3.12"
+          # elfutils (eu-strip) and librsvg2-common (the SVG loader appstreamcli compose reads the
+          # icon with) are only Recommends of flatpak-builder, and apt-packages skips those.
+          apt-packages: flatpak flatpak-builder elfutils librsvg2-common appstream desktop-file-utils dbus-daemon
+          install: pip install -r requirements-test.txt
+      - name: Restore flatpak-builder's cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/flatpak-work/state
+          key: flatpak-${{ hashFiles('packaging/flatpak/*.yml', 'packaging/flatpak/requirements.txt') }}
+          restore-keys: flatpak-
+      - name: Build
+        env:
+          WORK: ${{ runner.temp }}/flatpak-work
+          PYTHON: python
+        run: sh packaging/flatpak/build.sh "$RUNNER_TEMP/flatpak-out"
+      - name: Integration tests
+        uses: shreyasajj/ci/actions/test-level@latest
+        env:
+          COUCHLOOM_CAST_FLATPAK_BUNDLE: ${{ runner.temp }}/flatpak-out/couchloom-cast-dev-x86_64.flatpak
+        with:
+          level: integration
+          id: flatpak
+          command: >-
+            dbus-run-session -- python -m pytest packaging/tests/integration -m flatpak
+            -p no:cacheprovider --junitxml="$CI_RESULTS_DIR/flatpak.xml"
+
   report:
-    needs: [protocol, receiver, media, adapters, integrations, packaging, e2e, web, web-integration, tv]
+    needs: [protocol, receiver, media, adapters, integrations, packaging, e2e, web, web-integration, tv, flatpak]
     if: always()
     permissions:
       contents: read
@@ -298,8 +350,48 @@ jobs:
           overwrite: true # a re-run of build replaces the earlier attempt's artifact
           if-no-files-found: error
 
+  # The Flatpak bundle for the release: couchloom-cast-X.Y.Z-x86_64.flatpak and its .sha256, with
+  # the metainfo's release stamped X.Y.Z (never committed). get.sh --flatpak downloads both.
+  build-flatpak:
+    needs: version
+    if: needs.version.outputs.release == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Python and the tools
+        uses: shreyasajj/ci/actions/python-setup@latest
+        with:
+          python-version: "3.12"
+          apt-packages: flatpak flatpak-builder elfutils librsvg2-common
+          install: pip install -r requirements-test.txt
+      - name: Restore flatpak-builder's cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/flatpak-work/state
+          key: flatpak-${{ hashFiles('packaging/flatpak/*.yml', 'packaging/flatpak/requirements.txt') }}
+          restore-keys: flatpak-
+      - name: Build
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          WORK: ${{ runner.temp }}/flatpak-work
+          PYTHON: python
+        run: sh packaging/flatpak/build.sh --version "$VERSION" --arch x86_64 dist
+      - name: Upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-flatpak
+          path: dist/*
+          overwrite: true # a re-run replaces the earlier attempt's artifact
+          if-no-files-found: error
+
   publish:
-    needs: [version, build]
+    needs: [version, build, build-flatpak]
     if: needs.version.outputs.release == 'true'
     permissions:
       contents: write

@@ -51,9 +51,10 @@ net 900 dnf -y -q install --setopt=install_weak_deps=False \
 # nothing else resolved.
 net 300 python3 -m pip install -q --no-deps --require-hashes --break-system-packages -r "$lock"
 src=$(mktemp -d)
-# Fetching into an existing repository can be retried after a try that timed out.
+# Fetching into an existing repository can be retried after a try that timed out. KDE's read-only
+# mirror on GitHub carries the same commits; invent.kde.org answers hosted runners with 403.
 git init -q "$src"
-net 300 git -C "$src" fetch -q https://invent.kde.org/libraries/bigscreen-ui.git \
+net 300 git -C "$src" fetch -q https://github.com/KDE/bigscreen-ui.git \
     '+refs/heads/*:refs/remotes/origin/*'
 git -C "$src" checkout -q "$commit"
 cmake -S "$src" -B "$src/build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr \

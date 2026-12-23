@@ -2,6 +2,7 @@
 
 import datetime as dt
 import json
+import os
 import socket
 import ssl
 import threading
@@ -88,9 +89,9 @@ def test_the_command_line(home, capsys, monkeypatch):
     monkeypatch.setenv("STUB_ACTIVE", "failed")
     assert doctor.run(["--offline", "--native-port", "1", "--browser-port", "1"]) == 1
     out = capsys.readouterr().out
-    assert out.startswith("fail") and "→" in out
+    assert out.startswith("ok    Checking the per-user install\nfail") and "→" in out
     assert doctor.run(["--offline", "--json", "--native-port", "1", "--browser-port", "1"]) == 1
-    assert json.loads(capsys.readouterr().out)[0]["level"] == "fail"
+    assert [f["level"] for f in json.loads(capsys.readouterr().out)][:2] == ["ok", "fail"]
 
 
 def test_without_systemd(tmp_path, monkeypatch):
@@ -207,3 +208,62 @@ def test_mpv(tmp_path, monkeypatch):
     assert missing.level == "warn" and missing.advice == "Install mpv"
     monkeypatch.setenv("PATH", str(stub(tmp_path / "players", "mpv", "exit 0\n").parent))
     assert levels(doctor.check_players()) == [("ok", "mpv is installed (direct videos and files)")]
+
+
+# -- the Flatpak ---------------------------------------------------------------------------------
+
+APP_ID = "io.github.plasmabigscreensuite.CouchloomCast"
+
+
+def fake_flatpak(folder, location):
+    """A ``flatpak`` that knows the app installed at ``location`` (None: not installed)."""
+    answer = f'echo "{location}"; exit 0' if location else 'echo "error: not installed" >&2; exit 1'
+    return stub(folder, "flatpak", f'[ "$*" = "info --show-location {APP_ID}" ] || exit 9\n{answer}\n')
+
+
+def test_the_flatpaks_location_comes_from_flatpak_info(tmp_path, monkeypatch):
+    files = tmp_path / "installed"
+    monkeypatch.setenv("PATH", str(fake_flatpak(tmp_path / "yes", files).parent))
+    assert doctor.flatpak_location() == files
+    monkeypatch.setenv("PATH", str(fake_flatpak(tmp_path / "no", None).parent))
+    assert doctor.flatpak_location() is None
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    assert doctor.flatpak_location() is None  # no flatpak at all
+    broken = stub(tmp_path / "broken", "flatpak", "")
+    broken.write_text("#!/nonexistent/interpreter\n")
+    monkeypatch.setenv("PATH", str(broken.parent))
+    assert doctor.flatpak_location() is None
+
+
+def test_the_socket_answers_only_while_something_listens(tmp_path):
+    sock = tmp_path / "ui.sock"
+    assert not doctor.ui_answers(sock)
+    server = socket.socket(socket.AF_UNIX)
+    server.bind(str(sock))
+    server.listen()
+    assert doctor.ui_answers(sock)
+    server.close()
+
+
+def test_the_command_line_finds_the_flatpak_by_itself(home, tmp_path, capsys, monkeypatch):
+    files = tmp_path / "installed"
+    (files / "files/bin").mkdir(parents=True)
+    (files / "files/bin/mpv").write_text("")
+    folder = fake_flatpak(tmp_path / "flatpak-bin", files).parent
+    monkeypatch.setenv("PATH", f"{folder}:{os.environ['PATH']}")
+    monkeypatch.setenv("STUB_ACTIVE", "active")
+    monkeypatch.setenv("STUB_ENABLED", "enabled")
+    assert doctor.run(["--offline", "--json", "--native-port", "1", "--browser-port", "1"]) == 1
+    findings = {f["what"]: f["level"] for f in json.loads(capsys.readouterr().out)}
+    assert findings[f"Checking the Flatpak {APP_ID}"] == "ok"
+    assert findings["mpv is in the Flatpak (direct videos and files)"] == "ok"
+    assert findings["The Flatpak has no KDE Bigscreen UI: the TV app shows only a message"] == "fail"
+    assert "is-active couchloom-castd.service" in home.log.read_text()
+
+
+def test_the_command_line_inside_the_flatpak(home, capsys, monkeypatch):
+    monkeypatch.setenv("FLATPAK_ID", APP_ID)
+    assert doctor.run(["--offline", "--install", "sandbox", "--native-port", "1", "--browser-port", "1"]) == 1
+    out = capsys.readouterr().out
+    assert out.startswith("ok    Checking inside the Flatpak\nfail  The receiver is not running\n")
+    assert not home.log.exists()  # systemd is not asked from inside

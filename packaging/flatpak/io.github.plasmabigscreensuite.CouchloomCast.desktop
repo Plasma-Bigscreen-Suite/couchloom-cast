@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Couchloom Cast
+GenericName=Cast to this TV
+Comment=Send videos, music and photos from your phone to this TV
+Exec=couchloom-cast
+Icon=io.github.plasmabigscreensuite.CouchloomCast
+Terminal=false
+Categories=AudioVideo;Video;Player;
+Keywords=cast;tv;phone;queue;youtube;
+StartupNotify=true
+StartupWMClass=io.github.plasmabigscreensuite.CouchloomCast
+X-KDE-FormFactors=mediacenter

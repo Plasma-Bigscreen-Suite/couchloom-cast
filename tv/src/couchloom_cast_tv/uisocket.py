@@ -8,11 +8,12 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtNetwork import QLocalSocket
+
+from .sandbox import runtime_dir
 
 log = logging.getLogger(__name__)
 
@@ -20,8 +21,8 @@ MAX_LINE = 4 * 1024 * 1024  # a snapshot is far smaller; a longer line is a brok
 
 
 def default_socket_path() -> Path:
-    runtime = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
-    return Path(runtime) / "couchloom-cast" / "ui.sock"
+    """``$XDG_RUNTIME_DIR/couchloom-cast/ui.sock``; inside the Flatpak, in the app's shared part."""
+    return runtime_dir() / "ui.sock"
 
 
 class Backend(QObject):

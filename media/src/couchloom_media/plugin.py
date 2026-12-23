@@ -14,6 +14,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from couchloom_protocol.sandbox import shared_runtime
+
 from .airplay import UxPlayConnection
 from .immich import ImmichConnection, ImmichPhotoSource
 from .mirror import MpvY4MSink, NullSink, WebRTCMirrorReceiver
@@ -29,7 +31,7 @@ _BY_ID: dict[int, Services] = {}
 
 def runtime_dir() -> Path:
     base = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
-    return Path(base) / "couchloom-cast"
+    return shared_runtime(Path(base)) / "couchloom-cast"
 
 
 @dataclass

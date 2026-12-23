@@ -3,6 +3,7 @@
 #
 #   install.sh --package DIR    install the wheels of a release (what get.sh unpacked)
 #   install.sh --source DIR     install from a checkout (development)
+#   install.sh --flatpak FILE   install the release's Flatpak bundle (get.sh --flatpak)
 #   options: --version V   --no-start (do not enable or start the service)
 #            --skip-python (layout, units, desktop entry and checks only; for tests)
 #
@@ -10,10 +11,17 @@
 # ~/.local/bin/couchloom-cast (TV app) and couchloom-castd, the user unit couchloom-castd.service,
 # the desktop entry and icon. Settings, pairings and history stay in ~/.config/couchloom-cast and
 # ~/.local/share/couchloom-cast/*.db and are never touched here.
+#
+# The Flatpak (--flatpak, packaging/flatpak/README.md): `flatpak install --user` of the bundle
+# (Flathub is added for its runtime), the user unit couchloom-castd.service that runs
+# `flatpak run --command=couchloom-castd`, read out of the installed Flatpak, and, once, a copy of
+# a per-user install's settings, pairings and TV identity into the Flatpak's own folders. The
+# Flatpak's unit replaces the per-user install's, so only one receiver runs.
 set -eu
 
 package=""
 source_dir=""
+bundle=""
 version=""
 start=1
 python_install=1
@@ -21,10 +29,11 @@ while [ $# -gt 0 ]; do
     case "$1" in
     --package) package=$2; shift 2 ;;
     --source) source_dir=$2; shift 2 ;;
+    --flatpak) bundle=$2; shift 2 ;;
     --version) version=$2; shift 2 ;;
     --no-start) start=0; shift ;;
     --skip-python) python_install=0; shift ;;
-    -h | --help) sed -n '2,13p' "$0"; exit 0 ;;
+    -h | --help) sed -n '2,20p' "$0"; exit 0 ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
     esac
 done
@@ -32,6 +41,49 @@ done
 if [ "$(id -u)" = 0 ]; then
     echo "Run this as the television's user, not as root." >&2
     exit 1
+fi
+
+if [ -n "$bundle" ]; then
+    app_id=io.github.plasmabigscreensuite.CouchloomCast
+    [ -f "$bundle" ] || { echo "No such Flatpak bundle: $bundle" >&2; exit 2; }
+    command -v flatpak >/dev/null 2>&1 || { echo "Couchloom Cast's Flatpak needs flatpak." >&2; exit 1; }
+    data=${XDG_DATA_HOME:-$HOME/.local/share}
+    config=${XDG_CONFIG_HOME:-$HOME/.config}
+    units=$config/systemd/user
+    var=$HOME/.var/app/$app_id
+    umask 077
+    # The runtime (org.kde.Platform) comes from Flathub; the bundle names it as its runtime repo.
+    flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+    flatpak install --user -y --noninteractive --reinstall "$bundle"
+    # Once: a per-user install's settings, pairings and the TV's identity move with it, so phones
+    # stay paired. The per-user files stay where they are (uninstall.sh removes them).
+    if [ -d "$config/couchloom-cast" ] && [ ! -e "$var/config/couchloom-cast" ]; then
+        mkdir -p "$var/config"
+        cp -Rp "$config/couchloom-cast" "$var/config/couchloom-cast"
+        echo "Copied the settings and pairings of the per-user install into the Flatpak."
+    fi
+    if [ -d "$data/couchloom-cast" ] && [ ! -e "$var/data/couchloom-cast" ]; then
+        mkdir -p "$var/data/couchloom-cast"
+        for item in "$data/couchloom-cast"/* "$data/couchloom-cast"/.[!.]*; do
+            [ -e "$item" ] || continue
+            case "${item##*/}" in releases | current) continue ;; esac  # the per-user program
+            cp -Rp "$item" "$var/data/couchloom-cast/"
+        done
+    fi
+    mkdir -p "$units"
+    flatpak run --command=cat "$app_id" /app/share/couchloom-cast/couchloom-castd.service > "$units/couchloom-castd.service.new"
+    grep -q "flatpak run --command=couchloom-castd $app_id" "$units/couchloom-castd.service.new" ||
+        { rm -f "$units/couchloom-castd.service.new"; echo "The Flatpak has no service file." >&2; exit 1; }
+    chmod 0644 "$units/couchloom-castd.service.new"
+    mv "$units/couchloom-castd.service.new" "$units/couchloom-castd.service"
+    if [ "$start" = 1 ] && command -v systemctl >/dev/null 2>&1; then
+        systemctl --user daemon-reload || echo "Warning: systemctl --user is not available." >&2
+        systemctl --user enable --now couchloom-castd.service ||
+            echo "Warning: couchloom-castd did not start; run: flatpak run --command=couchloom-cast-doctor $app_id" >&2
+        systemctl --user restart couchloom-castd.service 2>/dev/null || true
+    fi
+    echo "Couchloom Cast's Flatpak is installed. Open Couchloom Cast on the TV to pair a phone."
+    exit 0
 fi
 here=$(cd "$(dirname "$0")" && pwd)
 [ -n "$package$source_dir" ] || source_dir=$(cd "$here/.." && pwd)

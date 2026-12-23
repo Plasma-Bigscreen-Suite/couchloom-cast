@@ -11,6 +11,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from couchloom_protocol.constants import SETTINGS_CHOICES, SETTINGS_DEFAULTS, SHORTCUT_URL_PATTERN
+from couchloom_protocol.sandbox import shared_runtime
 
 from .util import ApiError, private_dir, read_json, write_json_private
 
@@ -25,10 +26,12 @@ class Paths:
     runtime_dir: Path
 
     @classmethod
-    def from_env(cls, env: dict[str, str] | None = None) -> Paths:
+    def from_env(cls, env: dict[str, str] | None = None, info: Path | None = None) -> Paths:
         env = dict(os.environ if env is None else env)
         home = Path(env.get("HOME") or Path.home())
         runtime = env.get("XDG_RUNTIME_DIR") or os.path.join(tempfile.gettempdir(), f"{APP}-{os.getuid()}")
+        # Inside the Flatpak only $XDG_RUNTIME_DIR/app/<app id> is shared with the TV app.
+        runtime = shared_runtime(Path(runtime), env, info)
         return cls(
             config_dir=Path(env.get("XDG_CONFIG_HOME") or home / ".config") / APP,
             state_dir=Path(env.get("XDG_DATA_HOME") or home / ".local" / "share") / APP,
@@ -130,11 +133,13 @@ class ReceiverConfig:
 
 def default_web_root() -> Path | None:
     """Where the web app is installed: the first of ``<prefix>/share/couchloom-cast/web``,
-    ``/usr/local/share/…``, ``/usr/share/…`` and, in a source checkout, ``web/src``."""
+    ``/app/share/…`` (the Flatpak, whose Python is the runtime's), ``/usr/local/share/…``,
+    ``/usr/share/…`` and, in a source checkout, ``web/src``."""
     import sys
 
     candidates = [
         Path(sys.prefix) / "share" / "couchloom-cast" / "web",
+        Path("/app/share/couchloom-cast/web"),
         Path("/usr/local/share/couchloom-cast/web"),
         Path("/usr/share/couchloom-cast/web"),
         Path(__file__).resolve().parents[3] / "web" / "src",

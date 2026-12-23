@@ -41,3 +41,17 @@ def test_runtime_dir(monkeypatch):
     monkeypatch.delenv("XDG_RUNTIME_DIR")
     monkeypatch.setattr(plugin.os, "getuid", lambda: 1234)
     assert plugin.runtime_dir() == Path("/run/user/1234/couchloom-cast")
+
+
+def test_runtime_dir_inside_the_flatpak(monkeypatch, tmp_path):
+    """mpv's IPC socket sits next to ui.sock, in the folder the Flatpak's instances share."""
+    from couchloom_protocol import sandbox
+
+    info = tmp_path / ".flatpak-info"
+    info.write_text("[Application]\nname=io.github.plasmabigscreensuite.CouchloomCast\n")
+    monkeypatch.setattr(sandbox, "FLATPAK_INFO", info)
+    monkeypatch.setenv("FLATPAK_ID", "io.github.plasmabigscreensuite.CouchloomCast")
+    monkeypatch.setenv("XDG_RUNTIME_DIR", "/run/user/1000")
+    assert plugin.runtime_dir() == Path(
+        "/run/user/1000/app/io.github.plasmabigscreensuite.CouchloomCast/couchloom-cast"
+    )

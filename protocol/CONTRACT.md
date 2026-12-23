@@ -229,3 +229,19 @@ fixture in `fixtures/responses/` (`{"_comment","_schema","value"}`; `value` vali
   {history_id, action?}`. The TV app is launched as `couchloom-cast --surface <kind>`.
 - **Music destination.** `OpenRequest.room` is null for this TV's own music player; a name only
   for a specifically configured destination.
+
+## 11. Inside the Flatpak (2026-12-21)
+
+Additive; logged in `CHANGES.md`. Applies only when `/.flatpak-info` exists (the
+`io.github.plasmabigscreensuite.CouchloomCast` Flatpak, `packaging/flatpak/`); outside a Flatpak
+nothing changes.
+
+- **Runtime folder.** Flatpak gives every sandbox instance its own `XDG_RUNTIME_DIR` and shares
+  only `$XDG_RUNTIME_DIR/app/<app id>` between instances and with the host. The receiver, the TV
+  app, the media plugin and the integrations put `couchloom-cast/` (with `ui.sock`) there:
+  `$XDG_RUNTIME_DIR/app/<app id>/couchloom-cast/ui.sock` (`couchloom_protocol.sandbox`).
+- **Folders.** Config and data are the sandbox's own (`~/.var/app/<app id>/config` and `data`);
+  the bridge token is read from the host's `~/.config/bigscreen-bridge/config.json`.
+- **Launching the TV app.** The receiver's `tv_app_command` is `couchloom-cast` inside the sandbox
+  as outside. The TV app starts the receiver with `flatpak-spawn couchloom-castd` (a new instance
+  of the same app) when nothing answers on `ui.sock`; normally the host's systemd user unit runs it.

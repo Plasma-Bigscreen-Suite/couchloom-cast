@@ -11,7 +11,7 @@ Every shipped source file, whether a test loads it or not:
 | Part | Files | How unloaded files count |
 |---|---|---|
 | Python packages | `protocol/src`, `receiver/src`, `media/src`, `adapters/src`, `integrations/src` (their `testing/` helpers included: they ship) | `--cov=<package>/src` in each python.yml call |
-| Packaging | `packaging/checks`, `packaging/doctor` | `--cov` on both folders |
+| Packaging | `packaging/checks`, `packaging/doctor`, `packaging/flatpak/pydeps.py` | `--cov` on the three folders |
 | TV app | `tv/src/couchloom_cast_tv/*.py` | `--cov=src` in `tv/tools/ci-tests.sh` |
 | Web app | every `.js` under `web/src` (screens, UI helpers, `app.js`, router, routes, the service worker) | `c8 --all --include='web/src/**/*.js'` in `web/tools/test-level.sh` |
 | Shortcut generator | `shortcuts/build/**` | `c8 --all --include='shortcuts/build/**'` |
@@ -25,7 +25,8 @@ integration levels start, the doctor and `tools/try_open.py` add their lines.
 | What | Why |
 |---|---|
 | QML (`tv/src/couchloom_cast_tv/qml/`) | No line-coverage tool for QML. The component level loads every screen offscreen on KDE Bigscreen UI and `tv/tools/qmlcheck.py` compiles every file. |
-| `web/tools/check-deploy.mjs`, `tv/tools/*.py`, `packaging/scripts/*.sh` and the other shell scripts | Developer and release tools, not shipped code. The shell scripts are syntax-checked in lint; `install.sh` and `uninstall.sh` are run by the packaging component tests. |
+| `web/tools/check-deploy.mjs`, `tv/tools/*.py`, `packaging/scripts/*.sh` and the other shell scripts | Developer and release tools, not shipped code. The shell scripts are syntax-checked in lint; `install.sh`, `uninstall.sh` and `get.sh` are run by the packaging component tests; `packaging/flatpak/build.sh` and `lock.sh` are release tools (`build.sh` runs in the flatpak job). |
+| What runs inside the Flatpak bundle | The same source files, already counted by their own jobs. The flatpak job checks the built bundle (`packaging/tests/integration/test_flatpak_bundle.py`) and reports its tests, not coverage. |
 | Tests, fixtures and `design/` | Not source. |
 
 ## Exclusions

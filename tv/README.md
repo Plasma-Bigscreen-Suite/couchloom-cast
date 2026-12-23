@@ -62,7 +62,10 @@ The suite installer (`packaging/install.sh`) installs this package and puts thes
   `icons/hicolor/scalable/apps/`.
 
 The app's Wayland app id is `couchloom-cast`, the same as the desktop entry, so the TV shows
-the right name and icon.
+the right name and icon. In the Flatpak (`packaging/flatpak/`) both are
+`io.github.plasmabigscreensuite.CouchloomCast`; there the app finds the receiver's socket in the
+Flatpak's shared runtime folder, starts the receiver with `flatpak-spawn` when nothing answers,
+and checks and opens the other suite apps through Bigscreen Bridge.
 
 By hand. The environment **must** be made with `--system-site-packages`: PySide6, Kirigami and
 KDE Bigscreen UI come from the system (distribution packages), never from pip.

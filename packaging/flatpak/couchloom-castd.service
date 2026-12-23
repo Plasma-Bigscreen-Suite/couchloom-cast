@@ -1,0 +1,24 @@
+# The host's user unit for the Flatpak's receiver: keeps couchloom-castd running in the
+# background, starts it with the TV's session and restarts it after a failure. Installed by
+# `install.sh --flatpak` or by the one-line command in packaging/flatpak/README.md, which reads
+# this file out of the installed Flatpak (/app/share/couchloom-cast/couchloom-castd.service).
+# The Flatpak sandbox confines the receiver, so the systemd hardening of the per-user install's
+# unit is not repeated here (it would stop bubblewrap from making the sandbox).
+[Unit]
+Description=Couchloom Cast receiver (Flatpak)
+Documentation=https://github.com/Plasma-Bigscreen-Suite/couchloom-cast/blob/main/packaging/flatpak/README.md
+# The session bus (Couchloom Remote, Bigscreen Bridge, Glance) belongs to the graphical session.
+After=graphical-session-pre.target plasma-core.target network-online.target
+Wants=network-online.target
+PartOf=graphical-session.target
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/flatpak run --command=couchloom-castd io.github.plasmabigscreensuite.CouchloomCast
+Restart=on-failure
+RestartSec=3
+# Stop within the unit's timeout: the receiver ends its listeners and the player on SIGTERM.
+TimeoutStopSec=15
+
+[Install]
+WantedBy=graphical-session.target plasma-workspace.target

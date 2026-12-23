@@ -9,10 +9,34 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
+from .sandbox import config_home, ensure_receiver, flatpak_id
+
 APP_ID = "couchloom-cast"  # the desktop entry packaging installs (couchloom-cast.desktop)
 QML_DIR = Path(__file__).parent / "qml"
 SCHEME = Path(__file__).parent / "colors" / "CouchloomCast.colors"
 DESIGN_HEIGHT = 720  # the screens are composed on a 1280 x 720 logical plane
+
+
+def desktop_file_name() -> str:
+    """The desktop entry the window belongs to: ``couchloom-cast``, or inside the Flatpak its app
+    id (the Flatpak's entry is ``<app id>.desktop``), so the TV shows the right name and icon."""
+    return flatpak_id() or APP_ID
+
+
+def _socket_answers(path: Path) -> bool:
+    from PySide6.QtNetwork import QLocalSocket
+
+    probe = QLocalSocket()
+    probe.connectToServer(str(path))
+    answered = probe.waitForConnected(1000)
+    probe.abort()
+    return answered
+
+
+def _start_detached(program: str, args: list[str]) -> bool:
+    from PySide6.QtCore import QProcess
+
+    return QProcess.startDetached(program, args)[0]
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
@@ -81,7 +105,7 @@ def accessible_system_theme(app) -> bool:
                 return True
     except Exception:  # older Qt: no contrast preference to read
         pass
-    kdeglobals = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "kdeglobals"
+    kdeglobals = config_home() / "kdeglobals"
     try:
         text = kdeglobals.read_text(encoding="utf-8", errors="replace")
     except OSError:
@@ -153,7 +177,7 @@ def build(args: argparse.Namespace):
     app.setApplicationName("couchloom-cast")
     app.setApplicationDisplayName("Couchloom Cast")
     app.setOrganizationDomain("couchloom.org")
-    app.setDesktopFileName(APP_ID)
+    app.setDesktopFileName(desktop_file_name())
     app.setWindowIcon(QIcon(str(Path(__file__).parent / "data" / "couchloom-cast.svg")))
     if not os.environ.get("QT_QUICK_CONTROLS_STYLE"):
         QQuickStyle.setStyle("org.kde.desktop")
@@ -171,6 +195,8 @@ def build(args: argparse.Namespace):
     else:
         backend = SocketBackend(Path(args.socket) if args.socket else None)
         model = CastModel(backend)
+        if ensure_receiver(backend.path, _socket_answers, _start_detached):
+            logging.getLogger(__name__).info("Started the receiver (couchloom-castd)")
 
     engine = QQmlApplicationEngine()
     localized = Localized(engine)

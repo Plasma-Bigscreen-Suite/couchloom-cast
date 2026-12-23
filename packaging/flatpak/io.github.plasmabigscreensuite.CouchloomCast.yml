@@ -1,0 +1,203 @@
+# Couchloom Cast as a Flatpak: the receiver (couchloom-castd), the TV app (couchloom-cast), the web
+# app it serves, the doctor, and what they need that the KDE runtime does not have (mpv, KDE
+# Bigscreen UI, layer-shell-qt). Built by build.sh; every decision is explained in README.md here.
+#
+# PySide6 comes from io.qt.PySide.BaseApp, built against this runtime's Qt, so KDE Bigscreen UI,
+# Kirigami and the app share one Qt. runtime-version and base-version move together, and
+# bigscreen-ui and layer-shell-qt (which use Qt-private symbols) are rebuilt in that same change.
+app-id: io.github.plasmabigscreensuite.CouchloomCast
+runtime: org.kde.Platform
+runtime-version: '6.11'
+sdk: org.kde.Sdk
+base: io.qt.PySide.BaseApp
+base-version: '6.11'
+command: couchloom-cast
+finish-args:
+  # Phones (TLS on 8771, all interfaces), the browser upstream (127.0.0.1:8772 behind the owner's
+  # proxy), mDNS (_couchloom-cast._tcp), Bigscreen Bridge's loopback WebSocket, Music Assistant,
+  # Immich, Home Assistant and the media the direct player streams. Listeners need the host's
+  # network namespace; there is no narrower network permission.
+  - --share=network
+  # The TV app's window, and mpv's.
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  # Qt Quick and mpv render with the GPU; mpv decodes with VA-API.
+  - --device=dri
+  # The direct player's sound (PipeWire's PulseAudio server).
+  - --socket=pulseaudio
+  # Home Assistant reaches Couchloom Cast through the bridge at this name (CONTRACT section 1).
+  - --own-name=org.bigscreen.Cast
+  # Bigscreen Bridge: opening and controlling the TV apps, focus around decision surfaces, and
+  # (TV app) starting Couchside and Stremio TV by their fixed ids.
+  - --talk-name=org.bigscreen.Bridge
+  # Couchloom Remote: CEC, volume and the allow-listed navigation keys.
+  - --talk-name=org.bigscreen.Remote
+  # Glance: the toasts for new requests.
+  - --talk-name=org.bigscreen.Glance
+  # The bridge's token, read-only: one folder of the host's config, never written.
+  - --filesystem=xdg-config/bigscreen-bridge:ro
+  # The person's colour scheme (a high-contrast theme wins over the app's colours).
+  - --filesystem=xdg-config/kdeglobals:ro
+cleanup-commands:
+  - /app/cleanup-BaseApp.sh
+cleanup:
+  - /include
+  - /lib/pkgconfig
+  - /lib/cmake
+  - /share/man
+  - /share/doc
+  - '*.la'
+  - '*.a'
+modules:
+  # mpv for the direct player (videos, music files, transfers). Its own options (--osc,
+  # --load-stats-overlay, ...) exist only in a build with Lua, so LuaJIT comes along.
+  - name: luajit
+    no-autogen: true
+    make-args:
+      - BUILDMODE=dynamic
+      - PREFIX=${FLATPAK_DEST}
+    make-install-args:
+      - PREFIX=${FLATPAK_DEST}
+    cleanup:
+      - /bin
+    sources:
+      - type: git
+        url: https://github.com/openresty/luajit2.git
+        tag: v2.1-20261117
+        commit: 2769af8852a4b32687dfdfc55040c4cb4e6a8417
+
+  - name: libass
+    config-opts:
+      - --disable-static
+      - --enable-harfbuzz
+      - --enable-fontconfig
+    sources:
+      - type: git
+        url: https://github.com/libass/libass.git
+        tag: 0.17.5
+        commit: 4a05d8127f525943ebf45fdc6497c9e665947f0d
+
+  - name: libplacebo
+    buildsystem: meson
+    config-opts:
+      # Meson and CMake pick lib64 on x86_64; the runtime looks in /app/lib (and QML in
+      # /app/lib/qml), so every module installs there.
+      - --libdir=lib
+      - -Dvulkan=enabled
+      - -Dshaderc=enabled
+      - -Ddemos=false
+      - -Dtests=false
+    sources:
+      - type: git
+        url: https://code.videolan.org/videolan/libplacebo.git
+        tag: v7.387.0
+        commit: 275f7dea27924cdd34ab2e6c20e448b6bc4fab65
+
+  # mpv's X11 output needs it and the KDE runtime does not ship it.
+  - name: libXpresent
+    config-opts:
+      - --disable-static
+    sources:
+      - type: archive
+        url: https://www.x.org/releases/individual/lib/libXpresent-1.0.2.tar.xz
+        sha256: 4e5b21b4812206a4b223013606ae31170502c1043038777a1ef8f70c09d37602
+
+  - name: mpv
+    buildsystem: meson
+    config-opts:
+      - --libdir=lib
+      - -Dbuild-date=false
+      - -Dcplayer=true
+      - -Dlibmpv=false
+      - -Dlua=luajit
+      - -Djavascript=disabled
+      - -Dmanpage-build=disabled
+      - -Dhtml-build=disabled
+      - -Dpdf-build=disabled
+      - -Dwayland=enabled
+      - -Dx11=enabled
+      - -Dpulse=enabled
+      - -Dpipewire=enabled
+      - -Dvaapi=enabled
+      - -Dvulkan=enabled
+    cleanup:
+      - /share/applications
+      - /share/icons
+      - /share/metainfo
+      - /share/zsh
+      - /share/bash-completion
+      - /share/fish
+      - /etc/mpv
+    sources:
+      - type: git
+        url: https://github.com/mpv-player/mpv.git
+        tag: v0.42.0
+        commit: b0841e8c4d156b8403dc1876c4cbd9011eb583f3
+
+  # The decision surfaces (T05, T08, T12, T17, T20) are a layer-shell overlay on Plasma's Wayland
+  # session (tv/docs/COMPONENTS.md); the runtime has no org.kde.layershell.
+  # KDE sources come from KDE's read-only mirror on GitHub, each pinned by commit: invent.kde.org
+  # refuses some build hosts with 403.
+  - name: layer-shell-qt
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DCMAKE_INSTALL_LIBDIR=lib
+      - -DBUILD_TESTING=OFF
+    sources:
+      - type: git
+        url: https://github.com/KDE/layer-shell-qt.git
+        tag: v6.8.4
+        commit: 034a61bc3d1dce51906803eeaa8752abff4c297c
+
+  # KDE Bigscreen UI (org.kde.bigscreen.ui) at the suite's pin: a copy of [libraries.bigscreen-ui]
+  # in plasma-bigscreen-suite's versions.toml, the same commit as tv/tools/ci-setup.sh and
+  # packaging/bigscreen-ui/build-private-prefix.sh; move all of them together. A copy installed
+  # on the TV does not reach into the sandbox. LGPL-2.0-or-later; its licence texts come along.
+  - name: bigscreen-ui
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DCMAKE_INSTALL_LIBDIR=lib
+      - -DBUILD_TESTING=OFF
+    post-install:
+      - install -Dm644 -t ${FLATPAK_DEST}/share/licenses/${FLATPAK_ID}/bigscreen-ui LICENSES/*.txt
+    sources:
+      - type: git
+        url: https://github.com/KDE/bigscreen-ui.git
+        commit: ef7d939b8de6485ae2a64a7bce21182cd7991df6
+
+  # The Python dependencies, from the hashed lock (requirements.txt): written by pydeps.py at
+  # build time, one file per package and architecture, each checked against the lock.
+  - python-deps.json
+
+  - name: couchloom-cast
+    buildsystem: simple
+    build-commands:
+      # The five packages and the TV app, from this checkout; their dependencies are above.
+      - pip3 install --no-index --no-deps --no-build-isolation --prefix=${FLATPAK_DEST}
+        ./protocol ./receiver ./media ./adapters ./integrations ./tv
+      - install -Dm755 packaging/doctor/couchloom_cast_doctor.py ${FLATPAK_DEST}/bin/couchloom-cast-doctor
+      # The web app the receiver serves (receiver/config.py default_web_root).
+      - mkdir -p ${FLATPAK_DEST}/share/couchloom-cast
+      - cp -R web/src ${FLATPAK_DEST}/share/couchloom-cast/web
+      # The host's user unit, read with `flatpak run --command=cat` (README.md, install.sh).
+      - install -Dm644 packaging/flatpak/couchloom-castd.service -t ${FLATPAK_DEST}/share/couchloom-cast
+      - install -Dm644 packaging/flatpak/${FLATPAK_ID}.desktop -t ${FLATPAK_DEST}/share/applications
+      - install -Dm644 packaging/flatpak/${FLATPAK_ID}.metainfo.xml -t ${FLATPAK_DEST}/share/metainfo
+      - install -Dm644 tv/src/couchloom_cast_tv/data/couchloom-cast.svg
+        ${FLATPAK_DEST}/share/icons/hicolor/scalable/apps/${FLATPAK_ID}.svg
+      - install -Dm644 tv/src/couchloom_cast_tv/data/couchloom-cast-256.png
+        ${FLATPAK_DEST}/share/icons/hicolor/256x256/apps/${FLATPAK_ID}.png
+      - install -Dm644 LICENSE ${FLATPAK_DEST}/share/licenses/${FLATPAK_ID}/LICENSE
+    sources:
+      - type: dir
+        path: ../..
+        skip:
+          - .git
+          - .flatpak-builder
+          - .venv
+          - design
+          - web/node_modules
+          - packaging/flatpak/build

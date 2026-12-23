@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.plasmabigscreensuite.CouchloomCast</id>
+  <name>Couchloom Cast</name>
+  <summary>Cast from your phone to a Plasma Bigscreen TV</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <developer id="io.github.plasmabigscreensuite">
+    <name>Plasma Bigscreen Suite</name>
+  </developer>
+  <description>
+    <p>
+      Couchloom Cast turns a KDE Plasma Bigscreen TV into a casting target on your home network.
+      Share a link, a photo or a file from a phone and the TV opens it in the right app, at the
+      right time, and keeps playing when the phone is put down.
+    </p>
+    <ul>
+      <li>Pair Android phones with a code, and iPhones and guests through the browser</li>
+      <li>Ask before interrupting what is playing, or add it to a shared queue</li>
+      <li>Videos, music, photo albums, files and screen mirroring</li>
+      <li>Everything stays on the home network</li>
+    </ul>
+    <p>
+      The receiver runs in the background; set it up once with the command in the project's
+      Flatpak instructions so it starts with the TV.
+    </p>
+  </description>
+  <launchable type="desktop-id">io.github.plasmabigscreensuite.CouchloomCast.desktop</launchable>
+  <url type="homepage">https://github.com/Plasma-Bigscreen-Suite/couchloom-cast</url>
+  <url type="bugtracker">https://github.com/Plasma-Bigscreen-Suite/couchloom-cast/issues</url>
+  <url type="vcs-browser">https://github.com/Plasma-Bigscreen-Suite/couchloom-cast</url>
+  <content_rating type="oars-1.1"/>
+  <provides>
+    <binary>couchloom-cast</binary>
+    <binary>couchloom-castd</binary>
+  </provides>
+  <recommends>
+    <control>tv-remote</control>
+  </recommends>
+  <supports>
+    <control>keyboard</control>
+    <control>pointing</control>
+  </supports>
+  <branding>
+    <color type="primary" scheme_preference="light">#8AF0D3</color>
+    <color type="primary" scheme_preference="dark">#0C1118</color>
+  </branding>
+  <releases>
+    <release version="0.1.0" date="2026-12-21">
+      <description>
+        <p>First release: the receiver, the TV app, the browser app and the Flatpak.</p>
+      </description>
+    </release>
+  </releases>
+</component>
