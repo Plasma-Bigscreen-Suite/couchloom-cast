@@ -1,0 +1,23 @@
+# Installs a newer Couchloom Cast release, never while something plays (packaging/update). Started
+# by couchloom-cast-update.timer every night and by couchloom-cast-update.path when the TV app's
+# Update now asks. The same unit serves the per-user install and the Flatpak: the updater reads
+# which one couchloom-castd.service runs. It runs on the host because installing the Flatpak
+# (`flatpak install --user`) and restarting the receiver cannot be done from inside the sandbox.
+[Unit]
+Description=Couchloom Cast: install a newer release, if there is one
+Documentation=https://github.com/Plasma-Bigscreen-Suite/couchloom-cast#updates
+Wants=network-online.target
+After=network-online.target
+# Right after start-up or waking the network may not be up yet: an unreachable GitHub is tried
+# again (as Couchloom Remote's updater does). Ten starts an hour leave room for Update now.
+StartLimitIntervalSec=1h
+StartLimitBurst=10
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/couchloom-cast-update
+Restart=on-failure
+RestartSec=5min
+# It waits up to 4 hours for playback to end, then installs.
+TimeoutStartSec=5h
+UMask=0077

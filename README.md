@@ -14,7 +14,7 @@ is put down. Everything stays on the home network.
 | Apple Shortcut | [shortcuts/](shortcuts/README.md) | `Cast to Couchloom` for the iPhone Share Sheet. |
 | Players and sources | [adapters/](adapters/README.md), [media/](media/README.md) | VacuumTube, Stremio TV, Couchside and Music Assistant, read-only Immich, direct playback with mpv, file transfers, mirroring, optional AirPlay. |
 | Suite glue | [integrations/](integrations/README.md) | Couchloom Remote (CEC, volume, navigation keys), Home Assistant, Glance. Changes in the other suite repositories: [UPSTREAM.md](integrations/UPSTREAM.md). |
-| Packaging | [packaging/](packaging/) | Installer, service unit, launch entry, release files, doctor, [diagnostics](packaging/docs/DIAGNOSTICS.md), the [Flatpak](packaging/flatpak/README.md). |
+| Packaging | [packaging/](packaging/) | Installer, service unit, launch entry, release files, doctor, the [updater](#updates), [diagnostics](packaging/docs/DIAGNOSTICS.md), the [Flatpak](packaging/flatpak/README.md). |
 
 ## Install on a television
 
@@ -45,6 +45,37 @@ sh packaging/uninstall.sh --flatpak     # or: --flatpak --purge to delete settin
 The installer also sets up the background service on the host (a systemd user unit that runs
 `flatpak run --command=couchloom-castd io.github.plasmabigscreensuite.CouchloomCast`). Permissions, manual steps and what differs from
 the per-user install: [packaging/flatpak/README.md](packaging/flatpak/README.md).
+
+### Updates
+
+Both installs update themselves at night and from a button on the TV. `install.sh` sets up
+`couchloom-cast-update` on the host with three systemd user units:
+
+- `couchloom-cast-update.timer`: every night at 03:00 plus a random delay of up to an hour
+  (`Persistent=true`: a TV that was off looks when it is next on);
+- `couchloom-cast-update.path`: **TV preferences → Update now** on the TV (T16);
+- `couchloom-cast-update.service`: the updater itself, run by both.
+
+The updater asks GitHub for this repository's latest release (nothing else is contacted and
+nothing is sent), never installs an older version, downloads over HTTPS and checks the file's
+SHA-256 before installing (the tarball against `SHA256SUMS`, the Flatpak bundle against its
+`.sha256`). It installs the per-user release with its own `install.sh`, or the Flatpak with
+`flatpak install --user --bundle --or-update`, and restarts the receiver only when it installed
+something. While something is playing, mirroring or receiving a file it waits (every 10 minutes,
+for up to 4 hours) and otherwise tries again the next night. Update now while something plays
+asks on the TV first. T16 shows the version, the last check and its result, and the step under
+way. Why it works this way inside the Flatpak: [packaging/flatpak/README.md](packaging/flatpak/README.md#updates).
+
+```sh
+couchloom-cast-update --now                                    # update now, by hand
+couchloom-cast-update --check                                  # only say whether there is a newer release
+journalctl --user -u couchloom-cast-update                     # what it did
+systemctl --user disable --now couchloom-cast-update.timer     # no nightly updates (Update now still works)
+systemctl --user enable --now couchloom-cast-update.timer      # nightly updates again
+```
+
+The same switch is **Automatic updates** in TV preferences; `install.sh --no-auto-update`
+installs with the timer off, and a reinstall keeps it the way it was.
 
 A new installation starts private: no phones, no guest invite, no history, AirPlay off, no
 browser access until you give the TV an HTTPS name ([web/docs/DEPLOY.md](web/docs/DEPLOY.md)).

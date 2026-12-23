@@ -1,5 +1,6 @@
 """install.sh and uninstall.sh in a private HOME (no Python install, no real systemd)."""
 
+import json
 import os
 import subprocess
 from pathlib import Path
@@ -89,20 +90,27 @@ APP_ID = "io.github.plasmabigscreensuite.CouchloomCast"
 UNIT = (PACKAGING / "flatpak/couchloom-castd.service").read_text()
 
 
-def fake_flatpak(home, folder: Path) -> Path:
-    """A ``flatpak`` that records its arguments and, for ``run --command=cat``, prints the unit the
-    real Flatpak carries (packaging/flatpak/couchloom-castd.service)."""
+# What the Flatpak carries in /app/share/couchloom-cast for the host (the manifest installs these).
+CARRIED = {
+    "couchloom-castd.service": PACKAGING / "flatpak/couchloom-castd.service",
+    "couchloom-cast-update.service": PACKAGING / "systemd/couchloom-cast-update.service",
+    "couchloom-cast-update.timer": PACKAGING / "systemd/couchloom-cast-update.timer",
+    "couchloom-cast-update.path": PACKAGING / "systemd/couchloom-cast-update.path",
+    "couchloom-cast-update": PACKAGING / "update/couchloom_cast_update.py",
+}
+
+
+def fake_flatpak(home, folder: Path, updater: bool = True) -> Path:
+    """A ``flatpak`` that records its arguments and, for ``run --command=cat``, prints the files the
+    real Flatpak carries for the host: the receiver's unit and (``updater``) the updater and its units."""
     folder.mkdir(parents=True, exist_ok=True)
     log = folder / "flatpak.log"
-    unit = folder / "unit.service"
-    unit.write_text(UNIT)
-    stub(
-        folder,
-        "flatpak",
-        f'echo "$*" >> "{log}"\n'
-        f'case "$*" in "run --command=cat {APP_ID} /app/share/couchloom-cast/couchloom-castd.service") '
-        f'cat "{unit}" ;; esac\n',
+    cases = "".join(
+        f'"run --command=cat {APP_ID} /app/share/couchloom-cast/{name}") cat "{path}" ;;\n'
+        for name, path in CARRIED.items()
+        if updater or name == "couchloom-castd.service"
     )
+    stub(folder, "flatpak", f'echo "$*" >> "{log}"\ncase "$*" in\n{cases}esac\n')
     return log
 
 
@@ -128,8 +136,21 @@ def test_the_flatpak_is_installed_with_its_service(home, tmp_path):
     assert unit.read_text() == UNIT and (unit.stat().st_mode & 0o777) == 0o644
     assert f"ExecStart=/usr/bin/flatpak run --command=couchloom-castd {APP_ID}" in UNIT
     assert "enable --now couchloom-castd.service" in home.log.read_text()
-    # No per-user program is laid out for the Flatpak.
-    assert not (home / ".local/share/couchloom-cast").exists() and not (home / ".local/bin").exists()
+    # No per-user program is laid out for the Flatpak: only its updater, read out of the Flatpak.
+    assert not (home / ".local/share/couchloom-cast").exists()
+    assert sorted(p.name for p in (home / ".local/bin").iterdir()) == ["couchloom-cast-update"]
+    updater = home / ".local/bin/couchloom-cast-update"
+    assert updater.read_text() == CARRIED["couchloom-cast-update"].read_text() and os.access(updater, os.X_OK)
+    for name in ("service", "timer", "path"):
+        installed = home / f".config/systemd/user/couchloom-cast-update.{name}"
+        assert installed.read_text() == CARRIED[f"couchloom-cast-update.{name}"].read_text()
+    systemctl = home.log.read_text()
+    assert "enable --now couchloom-cast-update.timer" in systemctl
+    assert "enable --now couchloom-cast-update.path" in systemctl
+    # install.sh asked the updater to record the installed version for the TV
+    state = json.loads((home / f".var/app/{APP_ID}/data/couchloom-cast/update/state.json").read_text())
+    assert state["install"] == "flatpak" and state["phase"] == "idle"
+    assert f"info --user {APP_ID}" in log.read_text()
 
 
 def test_the_flatpak_takes_over_the_per_user_installs_pairings_once(home, tmp_path):
@@ -210,6 +231,10 @@ def test_uninstalling_the_flatpak(home, tmp_path):
     assert "disable --now couchloom-castd.service" in home.log.read_text()
     assert f"uninstall --user -y --noninteractive {APP_ID}" in log.read_text()
     assert var.exists()
+    # the updater went with the Flatpak's service
+    assert not (home / ".local/bin/couchloom-cast-update").exists()
+    assert not list((home / ".config/systemd/user").glob("couchloom-cast-update.*"))
+    assert not (home / f".var/app/{APP_ID}/data/couchloom-cast/update").exists()
     purged = run(str(PACKAGING / "uninstall.sh"), "--flatpak", "--purge", env=with_path(tmp_path / "fp"))
     assert purged.returncode == 0 and not (home / ".var/app" / APP_ID).exists()
     assert f"uninstall --user -y --noninteractive --delete-data {APP_ID}" in log.read_text()
@@ -264,3 +289,65 @@ def test_get_sh_checks_both_files_before_installing_the_flatpak(home, tmp_path):
     env["COUCHLOOM_CAST_ARCH"] = "riscv64"
     absent = run(str(PACKAGING / "get.sh"), "--flatpak", env=env)
     assert absent.returncode == 1 and "is there a Flatpak for riscv64" in absent.stderr
+
+
+# -- updates (README "Updates"): the updater and its units, both installs ---------------------------
+
+
+def test_install_sets_up_nightly_updates_and_update_now(home):
+    done = run(str(PACKAGING / "install.sh"), "--source", str(SOURCE), "--skip-python", "--version", "1.2.3")
+    assert done.returncode == 0, done.stderr
+    updater = home / ".local/bin/couchloom-cast-update"
+    assert os.access(updater, os.X_OK)
+    assert updater.read_text() == (PACKAGING / "update/couchloom_cast_update.py").read_text()
+    units = home / ".config/systemd/user"
+    for name in ("service", "timer", "path"):
+        assert (units / f"couchloom-cast-update.{name}").read_text() == (
+            PACKAGING / f"systemd/couchloom-cast-update.{name}"
+        ).read_text()
+    log = home.log.read_text()
+    assert (
+        "enable --now couchloom-cast-update.timer" in log and "enable --now couchloom-cast-update.path" in log
+    )
+    state = json.loads((home / ".local/share/couchloom-cast/update/state.json").read_text())
+    assert state == {**state, "version": "1.2.3", "install": "user", "phase": "idle"}
+
+
+def test_nightly_updates_stay_off_when_asked_or_turned_off_before(home):
+    install = [str(PACKAGING / "install.sh"), "--source", str(SOURCE), "--skip-python"]
+    off = run(*install, "--no-auto-update")
+    assert off.returncode == 0 and "Nightly updates are off" in off.stdout
+    log = home.log.read_text()
+    assert "disable --now couchloom-cast-update.timer" in log
+    assert "enable --now couchloom-cast-update.path" in log  # Update now still works
+    # a reinstall keeps a timer that was turned off (the stub says "disabled") off ...
+    home.log.unlink()
+    again = run(*install)
+    assert again.returncode == 0 and "enable --now couchloom-cast-update.timer" not in home.log.read_text()
+    # ... and one that is on, on
+    home.log.unlink()
+    env = os.environ.copy()
+    env["STUB_ENABLED"] = "enabled"
+    on = run(*install, env=env)
+    assert on.returncode == 0 and "enable --now couchloom-cast-update.timer" in home.log.read_text()
+
+
+def test_uninstall_takes_the_updater_with_it(home):
+    assert run(str(PACKAGING / "install.sh"), "--source", str(SOURCE), "--skip-python").returncode == 0
+    (home / ".local/share/couchloom-cast/update/request").write_text("{}")
+    assert run(str(PACKAGING / "uninstall.sh")).returncode == 0
+    assert "disable --now couchloom-cast-update.timer couchloom-cast-update.path" in home.log.read_text()
+    assert not (home / ".local/bin/couchloom-cast-update").exists()
+    assert not list((home / ".config/systemd/user").glob("couchloom-cast-update.*"))
+    assert not (home / ".local/share/couchloom-cast/update").exists()
+
+
+def test_a_flatpak_without_an_updater_installs_without_one(home, tmp_path):
+    fake_flatpak(home, tmp_path / "fp", updater=False)
+    bundle = tmp_path / "b.flatpak"
+    bundle.write_bytes(b"bundle")
+    done = run(str(PACKAGING / "install.sh"), "--flatpak", str(bundle), env=with_path(tmp_path / "fp"))
+    assert done.returncode == 0 and "carries no updater" in done.stderr
+    assert not (home / ".local/bin/couchloom-cast-update").exists()
+    assert "couchloom-cast-update" not in home.log.read_text()
+    assert not list((home / ".config/systemd/user").glob("couchloom-cast-update.*"))

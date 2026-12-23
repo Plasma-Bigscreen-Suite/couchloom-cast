@@ -184,6 +184,11 @@ modules:
       - cp -R web/src ${FLATPAK_DEST}/share/couchloom-cast/web
       # The host's user unit, read with `flatpak run --command=cat` (README.md, install.sh).
       - install -Dm644 packaging/flatpak/couchloom-castd.service -t ${FLATPAK_DEST}/share/couchloom-cast
+      # The host's updater and its units (packaging/update, README.md "Updates"): read the same way
+      # by install.sh --flatpak and by the updater itself after each update. They run on the host.
+      - install -Dm644 packaging/systemd/couchloom-cast-update.service packaging/systemd/couchloom-cast-update.timer
+        packaging/systemd/couchloom-cast-update.path -t ${FLATPAK_DEST}/share/couchloom-cast
+      - install -Dm755 packaging/update/couchloom_cast_update.py ${FLATPAK_DEST}/share/couchloom-cast/couchloom-cast-update
       - install -Dm644 packaging/flatpak/${FLATPAK_ID}.desktop -t ${FLATPAK_DEST}/share/applications
       - install -Dm644 packaging/flatpak/${FLATPAK_ID}.metainfo.xml -t ${FLATPAK_DEST}/share/metainfo
       - install -Dm644 tv/src/couchloom_cast_tv/data/couchloom-cast.svg

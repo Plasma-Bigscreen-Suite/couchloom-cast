@@ -283,6 +283,112 @@ def test_the_host_service_file_runs_the_flatpak(installed):
     assert done.stdout == (PACKAGING / "flatpak/couchloom-castd.service").read_text()
 
 
+def ui_call(path: Path, command: str, **args) -> dict:
+    with socket.socket(socket.AF_UNIX) as client:
+        client.settimeout(20)
+        client.connect(str(path))
+        stream = client.makefile("rwb")
+        stream.readline()  # the snapshot
+        stream.write(json.dumps({"id": "t", "command": command, **args}).encode() + b"\n")
+        stream.flush()
+        while True:
+            reply = json.loads(stream.readline())
+            if reply.get("id") == "t":
+                return reply
+
+
+def test_the_updater_and_its_units_are_inside_for_the_host(installed):
+    for name, source in (
+        ("couchloom-cast-update", "update/couchloom_cast_update.py"),
+        ("couchloom-cast-update.service", "systemd/couchloom-cast-update.service"),
+        ("couchloom-cast-update.timer", "systemd/couchloom-cast-update.timer"),
+        ("couchloom-cast-update.path", "systemd/couchloom-cast-update.path"),
+    ):
+        assert in_app("cat", f"/app/share/couchloom-cast/{name}").stdout == (PACKAGING / source).read_text()
+
+
+def test_update_now_reaches_the_host_without_any_new_permission(receiver, installed):
+    """The sandboxed receiver writes the request into its own data folder, which is where the
+    host's path unit looks (~/.var/app/<app id>/data/couchloom-cast/update/request), and reads the
+    host updater's state.json from the same folder."""
+    folder = installed["HOME"] / ".var/app" / APP_ID / "data/couchloom-cast/update"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "state.json").write_text(
+        json.dumps(
+            {"phase": "idle", "phase_at": "2026-12-22T03:00:00Z", "version": "0.1.0", "install": "flatpak"}
+        )
+    )
+    deadline = time.monotonic() + 20
+    while not (status := ui_call(receiver.socket, "update.status")["result"])["update"]["available"]:
+        assert time.monotonic() < deadline, status
+        time.sleep(0.5)
+    assert status["busy"] == "playing"  # the household fixture plays Alpine Light
+    refused = ui_call(receiver.socket, "update.request")
+    assert refused["ok"] is False and refused["error"]["code"] == "conflict"
+    assert ui_call(receiver.socket, "update.request", force=True)["ok"] is True
+    assert json.loads((folder / "request").read_text())["force"] is True
+    # the path unit watches exactly this file
+    watched = (PACKAGING / "systemd/couchloom-cast-update.path").read_text()
+    assert f"%h/.var/app/{APP_ID}/data/couchloom-cast/update/request" in watched
+
+
+def newer_bundle(installed, name: str) -> str:
+    """The same app as a new commit (as a newer release would be), as a bundle: the bundle imported
+    into a local repository, committed again on top of itself (``--force``: the content is the same)
+    and bundled."""
+    repo = installed["HOME"] / "bundle-repo"
+    ref = f"app/{APP_ID}/{flatpak('--default-arch').stdout.strip()}/stable"
+    out = installed["HOME"] / f"{name}.flatpak"
+    steps = [
+        ["flatpak", "build-commit-from", "--force", f"--src-ref={ref}", f"--subject={name}", str(repo), ref],
+        ["flatpak", "build-bundle", f"--runtime-repo={FLATHUB}", str(repo), str(out), APP_ID, "stable"],
+    ]
+    if not repo.exists():
+        steps[:0] = [
+            ["ostree", "init", "--mode=archive-z2", f"--repo={repo}"],
+            ["flatpak", "build-import-bundle", str(repo), os.environ["COUCHLOOM_CAST_FLATPAK_BUNDLE"]],
+        ]
+    for step in steps:
+        done = subprocess.run(step, capture_output=True, text=True, timeout=1800)
+        assert done.returncode == 0, (step, done.stdout, done.stderr)
+    return str(out)
+
+
+def installed_commit() -> str:
+    info = flatpak("info", "--user", APP_ID).stdout
+    return next(
+        line.split(":", 1)[1].strip() for line in info.splitlines() if line.strip().startswith("Commit:")
+    )
+
+
+def test_the_host_updater_reads_the_version_and_installs_a_newer_bundle(installed):
+    """The updater's own commands against the real flatpak: the installed version (``--init``), and
+    its install command (FLATPAK_INSTALL) with a bundle of a newer commit of the installed app."""
+    import couchloom_cast_update as up
+
+    units = installed["HOME"] / ".config/systemd/user"
+    units.mkdir(parents=True, exist_ok=True)
+    (units / "couchloom-castd.service").write_text(
+        f"[Service]\nExecStart=/usr/bin/flatpak run --command=couchloom-castd {APP_ID}\n"
+    )
+    updater = installed["HOME"] / "couchloom-cast-update"
+    updater.write_text(in_app("cat", "/app/share/couchloom-cast/couchloom-cast-update").stdout)
+    done = subprocess.run(
+        [sys.executable, str(updater), "--init"], capture_output=True, text=True, timeout=120
+    )
+    assert done.returncode == 0, done.stderr
+    state = json.loads(
+        (installed["HOME"] / ".var/app" / APP_ID / "data/couchloom-cast/update/state.json").read_text()
+    )
+    assert state["install"] == "flatpak" and state["version"] and state["version"][0].isdigit()
+    before = installed_commit()
+    done = flatpak(*up.FLATPAK_INSTALL[1:], newer_bundle(installed, "newer"), check=False)
+    assert done.returncode == 0, done.stderr
+    assert installed_commit() != before
+    # the app still runs after the update
+    assert in_app("couchloom-castd", "--version").returncode == 0
+
+
 def test_the_web_app_and_the_icons_are_inside(installed):
     location = Path(flatpak("info", "--user", "--show-location", APP_ID).stdout.strip())
     files = location / "files"

@@ -5,8 +5,10 @@ import org.kde.kirigami as Kirigami
 import org.kde.bigscreen.ui as BigscreenUI
 
 // T16 TV preferences: this TV's name, waking and switching the TV over HDMI-CEC, what happens
-// when a guest wants to play, cast history (off unless turned on), media colours, and the secure
-// browser address guest invites need. Everything is the receiver's setting (settings.set).
+// when a guest wants to play, cast history (off unless turned on), media colours, the secure
+// browser address guest invites need, and updates. Everything is the receiver's setting
+// (settings.set); Update now asks the host's updater through the receiver (update.request,
+// CONTRACT section 12) and shows its progress from the snapshot's `update` block.
 SettingsPane {
     id: pane
     objectName: "preferencesPane"
@@ -16,6 +18,72 @@ SettingsPane {
     subtitle: i18n("%1 · Device and privacy", tvName)
 
     function set(key: string, value: var): void { cast.send("settings.set", { key: key, value: value }) }
+
+    // -- updates --------------------------------------------------------------------------------
+    readonly property var update: cast.snapshot.update || {}
+    readonly property bool updateAvailable: !!update.available
+    readonly property bool updating: !!update.phase && update.phase !== "idle"
+    // What an update now would stop (the receiver refuses without `force` too).
+    readonly property bool busy: {
+        const s = cast.snapshot
+        const now = s.now_playing
+        return !!s.mirror
+            || (!!now && ["opening", "ready", "playing", "paused"].indexOf(now.status) >= 0)
+            || (!!s.photos && !!s.photos.playing)
+            || (s.transfers || []).some(t => t.state === "receiving" || t.state === "validating")
+    }
+
+    function phaseText(phase: string): string {
+        switch (phase) {
+        case "requested": return i18n("Starting…")
+        case "checking": return i18n("Checking…")
+        case "waiting": return i18n("Waiting for playback to end")
+        case "downloading": return i18n("Downloading…")
+        case "installing": return i18n("Installing…")
+        case "restarting": return i18n("Restarting…")
+        }
+        return ""
+    }
+    function reasonText(reason: string): string {
+        switch (reason) {
+        case "offline": return i18n("GitHub could not be reached")
+        case "rate_limited": return i18n("GitHub asked to wait; try again later")
+        case "no_release": return i18n("no release was found")
+        case "no_package": return i18n("the release has nothing for this TV")
+        case "checksum": return i18n("the download did not match its checksum")
+        case "install_failed": return i18n("installing did not work")
+        case "unknown_version": return i18n("this TV’s version is unknown")
+        case "not_started": return i18n("the updater did not start")
+        case "interrupted": return i18n("it was interrupted")
+        }
+        return i18n("something went wrong")
+    }
+    function resultText(last: var): string {
+        if (!last)
+            return i18n("Not checked yet")
+        let text
+        if (last.outcome === "updated")
+            text = i18n("Updated to %1", last.to || "")
+        else if (last.outcome === "up_to_date")
+            text = i18n("Up to date")
+        else if (last.outcome === "skipped")
+            text = last.reason === "auto_off" ? i18n("Skipped: automatic updates are off")
+                                              : i18n("Skipped: something was playing")
+        else
+            text = i18n("Failed: %1", reasonText(last.reason || ""))
+        const when = cast.daysAgo(last.at) === 0 ? cast.timeOf(last.at) : cast.dateText(last.at)
+        return when ? i18n("%1 · %2", text, when) : text
+    }
+    function updateNow(force: bool): void { cast.send("update.request", { force: force }) }
+
+    Connections {
+        target: cast
+        function onCommandFinished(id, command, ok, result, error) {
+            // Something started playing after the row was pressed: ask first, as for a busy TV.
+            if (!ok && command === "update.request" && error && error.code === "conflict")
+                updateConfirm.ask(updateRow)
+        }
+    }
 
     CastRow {
         id: nameRow
@@ -93,10 +161,45 @@ SettingsPane {
         objectName: "openHistory"
         Layout.fillWidth: true
         Layout.preferredHeight: 64
-        separator: false
         iconName: "view-history-symbolic"
         text: i18n("Cast history")
         onClicked: pane.Window.window.open("history")
+    }
+    CastSwitchRow {
+        objectName: "autoUpdate"
+        Layout.fillWidth: true
+        Layout.preferredHeight: 64
+        enabled: pane.updateAvailable
+        iconName: "update-none-symbolic"
+        text: i18n("Automatic updates")
+        description: i18n("Every night, never while something plays")
+        checked: pane.updateAvailable && pane.settings["update.auto"] !== false
+        onToggled: pane.set("update.auto", checked)
+    }
+    CastRow {
+        id: updateRow
+        objectName: "updateNow"
+        Layout.fillWidth: true
+        Layout.preferredHeight: 72
+        separator: false
+        enabled: pane.updateAvailable
+        iconName: "system-software-update-symbolic"
+        text: i18n("Update now")
+        description: pane.updateAvailable
+                     ? i18n("Version %1 · %2", pane.update.version || "", pane.resultText(pane.update.last))
+                     : i18n("Version %1 · Updates are not set up on this TV",
+                            pane.update.version || (cast.snapshot.tv || {}).version || "")
+        value: pane.updating ? pane.phaseText(pane.update.phase) : ""
+        valueColor: Theme.mint
+        chevron: !pane.updating
+        onClicked: {
+            if (pane.updating)
+                return
+            if (pane.busy)
+                updateConfirm.ask(updateRow)
+            else
+                pane.updateNow(false)
+        }
     }
 
     TextDialog {
@@ -105,6 +208,14 @@ SettingsPane {
         label: i18n("TV name")
         placeholder: i18n("Living room")
         onSaved: (value) => cast.send("tv.rename", { name: value })
+    }
+    ConfirmDialog {
+        id: updateConfirm
+        objectName: "updateConfirm"
+        title: i18n("Update now?")
+        message: i18n("Something is playing on this TV. Updating now stops it and restarts Couchloom Cast.")
+        confirmText: i18n("Update now")
+        onConfirmed: pane.updateNow(true)
     }
     TextDialog {
         id: originDialog

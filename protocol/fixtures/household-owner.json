@@ -268,7 +268,27 @@
   "artwork.colors": "artwork",
   "airplay.enabled": true,
   "browser.origin": "https://cast.home.example",
-  "setup.done": true
+  "setup.done": true,
+  "update.auto": true
+ },
+ "update": {
+  "available": true,
+  "version": "0.1.0",
+  "install": "flatpak",
+  "phase": "idle",
+  "phase_at": "2026-12-21T03:31:08Z",
+  "latest": "0.1.0",
+  "checked_at": "2026-12-21T03:31:08Z",
+  "requested_at": null,
+  "last": {
+   "outcome": "up_to_date",
+   "reason": null,
+   "detail": null,
+   "from": "0.1.0",
+   "to": null,
+   "trigger": "timer",
+   "at": "2026-12-21T03:31:08Z"
+  }
  },
  "you": {
   "role": "owner",
