@@ -285,4 +285,9 @@ class UiServer:
                 lambda s, d: r.update_request(_arg(d, "force", bool) if "force" in d else False)
             ),
             "update.status": sync(lambda s, d: r.update_status()),
+            "browser.status": sync(lambda s, d: r.browser.view()),
+            # answers at once: this socket takes one command at a time, and the result is an event
+            "browser.test": sync(lambda s, d: r.browser.start_test() and r.browser.view()),
+            "browser.config": sync(lambda s, d: r.browser.config(d.get("proxy"))),
+            "browser.off": lambda s, d: r.browser_off(),
         }

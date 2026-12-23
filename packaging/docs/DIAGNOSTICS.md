@@ -1,12 +1,13 @@
 # Couchloom Cast: diagnostics
 
-Start with the doctor. It reads only local files and asks nothing of other services, except a TLS
-handshake with your browser address unless you pass `--offline`:
+Start with the doctor. It reads only local files and asks nothing of other services, except the
+test of your browser address unless you pass `--offline`:
 
 ```sh
 couchloom-cast-doctor            # one line per check: ok, warn or fail, with what to do
 couchloom-cast-doctor --json     # the same, for scripts
-couchloom-cast-doctor --offline  # skip the browser certificate check
+couchloom-cast-doctor --offline  # skip the test of the browser address
+couchloom-cast-doctor --proxy-config caddy   # print the reverse proxy's configuration (or nginx)
 ```
 
 | Check | What it looks at |
@@ -15,9 +16,10 @@ couchloom-cast-doctor --offline  # skip the browser certificate check
 | Running version (Flatpak, from the host) | the running receiver is the installed Flatpak's, not one left from before an update |
 | Phones | something listens on the native TLS port (8771 unless `receiver.json` says otherwise) |
 | Browser upstream | something listens on `127.0.0.1:8772` (only a failure when browser access is on) |
+| Port for the proxy | the TLS port (8773) is open while the reverse proxy runs on another computer |
 | Local socket | `$XDG_RUNTIME_DIR/couchloom-cast/ui.sock` exists and only you can open it |
 | TV certificate | `identity.cert.pem` is readable and valid; a warning 30 days before it ends |
-| Browser certificate | your browser address answers with a valid certificate; a warning 14 days before it ends |
+| Browser access | off, or the result of the receiver's own test (the same as **Test** on the TV); when the receiver does not answer, only the certificate of your browser address, with a warning 14 days before it ends |
 | KDE Bigscreen UI | `org.kde.bigscreen.ui` is installed (warns; casting works without it) |
 | mpv | `mpv` is on `PATH` (warns; YouTube, films and photos work without it) |
 
@@ -59,14 +61,27 @@ replaced (`identity.rotate`), which makes a new key: every phone has to pair aga
 Renewing the certificate (`identity.renew`; the certificate lasts ten years) keeps the key, so phones stay paired.
 
 **Safari or a guest page says "Browser access is off" or gets 403.**
-- Browser access needs the public address set on the TV (the browser address in Settings,
-  `https://cast.home.example` in the examples) and a reverse proxy in front of `127.0.0.1:8772`;
-  see `packaging/caddy/Caddyfile.example`.
-- The address in the settings must be exactly what the browser shows, with no port and no path.
-  The receiver refuses requests whose host or origin differs.
-- The proxy must pass the host (`header_up Host {host}` and `X-Forwarded-Host`); without it every
-  request is refused as "Wrong host".
-- The doctor's browser certificate check tells whether the name resolves and the proxy answers.
+- On the TV, open Settings → Browser access. It needs the address phones open
+  (`https://cast.home.example` in the examples) and a reverse proxy in front of the receiver. All
+  steps: `web/docs/DEPLOY.md`.
+- Choose **Test** there, or run the doctor. What they report:
+
+| The test says | Do this |
+|---|---|
+| The name is not known, or points to an address phones cannot use | Fix the DNS record; it must be the LAN address of the proxy's computer |
+| Nothing answers | Start the proxy; open its port (443) in that computer's firewall |
+| Not HTTPS, not trusted, expired, another name | Fix the certificate in the proxy; its log says why a renewal failed |
+| The proxy cannot reach this TV | On the TV itself: is the receiver running? On another computer: copy the configuration again (the TV's address or certificate changed), or open port 8773 in the TV's firewall |
+| The proxy connects from another address | Enter the address the test names under "Reverse proxy runs on" |
+| The secret is missing | Copy the configuration again |
+| Another site, a redirect, a sign-in | Another rule in the proxy takes the name; give this one its own site without the proxy's own login |
+| `Host`, `Origin`, cookies, WebSocket, security headers | Compare your site with **Proxy configuration** on the TV; those lines are missing or changed |
+| The port for the proxy could not be opened | Another program uses 8773; choose another `browser_lan_port` in `receiver.json` |
+
+- The address must be exactly what the browser shows, including a port other than 443. The receiver
+  refuses requests whose host or origin differs.
+- The test passes and the phone still fails: the phone uses another DNS server (a VPN or a profile),
+  or is not on this network.
 
 **A guest link does not work.** An invite lasts 2 hours unless the owner adds time; ending or
 expiry closes its sessions and replaces the link. Open guest access on the TV for a new QR code.

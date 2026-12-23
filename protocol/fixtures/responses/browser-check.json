@@ -1,0 +1,60 @@
+{
+ "_comment": "The check of POST /api/v1/browser/test: the proxy does not pass the WebSocket upgrade.",
+ "_schema": "browser_check",
+ "value": {
+  "at": "2026-12-23T19:02:10Z",
+  "origin": "https://cast.home.example",
+  "ok": false,
+  "reason": "websocket_blocked",
+  "steps": [
+   {
+    "id": "name",
+    "state": "pass",
+    "reason": null,
+    "detail": "192.168.1.5"
+   },
+   {
+    "id": "connection",
+    "state": "pass",
+    "reason": null,
+    "detail": "192.168.1.5:443"
+   },
+   {
+    "id": "certificate",
+    "state": "pass",
+    "reason": null,
+    "detail": "61"
+   },
+   {
+    "id": "receiver",
+    "state": "pass",
+    "reason": null,
+    "detail": null
+   },
+   {
+    "id": "headers",
+    "state": "pass",
+    "reason": null,
+    "detail": null
+   },
+   {
+    "id": "cookies",
+    "state": "pass",
+    "reason": null,
+    "detail": null
+   },
+   {
+    "id": "websocket",
+    "state": "fail",
+    "reason": "websocket_blocked",
+    "detail": null
+   },
+   {
+    "id": "page",
+    "state": "pass",
+    "reason": null,
+    "detail": null
+   }
+  ]
+ }
+}

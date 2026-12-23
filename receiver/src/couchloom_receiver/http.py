@@ -1,4 +1,5 @@
-"""The two network listeners (CONTRACT §2): native TLS and the loopback browser upstream.
+"""The network listeners (CONTRACT §2): native TLS and the browser upstream (loopback, and TLS on
+the LAN for the owner's reverse proxy when it runs on another machine).
 
 Both serve the same ``/api/v1`` routes through one authorization layer:
 
@@ -7,6 +8,7 @@ Both serve the same ``/api/v1`` routes through one authorization layer:
   required for every state change and the events socket), cross-site fetches refused, a
   ``__Host-`` cookie that is ``Secure; HttpOnly; SameSite=Strict``, and a CSRF header on every
   state change. Unconfigured, it serves only a page that says how to enable browser pairing.
+  On the LAN (``lan``) one peer address with the shared secret comes first (browser_access.py).
 
 Bodies are bounded, errors are ``{"ok": false, "error": {...}}`` and logs carry no tokens,
 codes, URLs or titles.
@@ -19,13 +21,16 @@ import contextlib
 import json
 import logging
 from collections.abc import Awaitable, Callable
+from functools import partial
 from typing import Any
 from urllib.parse import urlsplit
 
 from aiohttp import WSMsgType, web
+from couchloom_protocol import schemas
 from couchloom_protocol.constants import CSRF_HEADER, SESSION_COOKIE
 from couchloom_protocol.schemas import SchemaError
 
+from .browser_access import request_host
 from .core import Receiver
 from .principal import Principal
 from .util import ApiError, same
@@ -53,7 +58,7 @@ SETUP_PAGE = """<!doctype html>
 <p>This television's Couchloom Cast receiver only answers browsers on an address with a valid
 certificate. To use Safari or the guest page, the owner sets up a hostname such as
 <code>cast.example.org</code> with a certificate and a reverse proxy, then enters it on the TV under
-<b>Settings &rarr; TV preferences &rarr; Browser address</b>.</p>
+<b>Settings &rarr; Browser access</b>.</p>
 <p>The Android app works without this. Never accept a certificate warning to reach this page.</p>
 </body></html>
 """
@@ -83,8 +88,9 @@ def _json(data: Any, status: int = 200) -> web.Response:
 
 
 class Gateway:
-    def __init__(self, receiver: Receiver, listener: str):
+    def __init__(self, receiver: Receiver, listener: str, *, lan: bool = False):
         assert listener in ("native", "browser")
+        self.lan = lan  # the browser upstream for a proxy on another machine
         self.receiver = receiver
         self.listener = listener
         self.transport = listener
@@ -139,6 +145,12 @@ class Gateway:
             ("GET", "/players", self.players_get),
             ("PUT", "/players/default", self.players_default),
             ("GET", "/art/{opaque}", self.art),
+            ("GET", "/settings", self.settings_get),
+            ("PUT", "/settings", self.settings_put),
+            ("GET", "/browser", self.browser_get),
+            ("DELETE", "/browser", self.browser_off),
+            ("POST", "/browser/test", self.browser_test),
+            ("GET", "/browser/config", self.browser_config),
         ]
         for method, path, handler in routes:
             r.add_route(method, api + path, handler)
@@ -153,6 +165,12 @@ class Gateway:
     async def _guard(self, request: web.Request, handler: Handler) -> web.StreamResponse:
         try:
             if self.listener == "browser":
+                seen = self.receiver.browser.seen(request)
+                refused = self.receiver.browser.proxy_problem(request) if self.lan else None
+                if refused is not None:
+                    if seen is not None:  # the owner's test: remember why, for the TV
+                        seen.refused, seen.peer = refused, request.remote
+                    raise ApiError("forbidden", "Not the reverse proxy of this TV")
                 origin = self.receiver.settings["browser.origin"]
                 if origin is None:
                     return web.Response(
@@ -161,7 +179,10 @@ class Gateway:
                         content_type="text/html",
                         headers=self._headers(html=True),
                     )
-                self._check_browser(request, origin)
+                if seen is not None:
+                    handler = partial(self.receiver.browser.answer, seen)
+                else:
+                    self._check_browser(request, origin)
             response = await handler(request)
         except ApiError as error:
             response = web.json_response(error.body(), status=error.http_status)
@@ -201,8 +222,7 @@ class Gateway:
 
     def _check_browser(self, request: web.Request, origin: str) -> None:
         expected_host = urlsplit(origin).netloc.lower()
-        host = (request.headers.get("X-Forwarded-Host") or request.host or "").lower()
-        if host != expected_host:
+        if request_host(request) != expected_host:
             raise ApiError("forbidden", "Wrong host")
         sent = request.headers.get("Origin")
         upgrade = request.headers.get("Upgrade", "").lower() == "websocket"
@@ -496,6 +516,43 @@ class Gateway:
     async def players_default(self, request: web.Request) -> web.StreamResponse:
         principal = self.auth(request)
         return _json(await self.receiver.players_set_default(principal, await self.body(request)))
+
+    # -- browser access, from the owner's phone ------------------------------------------------------
+
+    def configurer(self, request: web.Request) -> None:
+        """A phone the owner allowed to set the TV up, over the pinned native connection: what
+        browsers may do is never decided from a browser."""
+        principal = self.auth(request)
+        principal.require_role("device")
+        if self.listener != "native":
+            raise ApiError("forbidden", "Set up browser access from the Android app or on the TV")
+        principal.require("configure", "The TV owner has not allowed this phone to set up the TV")
+
+    async def settings_get(self, request: web.Request) -> web.StreamResponse:
+        self.configurer(request)
+        return _json(self.receiver.device_settings())
+
+    async def settings_put(self, request: web.Request) -> web.StreamResponse:
+        self.configurer(request)
+        body = await self.body(request)
+        schemas.validate("settings_put", body)
+        return _json(await self.receiver.settings_set(body["key"], body["value"]))
+
+    async def browser_get(self, request: web.Request) -> web.StreamResponse:
+        self.configurer(request)
+        return _json(self.receiver.browser.view())
+
+    async def browser_off(self, request: web.Request) -> web.StreamResponse:
+        self.configurer(request)
+        return _json(await self.receiver.browser_off())
+
+    async def browser_test(self, request: web.Request) -> web.StreamResponse:
+        self.configurer(request)
+        return _json({"check": await self.receiver.browser.test()})
+
+    async def browser_config(self, request: web.Request) -> web.StreamResponse:
+        self.configurer(request)
+        return _json(self.receiver.browser.config(request.query.get("proxy")))
 
     async def art(self, request: web.Request) -> web.StreamResponse:
         principal = self.auth(request)

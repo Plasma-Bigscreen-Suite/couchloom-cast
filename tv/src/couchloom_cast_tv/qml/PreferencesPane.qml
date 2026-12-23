@@ -5,8 +5,8 @@ import org.kde.kirigami as Kirigami
 import org.kde.bigscreen.ui as BigscreenUI
 
 // T16 TV preferences: this TV's name, waking and switching the TV over HDMI-CEC, what happens
-// when a guest wants to play, cast history (off unless turned on), media colours, the secure
-// browser address guest invites need, and updates. Everything is the receiver's setting
+// when a guest wants to play, cast history (off unless turned on), media colours, the way to
+// Browser access (T23), and updates. Everything is the receiver's setting
 // (settings.set); Update now asks the host's updater through the receiver (update.request,
 // CONTRACT section 12) and shows its progress from the snapshot's `update` block.
 SettingsPane {
@@ -147,15 +147,14 @@ SettingsPane {
         onActivated: (index) => pane.set("artwork.colors", choices[index].value)
     }
     CastRow {
-        id: originRow
         objectName: "browserOrigin"
         Layout.fillWidth: true
         Layout.preferredHeight: 64
         iconName: "internet-services-symbolic"
-        text: i18n("Browser address")
+        text: i18n("Browser access")
         value: pane.settings["browser.origin"] || i18n("Not set")
         valueColor: pane.settings["browser.origin"] ? Theme.secondary : Theme.warning
-        onClicked: originDialog.ask(pane.settings["browser.origin"] || "https://", originRow)
+        onClicked: pane.Window.window.openBrowserAccess()
     }
     CastRow {
         objectName: "openHistory"
@@ -216,13 +215,5 @@ SettingsPane {
         message: i18n("Something is playing on this TV. Updating now stops it and restarts Couchloom Cast.")
         confirmText: i18n("Update now")
         onConfirmed: pane.updateNow(true)
-    }
-    TextDialog {
-        id: originDialog
-        objectName: "originDialog"
-        label: i18n("Secure browser address for guests")
-        placeholder: "https://"
-        maximumLength: 200
-        onSaved: (value) => pane.set("browser.origin", value)
     }
 }

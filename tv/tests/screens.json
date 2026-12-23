@@ -20,5 +20,9 @@
  "T19": "household-owner",
  "T20": "recovery",
  "T21": "household-owner",
- "T22": "household-owner"
+ "T22": "household-owner",
+ "T23": "browser-ready",
+ "T24": "browser-ready",
+ "T25": "browser-problem",
+ "T26": "browser-ready"
 }

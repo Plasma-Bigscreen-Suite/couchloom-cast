@@ -19,12 +19,13 @@ VIRTUAL_ENV=.venv uv pip install -e ../media -e ../adapters
 .venv/bin/couchloom-castd
 ```
 
-Three listeners:
+Three listeners, and a fourth when the owner asks for it:
 
 | Listener | Default | Who |
 | --- | --- | --- |
 | Native, TLS with the TV's own certificate | `0.0.0.0:8771` | the Android app (pins the certificate) |
 | Browser, plain HTTP on loopback | `127.0.0.1:8772` | the web app, behind the owner's HTTPS reverse proxy |
+| Browser, TLS on the LAN; closed unless `browser.proxy_address` is set | `0.0.0.0:8773` | the owner's reverse proxy on another computer: one address, with the shared secret |
 | Local UI socket (`AF_UNIX`, 0600) | `$XDG_RUNTIME_DIR/couchloom-cast/ui.sock` | the TV app; 0700 directory, and on Linux the peer uid must match |
 
 mDNS advertises `_couchloom-cast._tcp` with `tv_id`, `name`, `protocol=1` and `fp` (first 16
@@ -65,9 +66,10 @@ then also accepts `test.*` commands (`test.player`, `test.opens`, `test.room`, `
 | Path | What |
 | --- | --- |
 | `~/.config/couchloom-cast/receiver.json` | how the daemon runs (below); optional |
-| `~/.config/couchloom-cast/settings.json` | per-TV preferences changed from the TV app (`tv.name`, `players.default.<type>`, `history.enabled`, `browser.origin`, `shortcut.url`, …) |
+| `~/.config/couchloom-cast/settings.json` | per-TV preferences changed from the TV app (`tv.name`, `players.default.<type>`, `history.enabled`, `browser.origin`, `browser.proxy_address`, `shortcut.url`, …) |
 | `~/.local/share/couchloom-cast/receiver.db` | devices (hashed tokens), guests, commands, queue, history; sqlite, 0600 |
 | `~/.local/share/couchloom-cast/identity.key.pem`, `identity.cert.pem` | the TV's P-256 key and self-signed certificate |
+| `~/.local/share/couchloom-cast/browser-proxy.json` | the shared secret of a reverse proxy on another computer; 0600, removed when browser access is turned off |
 | `~/.local/share/couchloom-cast/secret` | local HMAC key (CSRF tokens, art URLs) |
 
 All honour `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME` and `XDG_RUNTIME_DIR`.
@@ -80,6 +82,8 @@ Every key is optional; an unknown key or a wrong type stops the daemon with a me
 | --- | --- | --- |
 | `native_host`, `native_port` | `0.0.0.0`, `8771` | native TLS listener |
 | `browser_host`, `browser_port` | `127.0.0.1`, `8772` | browser listener (keep it on loopback) |
+| `browser_lan_port` | `8773` | TLS port for a reverse proxy on another computer; open only while the owner has set one |
+| `browser_allow_ip_origin` | `false` | accept an IP address as the browser address (only with a certificate for that address) |
 | `ui_socket` | `<runtime>/ui.sock` | local UI socket path |
 | `mdns` | `true` | advertise over mDNS |
 | `tv_app_command` | `["couchloom-cast"]` | how to start the TV app (`--surface <kind>` is appended) |
@@ -143,7 +147,7 @@ Log lines never contain codes, tokens, pins, URLs with credentials or cookies. W
 | The code on the phone differs from the TV | A typed code on the native app is bound to the certificate the phone saw. A different code means the phone is not talking to this TV directly (a relay or a stale address). Do not allow; re-scan the QR code. |
 | Request appears and then disappears on the TV | Nobody answered within `pairing_timeout`; that counts as a decline. |
 | Phone paired before cannot connect after **Rotate identity** | Rotation changes the pin and removes natively paired phones on purpose; pair again. **Renew certificate** keeps the pin. |
-| Browser: "Wrong host" / "Wrong origin" / "Cross-site requests are refused" | `browser.origin` (TV app → Settings) must be exactly the HTTPS origin the reverse proxy serves, and the proxy must pass `Host` (or `X-Forwarded-Host`) and `Origin` unchanged. |
+| Browser: "Wrong host" / "Wrong origin" / "Cross-site requests are refused" | `browser.origin` (TV app → Settings → Browser access; **Test** there names the header) must be exactly the HTTPS origin the reverse proxy serves, and the proxy must pass `Host` (or `X-Forwarded-Host`) and `Origin` unchanged. |
 | Browser: "Missing or wrong CSRF token" | The page must send `X-Couchloom-CSRF` (from `GET /api/v1/session`) on every state change; reload the page. |
 | Nothing found on the network | Check `mdns` is on and UDP 5353 is open; the native port must be reachable on the LAN. `ready.json` shows the bound ports. |
 

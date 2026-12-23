@@ -36,7 +36,9 @@ def test_revision_only_events_move_the_revision():
     assert after["queue"] == snap["queue"]
 
 
-@pytest.mark.parametrize("name", ["now_playing", "queue", "photos", "mirror", "text_input", "update"])
+@pytest.mark.parametrize(
+    "name", ["now_playing", "queue", "photos", "mirror", "text_input", "update", "browser"]
+)
 def test_replace_events_take_null_or_an_object(name):
     snap = owner_snapshot()
     assert apply_event(snap, event(snap, name, None))[name] is None

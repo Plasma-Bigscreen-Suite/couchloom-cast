@@ -28,6 +28,7 @@ from couchloom_protocol.constants import CSRF_HEADER, SESSION_COOKIE
 from cryptography import x509
 from cryptography.hazmat.primitives import serialization
 
+from ..browser_proxy import ReverseProxy, own_address
 from ..conftest import UiClient
 
 ORIGIN = "https://cast.home.example"
@@ -447,3 +448,54 @@ async def test_bad_config_fails_cleanly(root):
     )
     _, err = await asyncio.wait_for(proc.communicate(), 15)
     assert proc.returncode == 1 and b"unknown keys" in err
+
+
+async def test_browser_access_through_a_proxy_on_another_machine(tmp_path):
+    """The real process: the LAN port opens when the owner names the proxy, the test passes through
+    a real HTTPS proxy with the configured secret, and all of it is there again after a restart."""
+    root = Path(tempfile.mkdtemp(prefix="cl-b-"))
+    config = root / "c" / "couchloom-cast"
+    config.mkdir(parents=True)
+    (config / "receiver.json").write_text(
+        json.dumps({"browser_lan_port": 0, "browser_allow_ip_origin": True})
+    )
+    proxy = await ReverseProxy(tmp_path, host=own_address()).start()
+    daemon = Daemon(root, env={"SSL_CERT_FILE": str(tmp_path / "proxy.crt")})
+    try:
+        await daemon.start()
+        ui = await daemon.ui()
+        await ui.ok("settings.set", key="browser.origin", value=proxy.origin)
+        await ui.ok("settings.set", key="browser.proxy_address", value=own_address())
+
+        async def tested():
+            status = await ui.ok("browser.status")
+            assert status["upstream"]["place"] == "lan" and status["upstream"]["listening"]
+            text = (await ui.ok("browser.config", proxy="nginx"))["text"]
+            [line] = [x for x in text.splitlines() if "X-Couchloom-Proxy" in x]
+            proxy.upstream, proxy.secret = status["upstream"]["url"], line.split()[-1].rstrip(";")
+            await ui.ok("browser.test")
+            for _ in range(100):
+                status = await ui.ok("browser.status")
+                if not status["checking"]:
+                    break
+                await asyncio.sleep(0.1)
+            assert status["last"]["ok"], status
+            return proxy.secret
+
+        secret = await tested()
+        await ui.close()
+        output = await daemon.stop()
+        await daemon.start()
+        ui = await daemon.ui()
+        assert await tested() == secret
+        await ui.ok("browser.off")
+        with pytest.raises(OSError):
+            await asyncio.open_connection(own_address(), int(proxy.upstream.rsplit(":", 1)[1]))
+        await ui.close()
+        output += await daemon.stop()
+        assert secret not in output and own_address() not in output
+    finally:
+        await proxy.stop()
+        if daemon.proc is not None and daemon.proc.returncode is None:
+            await daemon.stop()
+        shutil.rmtree(root, ignore_errors=True)

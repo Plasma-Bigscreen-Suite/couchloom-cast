@@ -1,0 +1,8 @@
+{
+ "_comment": "GET /api/v1/browser/config?proxy=caddy with the proxy on this TV (nothing secret in it).",
+ "_schema": "browser_config",
+ "value": {
+  "proxy": "caddy",
+  "text": "cast.home.example {\n\treverse_proxy 127.0.0.1:8772\n}\n"
+ }
+}
