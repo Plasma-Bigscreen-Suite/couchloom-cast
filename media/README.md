@@ -19,8 +19,8 @@ it sets the photo source, the transfer store and the mirror receiver, and adds t
 | `transfers` | `FileTransferStore`: bounded size (4 GiB) and free-space reserve (1 GiB), files 0600 in a 0700 folder, sequential chunks (retransmissions acknowledged), validation on finish (sniffed kind must match the claimed family; no HTML, no DRM, no playlists), removal on cancel, idle expiry, ready lifetime (extendable while queued), session end (`end_owner`) and on start-up after a crash (`cleanup(startup=True)`, also unknown files) | Tests |
 | `slideshow` | `PhotoSession`: items, start index, dwell (videos dwell their duration and advance on end), loop, transitions, fit, live refresh for whole albums only (new items appended, removed ones dropped except the one on screen), `snapshot()` = contract `photos` block | Tests |
 | `immich` | Read-only by construction: an allow-list of GET paths plus `POST /api/search/metadata` with a key allow-list, checked **before** any I/O (`ReadOnlyViolation`); same-origin redirects only; `x-api-key` header never logged. Albums, exact asset lists in order, shared links, thumbnails, originals, video playback. `ImmichConnection`: address + key stored 0600, tested before saving, never echoed | Fake Immich recording every request |
-| `music_assistant` | `MAClient` for the Music Assistant WebSocket API (server info, `auth` from schema 28, commands, partial results, events). `MusicAssistantConnection`: address, token, the TV's speaker and room → player map, stored 0600, tested before saving, rolled back on failure | Fake MA |
-| `mirror` | `WebRTCMirrorReceiver` on aiortc: one session at a time, LAN-only candidates (RFC 1918, link-local, IPv6 ULA, `.local`; srflx/relay dropped), receive-only answer, frames to a sink (`MpvY4MSink` in production), audio reported as unsupported, closed on timeout, failure or the phone hanging up | **aiortc loopback** (a real WebRTC peer, VP8 frames over the LAN address) on macOS and on the build host |
+| `music_assistant` | `MAClient` for the Music Assistant WebSocket API (server info, `auth` from schema 28, commands, partial results, events). `MusicAssistantConnection`: address, token, the TV's speaker and room → player map, stored 0600, tried on a connection of its own before saving, so settings that fail change nothing. `import_from("couchside")` uses Couchside's sign-in (`couchside.py`) | Fake MA |
+| `mirror` | `WebRTCMirrorReceiver` on aiortc: one session at a time, receive-only, closed on timeout, failure or the phone hanging up. `mirror_net`: home network only, ports, bitrate feedback. `mirror_video`: the newest picture and mpv's window. `mirror_audio`: Opus to the TV's default output, in step. `mirror_stats`: what is measured. See Screen mirroring below | **aiortc loopback** (a real WebRTC peer over the LAN address, with stalling, dying and hanging windows), the real mpv, **libwebrtc** (Chromium, `tests/interop`) |
 | `airplay` | `UxPlayConnection`: finds `uxplay` and the GStreamer decoders, runs one UxPlay on a pseudo-terminal, starts it again after 1, 2, 5, 10, 30, 60 and then every 300 seconds, makes sure every 30 seconds that it takes a connection and is announced, and reads its output for the PIN and the session (`airplay_output.py`); unique name (`"<room> 2"` when the name is taken); access by `-pin -reg`, `-pw` or none; `connected` only while our child runs **and** Avahi resolves the name as `_airplay._tcp` | Stub uxplay, fake advertisement, Avahi and screen saver on a private bus |
 
 ### Nested playlist, segment and redirect enforcement
@@ -45,16 +45,56 @@ after a `Proxy-Authenticate: Basic realm=...` challenge (a bare `Basic` is ignor
 `--access-references=no` refuses every HLS stream, so it is not used (the protocol whitelist
 does that job).
 
-### Screen mirroring (WebRTC) evaluation
+### Screen mirroring
 
-The television has GStreamer 1.24.2 without `webrtcbin`, `nicesrc`, `dtlsdec` or `srtpdec`
-(gst-plugins-bad / libnice are not installed and there is no sudo), so a GStreamer pipeline is
-not possible there today. aiortc 1.18.0 installs from wheels for Python 3.12 (`pip install
-couchloom-media[mirror]`) and is used when importable; without it `start` returns `unsupported`
-("Screen mirroring is not installed on this TV"). The transport is verified by a loopback test
-(a real aiortc peer sends VP8 frames over the machine's LAN address; the receiver answers and
-decodes them). Showing the frames on the real screen (`MpvY4MSink`) and a real phone browser
-(Safari/Chrome getDisplayMedia, H.264 vs VP8 negotiation) are **not verified**.
+**Needs** aiortc (`couchloom-media[mirror]`), mpv, and for sound `libpulse-simple.so.0` with a
+PulseAudio or PipeWire server in the session. Without aiortc or mpv `start` refuses with the reason and
+`capabilities.mirror` is `null`; without sound the picture is mirrored alone. (GStreamer is not an
+option on the television: `webrtcbin`, `nicesrc`, `dtlsdec` and `srtpdec` are not installed.)
+
+**Why it froze.** Two faults, each enough on its own, and each feeding the other:
+
+1. *The phone was told to send almost nothing.* aiortc has no transport-wide congestion control, only
+   REMB: its first estimate is what arrived in the first seconds, and it never allows more than 1.5
+   times what arrives. A quiet screen needs 60 kbit/s, so that became the limit, and one new screen
+   then took seconds. `LanBitrateEstimator` starts from what a home network carries and only goes down
+   when packets queue up; `tune_answer` tells libwebrtc's encoder where to start.
+2. *mpv waited for a second of stream.* The Y4M pipe claimed 30 pictures a second, and on an underrun
+   mpv pauses until one second *of stream* is queued: 30 pictures, which at 5.9 a second is 5 seconds.
+   The window now takes `pgmyuv` pictures and shows each when it comes (`MPV_ARGS`).
+
+**The window** is one mpv per session, opened at the first picture: black, full screen, the whole
+picture centred with its shape kept, no text, no keys, no cursor, and the TV does not dim or lock while
+it is there. Each picture carries its own size, so turning the phone changes the picture inside the same
+window. At most one decoded picture waits; a newer one replaces it. A window that dies or takes nothing
+for 8 seconds is replaced once a minute at most; then the session ends and the phone is told. A phone
+that vanishes is `stalled` after 3 seconds without a single packet and its session ends after 10. Its
+Wayland app id is `io.github.plasmabigscreensuite.CouchloomCast.mirror`, its title "Couchloom Cast
+screen mirroring".
+
+**Network.** UDP both ways on one port per home address of the TV, no STUN or TURN. The port is any the
+system picks (`/proc/sys/net/ipv4/ip_local_port_range`), or one of a range for a firewall between
+networks: `<config>/media/mirror.json` with `{"ports": "47800-47819"}`, read when the receiver starts.
+The TV offers, answers and takes media from home addresses only (`mirror_net`).
+
+**Measured** with `tests/interop/bench_mirror.py` (a libwebrtc sender in Chromium; no phone, no Wi-Fi):
+
+| What | Before | Now |
+|---|---|---|
+| 720p at 30 a second, 25 s, real mpv on the television | 3 pictures a second, 10 gaps over 0.5 s | 26 a second, largest gap 0.17 s |
+| 1080p VP8 / H.264 with sound, same | not measured | 24 / 22 a second, largest gap 0.34 / 0.38 s, receiver 66 / 48 % of a core, mpv 20 / 17 % |
+| 8 s still, then 12 s of motion, VP8 / H.264 (Mac, no window) | 35 / 2 pictures | 339 / 340 pictures, no gap over 0.1 s |
+| mpv alone given 4 / 6 / 30 uneven pictures a second | stands still for 8.0 / 5.6 / 1.5 s | never longer than the gap in what it is given |
+| The phone turns | a new mpv, 0.2 to 0.4 s | the same mpv, next picture after 0.13 s |
+| mpv stopped for 5 s | about 150 old pictures replayed | the newest picture at once, 140 skipped |
+| The link drops to 300 kbit/s for 3 s | 1 to 2 a second for good | 23 a second 2 to 3 s after it is back; 6 to 10 s when the whole screen moves |
+| 2 % loss; 40 ms bursts with 1 % loss | 2 a second | 28 a second, largest gap 0.31 s |
+| Sound behind the picture (flash against beep, private PipeWire with a null output) | no sound | 44 to 58 ms, at most 82 ms, less about 20 ms until the picture is on the panel |
+
+Below about 2 Mbit/s the picture still stutters. After a dip the phone's own congestion control sets the
+pace: the TV has long allowed more by then.
+
+Not verified without a phone: Android's hardware encoders, real Wi-Fi, and the TV's own sound output.
 
 ### AirPlay notes
 

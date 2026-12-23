@@ -1,0 +1,18 @@
+{
+ "_comment": "An accepted command: the app is being opened. Not a success yet.",
+ "_schema": "command_result",
+ "value": {
+  "command_id": "6f1f2c3a-0000-4000-8000-000000000001",
+  "status": "opening",
+  "item_id": "i-3f6a1c2b4d5e",
+  "request_id": null,
+  "revision": 418,
+  "detail": {
+   "code": "opening_app",
+   "message": "Opening Stremio TV",
+   "phase": "opening_app",
+   "player": "stremio",
+   "player_name": "Stremio TV"
+  }
+ }
+}

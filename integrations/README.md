@@ -12,7 +12,8 @@ session bus only. The suite-side changes it relies on are listed in [UPSTREAM.md
 | `receiver_client.py` | Home Assistant's requests, handed to the receiver over `ui.sock` |
 | `glance.py` | `GlanceToasts`, a `StatePublisher`: "Added to queue by Jules" as a passive Glance notification |
 | `focus.py` | `SurfaceCoordinator`: guard the player and give focus back around T05, T08, T12, T17 and T20 |
-| `testing/` | `PrivateBus` and fakes of Remote, the bridge's local interfaces and Glance, for private buses only |
+| `screensaver.py` | `ScreenSaver`: while a `mirror` surface is open, an idle inhibition through the desktop portal, and `stop` on Couchloom Ambient (`org.bigscreen.Ambient`) when it opens |
+| `testing/` | `PrivateBus` and fakes of Remote, the bridge's local interfaces, Glance, Ambient and the desktop portal, for private buses only |
 
 ## Room control (Couchloom Remote)
 

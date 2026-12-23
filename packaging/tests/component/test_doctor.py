@@ -2,6 +2,8 @@
 
 import contextlib
 import datetime as dt
+import errno
+import ipaddress
 import json
 import os
 import socket
@@ -320,7 +322,7 @@ def test_mpv(tmp_path, monkeypatch):
     [missing] = doctor.check_players()
     assert missing.level == "warn" and missing.advice == "Install mpv"
     monkeypatch.setenv("PATH", str(stub(tmp_path / "players", "mpv", "exit 0\n").parent))
-    assert levels(doctor.check_players()) == [("ok", "mpv is installed (direct videos and files)")]
+    assert levels(doctor.check_players()) == [("ok", "mpv is installed (direct videos, files and mirroring)")]
 
 
 # -- the Flatpak ---------------------------------------------------------------------------------
@@ -399,7 +401,7 @@ def test_the_command_line_finds_the_flatpak_by_itself(home, tmp_path, capsys, mo
     assert doctor.run(["--offline", "--json", "--native-port", "1", "--browser-port", "1"]) == 1
     findings = {f["what"]: f["level"] for f in json.loads(capsys.readouterr().out)}
     assert findings[f"Checking the Flatpak {APP_ID}"] == "ok"
-    assert findings["mpv is in the Flatpak (direct videos and files)"] == "ok"
+    assert findings["mpv is in the Flatpak (direct videos, files and mirroring)"] == "ok"
     assert findings["The Flatpak has no KDE Bigscreen UI: the TV app shows only a message"] == "fail"
     assert "is-active couchloom-castd.service" in home.log.read_text()
 
@@ -491,6 +493,201 @@ def test_a_receiver_that_does_not_say_is_left_alone(places, line):
         assert doctor.check_airplay(places) == []
     finally:
         server.close()
+
+
+# -- mirroring and the network -------------------------------------------------------------------
+
+LOOPBACK = doctor.Interface("lo", "network", [ipaddress.ip_interface("127.0.0.1/8")])
+NOWHERE = doctor.Interface(
+    "gone0", "network", [ipaddress.ip_interface("192.0.2.77/24")]
+)  # not this machine's
+
+
+def test_the_interfaces_of_this_machine_are_the_ones_the_webrtc_library_offers(tmp_path):
+    from aioice.ice import get_host_addresses
+
+    offered = {ipaddress.ip_address(a) for a in get_host_addresses(use_ipv4=True, use_ipv6=True)}
+    cards = doctor.interfaces(tmp_path)
+    found = {a.ip for card in cards for a in card.addresses}
+    assert found <= offered
+    # The library also lists other loopback addresses and interfaces that are down.
+    names = {name for _, name in socket.if_nameindex()}
+    assert {card.name for card in cards} <= names and {card.kind for card in cards} <= {"network"}
+    assert all(a.network.prefixlen > 0 for card in cards for a in card.addresses)
+
+
+def test_interfaces_that_cannot_be_read(monkeypatch):
+    class Libc:
+        class freeifaddrs:
+            argtypes = None
+
+        @staticmethod
+        def getifaddrs(pointer):
+            return -1
+
+    monkeypatch.setattr(doctor.ctypes, "CDLL", lambda name, use_errno: Libc)
+    assert doctor.interfaces() == []
+
+
+def test_udp_ports_are_opened_as_the_receiver_does(monkeypatch):
+    assert doctor.check_udp([LOOPBACK]) == []  # mirroring never uses it
+    monkeypatch.setattr(doctor, "is_lan", lambda address: True)  # loopback and TEST-NET stand in
+    assert levels(doctor.check_udp([LOOPBACK])) == [
+        ("ok", "UDP ports for mirroring can be opened on every address")
+    ]
+    assert levels(doctor.check_udp([LOOPBACK, NOWHERE])) == [
+        ("warn", "No UDP port for mirroring could be opened on gone0")
+    ]
+    assert levels(doctor.check_udp([NOWHERE])) == [
+        ("fail", "No UDP port for mirroring could be opened on gone0")
+    ]
+    assert doctor.check_udp([]) == []
+
+
+def test_udp_ports_of_the_owners_range(monkeypatch):
+    monkeypatch.setattr(doctor, "is_lan", lambda address: True)
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as taken:
+        taken.bind(("127.0.0.1", 0))
+        port = taken.getsockname()[1]
+        [full] = doctor.check_udp([LOOPBACK], f"{port}-{port}")
+        assert full.level == "fail" and f"every port of {port}-{port} is taken" in full.advice
+    assert levels(doctor.check_udp([LOOPBACK], f"{port}-{port}")) == [
+        ("ok", "UDP ports for mirroring can be opened on every address")
+    ]
+
+
+def test_the_receiver_on_the_network_address(monkeypatch):
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen()
+    port = listener.getsockname()[1]
+    monkeypatch.setattr(doctor, "is_lan", lambda address: True)  # loopback and TEST-NET stand in
+    assert levels(doctor.check_lan_listener([LOOPBACK], port)) == [
+        ("ok", f"The receiver listens on the TV's network address too (port {port})")
+    ]
+    monkeypatch.setattr(doctor, "listening", lambda host, port: host == "127.0.0.1")
+    [only_here] = doctor.check_lan_listener([NOWHERE], port)
+    assert only_here.level == "warn" and "native_host" in only_here.advice
+    assert doctor.check_lan_listener([], port) == []
+    listener.close()
+
+
+def test_the_systems_units_are_asked_not_the_users(home, tmp_path, monkeypatch):
+    assert doctor.system_unit_active("firewalld.service") is False
+    monkeypatch.setenv("STUB_FIREWALL", "active")
+    assert doctor.system_unit_active("nftables.service") is True
+    assert home.log.read_text().splitlines() == ["is-active firewalld.service", "is-active nftables.service"]
+    monkeypatch.setenv("STUB_FIREWALL", "Failed to connect to bus")
+    assert doctor.system_unit_active("firewalld.service") is None
+    broken = stub(tmp_path / "broken", "systemctl", "")
+    broken.write_text("#!/nonexistent/interpreter\n")
+    monkeypatch.setenv("PATH", str(broken.parent))
+    assert doctor.system_unit_active("firewalld.service") is None
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    assert doctor.system_unit_active("firewalld.service") is None
+
+
+def test_aiortc_is_loaded_with_the_receivers_own_python(places, tmp_path):
+    missing = ("warn", "aiortc is missing or does not load: phones cannot mirror their screen")
+    assert levels(doctor.check_webrtc(doctor.NATIVE, places)) == [missing]  # no such install
+    python = stub(places.data / "current/bin", "python", 'echo "$2" >&2; echo 1.18.0\n')
+    assert levels(doctor.check_webrtc(doctor.NATIVE, places)) == [
+        ("ok", "aiortc 1.18.0 loads: phones can mirror their screen")
+    ]
+    stub(python.parent, "python", "echo ModuleNotFoundError >&2; exit 1\n")
+    assert levels(doctor.check_webrtc(doctor.NATIVE, places)) == [missing]
+    [inside] = doctor.check_webrtc(doctor.SANDBOX, places)  # this test's own Python has it
+    assert inside.level == "ok" and inside.what.endswith(" loads: phones can mirror their screen")
+    files = tmp_path / "flatpak"
+    assert levels(doctor.check_webrtc(doctor.FLATPAK, places, lambda: None)) == [missing]
+    site = files / "files/lib/python3.13/site-packages"
+    (site / "aiortc-1.18.0.dist-info").mkdir(parents=True)
+    (site / "aiortc").mkdir()
+    (site / "aiortc/__init__.py").write_text("")
+    assert levels(doctor.check_webrtc(doctor.FLATPAK, places, lambda: files)) == [
+        ("ok", "aiortc 1.18.0 is in the Flatpak: phones can mirror their screen")
+    ]
+
+
+def test_the_library_that_plays_a_phones_sound(monkeypatch):
+    asked = []
+    monkeypatch.setattr(doctor.ctypes, "CDLL", asked.append)
+    assert levels(doctor.check_pulse(doctor.NATIVE)) == [
+        ("ok", "libpulse-simple loads: a phone's sound can play while it mirrors")
+    ]
+    assert asked == ["libpulse-simple.so.0"]  # as couchloom_media.mirror_audio
+
+    def nowhere(name):
+        raise OSError(f"{name}: cannot open shared object file")
+
+    monkeypatch.setattr(doctor.ctypes, "CDLL", nowhere)
+    [missing] = doctor.check_pulse(doctor.SANDBOX)
+    assert missing.level == "warn" and "without its sound" in missing.what
+    assert doctor.check_pulse(doctor.FLATPAK) == []  # its runtime's, not the host's
+
+
+def test_the_sound_output(tmp_path, monkeypatch):
+    def sound(folder, **commands):
+        for name, script in commands.items():
+            stub(tmp_path / folder, name, script)
+        monkeypatch.setenv("PATH", str(tmp_path / folder))
+        [finding] = doctor.check_sound()
+        return finding.level, finding.what
+
+    silent = ("warn", "The sound server (PipeWire or PulseAudio) does not answer")
+    assert sound("none")[1].startswith("Could not check the sound output")
+    assert sound("hdmi", pactl="echo alsa_output.pci-0000_04_00.1.hdmi-stereo\n") == (
+        "ok",
+        "The TV has a sound output (HDMI)",
+    )
+    # A Bluetooth output's name is its address: never printed.
+    assert sound("bt", pactl="echo bluez_output.AA_BB_CC_DD_EE_FF.1\n") == ("ok", "The TV has a sound output")
+    assert sound("dummy", pactl="echo auto_null\n") == ("warn", "No sound output")
+    assert sound("down", pactl="echo Connection refused >&2; exit 1\n") == silent
+    # pactl does not answer, wpctl does
+    both = {"pactl": "exit 1\n", "wpctl": 'echo "id 50, type PipeWire:Interface:Node"\n'}
+    assert sound("both", **both) == ("ok", "The TV has a sound output")
+    (tmp_path / "down/pactl").write_text("#!/nonexistent/interpreter\n")
+    assert sound("down") == silent
+
+
+def test_the_route_to_a_phone(monkeypatch):
+    phone = ipaddress.ip_address("127.0.0.1")
+    assert doctor.route_source(phone) == (phone, 0)
+
+    class NoRoute(socket.socket):
+        def connect(self, address):
+            raise OSError(errno.ENETUNREACH, "Network is unreachable")
+
+    monkeypatch.setattr(socket, "socket", NoRoute)
+    assert doctor.route_source(phone) == (None, errno.ENETUNREACH)
+
+
+def test_ping_answers_and_silence(tmp_path, monkeypatch):
+    phone = ipaddress.ip_address("192.0.2.50")
+
+    def answer(folder, script):
+        monkeypatch.setenv("PATH", str(stub(tmp_path / folder, "ping", script).parent))
+        return doctor.ping(phone)
+
+    assert answer("yes", f'[ "$*" = "-n -c 3 -W 2 {phone}" ]\n') is True
+    assert answer("no", "exit 1\n") is False
+    assert answer("refused", "exit 2\n") is None  # not allowed here: not an answer
+    (tmp_path / "no/ping").write_text("#!/nonexistent/interpreter\n")
+    monkeypatch.setenv("PATH", str(tmp_path / "no"))
+    assert doctor.ping(phone) is None
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    assert doctor.ping(phone) is None
+
+
+def test_the_command_line_with_a_phones_address(home, capsys, monkeypatch):
+    monkeypatch.setattr(doctor, "ping", lambda address: None)
+    arguments = ["--offline", "--json", "--native-port", "1", "--browser-port", "1"]
+    doctor.run([*arguments, "--peer", "127.0.0.1"])
+    findings = {f["what"]: f["level"] for f in json.loads(capsys.readouterr().out)}
+    assert "Not checked: whether mirroring's UDP gets from the phone to the TV" in findings
+    doctor.run(arguments)
+    assert "ping" not in capsys.readouterr().out
 
 
 HEALTH = {

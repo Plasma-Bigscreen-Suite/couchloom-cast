@@ -5,6 +5,10 @@ import org.kde.layershell as LayerShell
 // The decision surface on Wayland: a layer-shell surface on the overlay layer, like Plasma
 // Glance's, so it shows over a full-screen app (a player, Stremio TV) without the app losing
 // its place. It takes the keyboard exclusively while a decision is open and lets go after.
+//
+// While a phone's screen is mirrored two more windows belong to it: a black curtain over the home
+// screen, under the picture, and MirrorTask, which notices Home. Home ends the session: mirroring
+// is something in front, and the TV cannot keep it there and show the home screen too.
 Window {
     id: surfaceWindow
     objectName: "surfaceWindow"
@@ -34,6 +38,38 @@ Window {
         } else if (appWasActive && appWindow) {
             appWindow.requestActivate()
         }
+    }
+
+    MirrorGuard {
+        window: surfaceWindow
+        content: content
+        ownWindows: [surfaceWindow.appWindow, task]
+    }
+
+    readonly property Window task: MirrorTask {
+        id: task
+        width: surfaceWindow.width
+        height: surfaceWindow.height
+        running: content.mirroring
+        onLeft: {
+            surfaceWindow.appWasActive = false      // the home screen is what the person wants now
+            content.stopMirror(true)
+        }
+    }
+
+    readonly property Window curtain: Window {
+        objectName: "mirrorCurtain"
+        LayerShell.Window.scope: "couchloom-cast-mirror"
+        LayerShell.Window.layer: LayerShell.Window.LayerBottom
+        LayerShell.Window.anchors: LayerShell.Window.AnchorTop | LayerShell.Window.AnchorBottom
+                                   | LayerShell.Window.AnchorLeft | LayerShell.Window.AnchorRight
+        LayerShell.Window.keyboardInteractivity: LayerShell.Window.KeyboardInteractivityNone
+        LayerShell.Window.exclusionZone: -1
+        title: "Couchloom Cast"
+        color: "black"
+        width: surfaceWindow.width
+        height: surfaceWindow.height
+        visible: content.mirroring
     }
 
     SurfaceContent {

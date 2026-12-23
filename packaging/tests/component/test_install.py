@@ -32,6 +32,8 @@ def test_install_lays_out_the_unit_launchers_desktop_entry_and_icon(home):
     launcher = home / ".local/bin/couchloom-cast"
     assert "-m couchloom_cast_tv" in launcher.read_text() and os.access(launcher, os.X_OK)
     assert (home / ".local/bin/couchloom-cast-doctor").exists()
+    connect = home / ".local/bin/couchloom-cast-connect"
+    assert os.readlink(connect) == str(share / "couchloom-cast/current/bin/couchloom-cast-connect")
     desktop = (share / "applications/couchloom-cast.desktop").read_text()
     assert "Name=Couchloom Cast" in desktop and "X-KDE-FormFactors=mediacenter" in desktop
     assert (share / "icons/hicolor/scalable/apps/couchloom-cast.svg").exists()
@@ -40,6 +42,30 @@ def test_install_lays_out_the_unit_launchers_desktop_entry_and_icon(home):
     assert "enable --now couchloom-castd.service" in home.log.read_text()
     # Nothing was written outside HOME.
     assert all(Path(p).is_relative_to(home) for p in (unit, launcher))
+
+
+# A Python 3.12 that installs nothing: it logs what it is asked; "-m venv DIR" puts itself there.
+PYTHON = """
+case "$*" in
+"-m venv "*) mkdir -p "$3/bin" && cp "$0" "$3/bin/python" ;;
+*"-m pip "*) echo "$*" >> "$PIP_LOG" ;;
+*libpulse-simple*) exit 1 ;;
+*sysconfig*) mkdir -p "$HOME/site" && echo "$HOME/site" ;;
+esac
+"""
+
+
+def test_the_python_install_can_mirror(home, tmp_path, monkeypatch):
+    log = tmp_path / "pip.log"
+    monkeypatch.setenv("PIP_LOG", str(log))
+    monkeypatch.setenv(
+        "PATH", f"{stub(tmp_path / 'python', 'python3.12', PYTHON).parent}:{os.environ['PATH']}"
+    )
+    done = run(str(PACKAGING / "install.sh"), "--source", str(SOURCE), "--no-start", "--version", "1.2.3")
+    assert done.returncode == 0, done.stderr
+    installed = [line.rsplit("/", 1)[1] for line in log.read_text().splitlines()]
+    assert installed[:5] == ["protocol", "receiver", "media[mirror]", "adapters", "integrations"]
+    assert "a phone's screen is mirrored without its sound" in done.stderr  # libpulse-simple, a warning only
 
 
 def test_reinstall_keeps_two_releases_and_settings(home):
@@ -78,6 +104,7 @@ def test_uninstall_keeps_data_unless_purged(home):
     assert kept.returncode == 0 and "pairings are kept" in kept.stdout
     assert not (home / ".config/systemd/user/couchloom-castd.service").exists()
     assert not (home / ".local/bin/couchloom-cast").exists()
+    assert not os.path.lexists(home / ".local/bin/couchloom-cast-connect")
     assert (home / ".config/couchloom-cast/settings.json").exists()
     assert "disable --now couchloom-castd.service" in home.log.read_text()
     assert run(str(PACKAGING / "uninstall.sh"), "--purge").returncode == 0

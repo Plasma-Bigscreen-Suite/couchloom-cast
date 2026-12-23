@@ -9,7 +9,8 @@
 #            --skip-python (layout, units, desktop entry and checks only; for tests)
 #
 # Folders: ~/.local/share/couchloom-cast/releases/<version> (virtual environment), "current" link,
-# ~/.local/bin/couchloom-cast (TV app) and couchloom-castd, the user unit couchloom-castd.service,
+# ~/.local/bin/couchloom-cast (TV app), couchloom-castd, couchloom-cast-doctor and
+# couchloom-cast-connect (Music Assistant from a terminal), the user unit couchloom-castd.service,
 # the desktop entry and icon. Settings, pairings and history stay in ~/.config/couchloom-cast and
 # ~/.local/share/couchloom-cast/*.db and are never touched here.
 #
@@ -41,7 +42,7 @@ while [ $# -gt 0 ]; do
     --no-start) start=0; shift ;;
     --no-auto-update) auto_update=0; shift ;;
     --skip-python) python_install=0; shift ;;
-    -h | --help) sed -n '2,27p' "$0"; exit 0 ;;
+    -h | --help) sed -n '2,28p' "$0"; exit 0 ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
     esac
 done
@@ -173,7 +174,10 @@ if [ "$python_install" = 1 ]; then
         $pip install --no-index --find-links "$package/wheels" -r "$package/wheels/requirements.txt"
     else
         for part in protocol receiver media adapters integrations tv; do
-            [ -f "$source_dir/$part/pyproject.toml" ] && $pip install "$source_dir/$part"
+            [ -f "$source_dir/$part/pyproject.toml" ] || continue
+            # media's extra is aiortc: without it phones cannot mirror their screen.
+            case "$part" in media) extra="[mirror]" ;; *) extra="" ;; esac
+            $pip install "$source_dir/$part$extra"
         done
     fi
     # The TV app ships as source until it has its own package.
@@ -193,6 +197,7 @@ cat > "$bin/couchloom-cast" <<EOF
 exec "$share/current/bin/python" -m couchloom_cast_tv "\$@"
 EOF
 ln -sfn "$share/current/bin/couchloom-castd" "$bin/couchloom-castd"
+ln -sfn "$share/current/bin/couchloom-cast-connect" "$bin/couchloom-cast-connect"
 install -m 0755 "$here/doctor/couchloom_cast_doctor.py" "$bin/couchloom-cast-doctor"
 install -m 0755 "$here/update/couchloom_cast_update.py" "$bin/couchloom-cast-update"
 chmod 0755 "$bin/couchloom-cast"
@@ -224,7 +229,10 @@ if [ "$qml_found" = 0 ]; then
 show only a message. Casting from phones keeps working. To see what to install,
 run: bigscreen-suite doctor"
 fi
-command -v mpv >/dev/null 2>&1 || warn "mpv is not installed: direct videos and music files cannot play on this TV."
+command -v mpv >/dev/null 2>&1 || warn "mpv is not installed: direct videos and music files cannot play on this TV, and phones cannot mirror their screen."
+if [ "$python_install" = 1 ] && ! "$release/bin/python" -c 'import ctypes; ctypes.CDLL("libpulse-simple.so.0")' 2>/dev/null; then
+    warn "libpulse-simple is not installed (libpulse0 on KDE neon): a phone's screen is mirrored without its sound."
+fi
 
 if [ "$start" = 1 ] && command -v systemctl >/dev/null 2>&1; then
     if [ "$was_flatpak" = 1 ]; then

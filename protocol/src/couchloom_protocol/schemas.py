@@ -330,7 +330,24 @@ VOLUME = Obj(
     {"level": Maybe(Num(0, 1)), "muted": Maybe(Bool()), "target": Maybe(NAME)},
     extra=True,
 )
-DETAIL = Maybe(Obj({"code": ID, "message": TEXT}, {"player": Maybe(ID)}, extra=True))
+# Added 2026-12-23: phase, shown and partial (CONTRACT section 5).
+PARTIAL = Obj(
+    {"code": Str(enum=("ui_not_opened",)), "message": TEXT, "retry": Str(enum=("show",))}, extra=True
+)
+DETAIL = Maybe(
+    Obj(
+        {"code": ID, "message": TEXT},
+        {
+            "player": Maybe(ID),
+            "player_name": Maybe(TEXT),
+            "phase": Str(enum=C.PHASES),
+            "shown": Str(enum=C.SHOWN),
+            "partial": PARTIAL,
+        },
+        extra=True,
+    )
+)
+AVAILABILITY = Str(enum=C.AVAILABILITIES)
 PROBLEM = Obj(
     {"code": Str(enum=C.PROBLEM_CODES), "message": TEXT},
     {"alternatives": Arr(ID, 10), "detail": Maybe(TEXT)},
@@ -419,7 +436,11 @@ PHOTOS_CONTROL = Obj(
 TRANSFER_CREATE = Obj(
     {"name": Str(255, 1), "size": Int(1, 2**42)}, {"mime": Maybe(Str(128, 1, r"[\w.+-]+/[\w.+-]+"))}
 )
-MIRROR_START = Obj({"command_id": COMMAND_ID})
+MIRROR_START = Obj(
+    {"command_id": COMMAND_ID},
+    # added 2026-12-23; a profile this receiver does not know is ignored, so it is not an enum
+    {"audio": Bool(), "profile": Str(32)},
+)
 MIRROR_SIGNAL = Obj(
     {"type": Str(enum=("mirror_signal",)), "mirror_id": ID},
     {"sdp": Obj(extra=True), "candidate": Maybe(Obj(extra=True))},
@@ -439,8 +460,14 @@ INTEGRATION_SUBMIT = Obj(  # added 2026-12-21: local UI socket, Home Assistant t
 SETTINGS_PUT = Obj({"key": Str(enum=C.DEVICE_SETTINGS), "value": Maybe(Str(255, 1))})
 UI_COMMAND = Obj({"id": OneOf(Str(64, 1), Int()), "command": Str(64, 1, r"[a-z_]+(\.[a-z_]+)*")}, extra=True)
 
+# added 2026-12-23: the UI socket's `mirror.stop`; `restore_focus` false leaves the home screen in front
+MIRROR_STOP = Obj({}, {"mirror_id": Maybe(ID), "restore_focus": Bool()}, extra=True)
+
 # -- responses ----------------------------------------------------------------------------------------
 
+MIRROR_CAPABILITIES = Obj(  # added 2026-12-23
+    {"audio": Bool(), "video_codecs": Arr(Str(16, 1), 16), "stats": Bool()}, extra=True
+)
 INFO = Obj(
     {
         "protocol": Int(1),
@@ -470,6 +497,15 @@ INFO = Obj(
             )
         ),
         "airplay": Obj({"enabled": Bool(), "reachable": Bool(), "name": Maybe(NAME)}, AIRPLAY_FIELDS),
+        # added 2026-12-23: what this receiver can do; an absent key means an older receiver
+        "capabilities": Obj(
+            optional={
+                "mirror": Maybe(MIRROR_CAPABILITIES),  # null: this TV cannot mirror
+                "command_progress": Bool(),
+                "player_availability": Bool(),
+            },
+            extra=True,
+        ),
     },
     extra=True,
 )
@@ -490,7 +526,9 @@ SESSION = Obj(
     extra=True,
 )
 PLAYER_CHOICE = Obj(
-    {"id": ID, "name": NAME, "verified": Bool(), "default": Bool()}, {"note": Maybe(TEXT)}, extra=True
+    {"id": ID, "name": NAME, "verified": Bool(), "default": Bool()},
+    {"note": Maybe(TEXT), "availability": AVAILABILITY},
+    extra=True,
 )
 CANDIDATE = Obj(
     {
@@ -606,7 +644,10 @@ MIRROR = Obj(
         "width": Maybe(Int(0)),
         "height": Maybe(Int(0)),
         "started_at": INSTANT,
+        "audio": Str(enum=C.MIRROR_AUDIO),  # added 2026-12-23
+        "stalled": Bool(),  # added 2026-12-23
         "content": Str(enum=("screen", "video")),  # added 2026-12-23: AirPlay only
+        "window": Int(0),  # added 2026-12-23
     },
     extra=True,
 )
@@ -748,6 +789,7 @@ PLAYER_INFO = Obj(
         "note": Maybe(TEXT),
         "default_for": Arr(Str(enum=C.MEDIA_TYPES), 32),
     },
+    {"availability": AVAILABILITY},
     extra=True,
 )
 PLAYERS_LIST = Obj(
@@ -777,6 +819,41 @@ MIRROR_SIGNAL_OUT = Obj(
         # the `mirror` block goes away.
         "problem": PROBLEM,
     },
+)
+
+# -- added 2026-12-23: mirroring diagnostics and sound -------------------------------------------------
+
+MIRROR_STARTED = Obj({"mirror_id": ID, "ice": Arr(Any_(), 0)}, {"audio": Bool()}, extra=True)
+_MEASURED = Maybe(Num(0))  # null: not measured
+MIRROR_STATS = Obj(
+    {
+        "connection": Str(32),
+        "since": Num(0),
+        "video": Obj(
+            {
+                "codec": Maybe(Str(16)),
+                "decoder": Str(enum=("software", "hardware")),
+                "width": Maybe(Int(0)),
+                "height": Maybe(Int(0)),
+                "received_fps": _MEASURED,
+                "decoded_fps": _MEASURED,
+                "presented_fps": _MEASURED,
+                "bitrate": _MEASURED,
+                "packets_lost": Maybe(Int()),
+                "jitter": _MEASURED,
+                "dropped": Maybe(Int(0)),
+                "pending": Maybe(Int(0)),
+                "longest_stall": _MEASURED,
+                "renderer": Obj({"backpressure": Bool(), "restarts": Int(0)}, extra=True),
+            },
+            extra=True,
+        ),
+        "audio": Obj(
+            {"state": Str(enum=C.MIRROR_AUDIO), "codec": Maybe(Str(16)), "drift": Maybe(Num())}, extra=True
+        ),
+    },
+    {"silent": _MEASURED},
+    extra=True,
 )
 
 # -- added 2026-12-23: updates (CONTRACT section 12) ---------------------------------------------------
@@ -981,10 +1058,23 @@ REQUESTS: dict[str, Schema] = {
     "session_private": SESSION_PRIVATE,
     "players_default": PLAYERS_DEFAULT,
     "ui_command": UI_COMMAND,
+    "mirror_stop": MIRROR_STOP,
     "integration_submit": INTEGRATION_SUBMIT,
     "update_request": UPDATE_REQUEST,
     "settings_put": SETTINGS_PUT,
 }
+# -- local UI socket: the answer of connections.test/configure/import/disconnect ------------------------
+
+CONNECTION_STATUS = Obj(
+    {
+        "id": ID,
+        "name": NAME,
+        "state": Str(enum=("connected", "off", "error", "not_configured", "unsupported")),
+        "detail": Maybe(TEXT),
+    },
+    extra=True,
+)
+
 RESPONSES: dict[str, Schema] = {
     "error": ERROR,
     "info": INFO,
@@ -1002,8 +1092,11 @@ RESPONSES: dict[str, Schema] = {
     "history": HISTORY_LIST,
     "stale_revision": STALE_REVISION,
     "mirror_signal_out": MIRROR_SIGNAL_OUT,
+    "mirror_started": MIRROR_STARTED,
+    "mirror_stats": MIRROR_STATS,
     "airplay_health": AIRPLAY_HEALTH,
     "airplay_log": AIRPLAY_LOG,
+    "connection_status": CONNECTION_STATUS,
     "update": UPDATE,
     "update_state": UPDATE_STATE,
     "update_status": UPDATE_STATUS,

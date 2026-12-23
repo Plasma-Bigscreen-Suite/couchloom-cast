@@ -5,6 +5,7 @@ No Apple device takes part; what needs one is in MATRIX.md."""
 import sys
 
 import pytest
+from couchloom_integrations.testing import FakeAmbient, FakePortal
 
 STAND_IN = """\
 import os, sys, time
@@ -87,6 +88,25 @@ async def test_the_pin_the_mirrored_screen_and_stop_on_the_tv(world, uxplay):
     assert state["mirror"] is None and state["now_playing"] is None and state["surface"] is None
     await uxplay.until_running(2)  # UxPlay cannot drop one phone: it starts again
     assert "0420" not in world.log() and "Sample iPhone" not in world.log()
+
+
+async def test_an_iphone_ends_the_screen_saver_and_home_brings_no_app_back(world, uxplay):
+    log = []
+    ambient = await FakeAmbient(log).start(world.bus.address)
+    portal = await FakePortal(log).start(world.bus.address)
+    try:
+        world.bridge.active_app = "stremio"
+        uxplay.say(PHONE, "raop_rtp_mirror starting mirroring")
+        await world.until(lambda: log == ["inhibit", "stop"])
+        assert not ambient.showing
+        await world.ui.call("mirror.stop", restore_focus=False)
+        await world.until(lambda: log == ["inhibit", "stop", "release"])
+        await world.until(lambda: not world.bridge.interruptions)
+        assert (await world.ui.state())["surface"] is None
+        assert not [entry for entry in world.bridge.log if entry[0] not in ("Guard", "End")]
+    finally:
+        ambient.stop()
+        portal.stop()
 
 
 async def test_music_shows_what_plays_and_a_cast_takes_its_place(world, uxplay):

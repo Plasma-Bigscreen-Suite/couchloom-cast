@@ -1,5 +1,20 @@
 {
   "_comment": "Sample data for TV app screenshots and tests only. T12: a still stands in for the phone's picture.",
   "extends": "mirror",
-  "_mirror_frame": "fixture:italian-summer-03.jpg"
+  "_mirror_frame": "fixture:italian-summer-03.jpg",
+  "mirror": {
+    "mirror_id": "m-alex",
+    "sender": {
+      "id": "d-alex",
+      "name": "Alex",
+      "device": "Alex’s Pixel",
+      "role": "device"
+    },
+    "kind": "webrtc",
+    "state": "live",
+    "width": 1080,
+    "height": 2400,
+    "started_at": "2026-12-21T20:40:00Z",
+    "audio": "playing"
+  }
 }

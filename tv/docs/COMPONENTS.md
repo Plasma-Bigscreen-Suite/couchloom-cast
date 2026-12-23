@@ -15,6 +15,7 @@ at the pin: `KeyNavigationGroup`, `EnterKeyHandler` and `BackHandler` included.
 | `CastRoundButton.qml` | `RoundButton` | Round transport buttons (T10, T18) with the same ring; `flat` for secondary ones. |
 | `CastRow.qml` | `ButtonDelegate` | Settings and list rows: icon, title, description, value and chevron. Uses the delegate's leading and trailing slots. |
 | `CastSwitchRow.qml` | `SwitchDelegate`, `SwitchIndicator` | On/off rows (T11, T15, T16). |
+| `DrawerKeys.qml` | (none) | Keeps the focus in an open `ContextDrawer` when a choice row's list closes (Qt Quick gives it to the page underneath). |
 | `CastComboRow.qml` | `ComboBoxDelegate` | Choice rows (T11, T14, T15, T16). |
 | `ConfirmDialog.qml`, `TextDialog.qml` | `Dialog`, `DialogButtonBox`, `TextField` | Ask before removing things; edit the TV name, the browser address and the proxy's address. |
 | `ConnectionLayer.qml` | `PlaceholderMessage`, `BusyIndicator` | Connecting, offline and timed-out states with Try again. |
@@ -43,7 +44,8 @@ at the pin: `KeyNavigationGroup`, `EnterKeyHandler` and `BackHandler` included.
 | `AirPlayGlyph.qml` | a theme icon | Breeze has no AirPlay icon. A small `QtQuick.Shapes` drawing: a screen outline that is open at the bottom, with a triangle. |
 | `AirPlayStatus.qml` | nothing | Not a control: AirPlay's state, access choices and reasons in words, shared by T13 and T19 so both say the same. |
 | `AirPlayPinView.qml` | `Dialog` | The AirPlay PIN as a decision surface, built like T17. |
-| `MirrorView.qml` backdrop bands | `AmbientBackground` | The phone picture belongs to the mirror player (mpv, owned by the media part). The backdrop is drawn as four radial-gradient bands *around* the frame, so the frame stays a clear hole for that picture. |
+| `MirrorView.qml`, `MirrorDetails.qml` | `PlayerOverlay` | The phone's picture belongs to the mirror player (mpv, owned by the media part). `PlayerOverlay` is a transport for something with a position; a mirrored phone has none, so its temporary controls are T05's card with `CastButton`s. The details are a plain grid of `Label`s. |
+| `MirrorGuard.qml`, `MirrorTask.qml`, `windowwatch.py` | (none) | Keep the remote's keys on the mirroring surface while the player opens windows, and notice Home (see "Mirroring and the remote" in SCREENS.md). `Window` in QML does not say whether the compositor shows it, so a small Python event filter does. |
 | `SurfaceWindow.qml`, `SurfaceWindowLayer.qml`, `SurfaceContent.qml` | (none) | Decision surfaces are raised over other apps. On Wayland this is a layer-shell overlay (`org.kde.layershell`, scope `couchloom-cast-decision`, keyboard exclusive while shown). Elsewhere and in tests it is a plain stay-on-top window. |
 | Permission rows (`PermissionsPane.qml`) | (none) | Built from `CastComboRow` and `CastSwitchRow`; one row per permission key in the contract. |
 | Transport bindings (`PlayerPage.qml`, `model.py`) | — | `PlayerOverlay` works in milliseconds. The model converts the receiver's seconds to milliseconds once, and a seek back to seconds once (`seekMs`). |
@@ -63,8 +65,8 @@ at the pin: `KeyNavigationGroup`, `EnterKeyHandler` and `BackHandler` included.
 | T09 Immich gallery | `PhotosPage.qml` | `Page`, `MediaGrid`, `MediaCard`, `PlaceholderMessage`, `KeyNavigationGroup` | — |
 | T10 Slideshow | `SlideshowPage.qml` | `Page`, `KeyNavigationGroup`, `PlaceholderMessage` | CastRoundButton, two-layer crossfade |
 | T11 Slideshow options | `SlideshowOptions.qml` | `ContextDrawer`, `ContextDrawerHeader`, `ComboBoxDelegate`, `SwitchDelegate` | ConfirmDialog (live album) |
-| T12 Screen mirror | `MirrorView.qml` | `BackHandler`, `Label` | backdrop bands, ConfirmDialog |
-| T13 Connections | `ConnectionsPane.qml` | `ContextDrawer`, `ContextDrawerHeader`, `BusyIndicator`, `ButtonDelegate` | — |
+| T12 Screen mirror | `MirrorView.qml` | `BackHandler`, `KeyNavigationGroup`, `BusyIndicator`, `Label` | DecisionPanel, CastButton, MirrorDetails, ConfirmDialog |
+| T13 Connections | `ConnectionsPane.qml` | `ContextDrawer`, `ContextDrawerHeader`, `BusyIndicator`, `ButtonDelegate`, `ComboBoxDelegate`, `SwitchDelegate`, `Label` | ConfirmDialog |
 | T14 Default players | `PlayersPane.qml` | `ComboBoxDelegate`, `BusyIndicator` | — |
 | T15 Phone permissions | `PermissionsPane.qml` | `ComboBoxDelegate`, `SwitchDelegate`, `PlaceholderMessage` | permission rows |
 | T16 TV preferences | `PreferencesPane.qml` | `ButtonDelegate`, `SwitchDelegate`, `ComboBoxDelegate` | TextDialog, ConfirmDialog (Update now while something plays) |

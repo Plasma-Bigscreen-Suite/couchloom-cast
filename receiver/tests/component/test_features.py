@@ -753,6 +753,67 @@ async def test_mirror_state_through_subscribe(rx):
     assert rx.mirror is None and mirror.stopped == [started["mirror_id"]]
 
 
+async def test_mirrored_sound_is_agreed_and_followed(rx):
+    alex, _ = await pair(rx)
+    mirror = fakes_of(rx).mirror
+    assert rx.info()["capabilities"]["mirror"] == {
+        "audio": True,
+        "video_codecs": ["VP8", "H264"],
+        "stats": True,
+    }
+    body = {"command_id": uuid.uuid4().hex, "audio": True, "profile": "one of tomorrow's"}
+    started = await rx.mirror_start(alex, body)
+    assert started["audio"] is True and mirror.asked == [(True, "one of tomorrow's")]
+    assert rx.mirror["audio"] == "off"  # not yet heard
+    mirror.publish(started["mirror_id"], "live", 1080, 2400, "playing")
+    await settle(rx)
+    assert rx.snapshot(rx.owner())["mirror"]["audio"] == "playing"
+    mirror.publish(started["mirror_id"], "live", 1080, 2400, "a state of tomorrow")
+    await settle(rx)
+    assert rx.mirror["audio"] == "playing"
+    mirror.publish(started["mirror_id"], "live", 1080, 2400, "playing", stalled=True)
+    await settle(rx)
+    assert rx.snapshot(rx.owner())["mirror"]["stalled"] is True  # the TV says so on the picture
+    sub, _ = rx.subscribe(rx.owner(), "ui")
+    mirror.publish(started["mirror_id"], "live", 1080, 2400, "playing", window=2)
+    await settle(rx)
+    event = sub.queue.get_nowait()  # the TV app takes the keyboard back from the new window
+    assert event["event"] == "mirror" and event["data"]["window"] == 2
+    await rx.mirror_stop(alex)
+    # A phone of today's release sends the command alone; a TV without sound says so at once.
+    old = await rx.mirror_start(alex, {"command_id": uuid.uuid4().hex})
+    assert old["audio"] is False and mirror.asked[-1] == (False, None)
+    await rx.mirror_stop(alex)
+    mirror.sound = False
+    silent = await rx.mirror_start(alex, body | {"command_id": uuid.uuid4().hex})
+    assert silent["audio"] is False and rx.mirror["audio"] == "unavailable"
+    await rx.mirror_stop(alex)
+    for wrong in ({"audio": "yes"}, {"profile": "x" * 33}, {"volume": 1}):
+        with pytest.raises(schemas.SchemaError):
+            await rx.mirror_start(alex, {"command_id": uuid.uuid4().hex} | wrong)
+    rx.registry.mirror_receiver = None
+    assert rx.info()["capabilities"]["mirror"] is None
+
+
+async def test_mirror_stats_are_for_the_sender_and_the_tv(rx):
+    alex, _ = await pair(rx)
+    maya, _ = await pair(rx, "Maya")
+    started = await rx.mirror_start(alex, {"command_id": uuid.uuid4().hex})
+    mirror_id = started["mirror_id"]
+    stats = await rx.mirror_stats(alex, mirror_id)
+    schemas.validate("mirror_stats", stats)
+    assert stats["video"]["jitter"] is None  # not measured is null, never 0
+    assert await rx.mirror_stats(rx.owner(), mirror_id) == stats
+    for who, which, code in ((maya, mirror_id, "forbidden"), (alex, "m-other", "not_found")):
+        with pytest.raises(ApiError) as refused:
+            await rx.mirror_stats(who, which)
+        assert refused.value.code == code
+    fakes_of(rx).mirror.senders.clear()  # it ended a moment ago
+    with pytest.raises(ApiError) as gone:
+        await rx.mirror_stats(alex, mirror_id)
+    assert gone.value.code == "unavailable"
+
+
 async def test_registry_tv_name_follows_settings(rx):
     await rx.settings_set("tv.name", "Den TV")
     assert rx.registry.tv_name() == "Den TV"

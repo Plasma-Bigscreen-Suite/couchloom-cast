@@ -35,6 +35,9 @@ finish-args:
   - --talk-name=org.bigscreen.Remote
   # Glance: the toasts for new requests.
   - --talk-name=org.bigscreen.Glance
+  # Couchloom Ambient: a screen saver that already shows is ended when a phone's screen is mirrored.
+  # (Holding it off meanwhile goes through the desktop portal, which needs no permission.)
+  - --talk-name=org.bigscreen.Ambient
   # AirPlay: UxPlay announces the TV through the host's avahi-daemon, and the receiver looks there
   # whether the name is out. The only system bus name; the sandbox cannot answer mDNS for AirPlay
   # by itself, because UxPlay registers through Avahi's DNS-SD library.
@@ -43,6 +46,9 @@ finish-args:
   - --talk-name=org.freedesktop.ScreenSaver
   # The bridge's token, read-only: one folder of the host's config, never written.
   - --filesystem=xdg-config/bigscreen-bridge:ro
+  # Couchside's sign-in to Music Assistant (its address and token), read-only: read only when a person
+  # at the TV chooses "Use Couchside's sign-in", so that nobody types a long token with a remote.
+  - --filesystem=~/.var/app/io.github.shreyasajj.Couchside/config/couchside:ro
   # The person's colour scheme (a high-contrast theme wins over the app's colours).
   - --filesystem=xdg-config/kdeglobals:ro
 cleanup-commands:

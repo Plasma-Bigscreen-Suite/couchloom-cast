@@ -35,3 +35,20 @@ def test_resolve_fixtures_for_quick_share():
     assert unconfirmed["ambiguous"] and len(unconfirmed["candidates"]) == 1
     assert "confirm" not in unconfirmed["candidates"][0]["notes"]  # the marker never leaves the TV
     assert choices["problem"]["code"] == "no_match" and len(choices["candidates"]) == 2
+
+
+def test_routing_fixtures():
+    folder = fixtures.fixture_dir() / "responses"
+
+    def load(name):
+        document = json.loads((folder / f"{name}.json").read_text())
+        schemas.validate(document["_schema"], document["value"])
+        return document["value"]
+
+    search = load("resolve-music-search")
+    assert search["candidates"][0]["media"]["type"] == "music_search" and not search["ambiguous"]
+    blocked = load("resolve-uncontrollable")
+    assert not any(p["default"] for c in blocked["candidates"] for p in c["players"])
+    assert load("command-opening")["detail"]["phase"] == "opening_app"
+    assert load("command-shown")["detail"]["shown"] == "search"
+    assert load("command-partial")["detail"]["partial"]["retry"] == "show"

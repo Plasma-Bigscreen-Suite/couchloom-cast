@@ -1,0 +1,48 @@
+{
+ "_comment": "POST /api/v1/resolve: the only app for this is installed without its control hook. It is listed with the reason and is never a default.",
+ "_schema": "resolved",
+ "value": {
+  "preview_id": "pv-2b8d4f6a1c3e5079ab12",
+  "candidates": [
+   {
+    "media": {
+     "type": "movie",
+     "ref": {
+      "imdb_id": "tt9900001"
+     },
+     "title": "Alpine Light",
+     "subtitle": "2025 · Documentary",
+     "source": "Stremio TV",
+     "artwork": null,
+     "duration": 2707.0,
+     "live": false
+    },
+    "start_time": null,
+    "start_time_source": null,
+    "players": [
+     {
+      "id": "stremio",
+      "name": "Stremio TV",
+      "verified": true,
+      "default": false,
+      "availability": "uncontrollable",
+      "note": "Stremio TV is installed but cannot be controlled; its control hook is missing"
+     }
+    ],
+    "actions": [
+     "play_now",
+     "queue"
+    ],
+    "notes": []
+   }
+  ],
+  "ambiguous": false,
+  "problem": {
+   "code": "player_unreachable",
+   "message": "Stremio TV is installed but cannot be controlled; its control hook is missing",
+   "alternatives": [
+    "choose_player"
+   ]
+  }
+ }
+}

@@ -87,11 +87,16 @@ def test_the_doctor_reads_a_running_receiver_then_a_stopped_one(home, tmp_path, 
     assert findings[f"Phones can connect: TLS on port {castd.ready['native_port']}"] == "ok"
     assert findings[f"The browser upstream listens on 127.0.0.1:{castd.ready['browser_port']}"] == "ok"
     assert findings["The TV app's local socket is private"] == "ok"
-    assert findings["mpv is installed (direct videos and files)"] == "ok"
+    assert findings["mpv is installed (direct videos, files and mirroring)"] == "ok"
     assert findings["Browser access is off (iPhone and guests need it: Settings, Browser access)"] == "ok"
     made = [what for what, level in findings.items() if what.startswith("The TV's certificate is valid for")]
     assert len(made) == 1 and findings[made[0]] == "ok"  # the receiver made its identity at start
     assert set(findings.values()) <= {"ok", "warn"}
+    # The mirroring checks as a process: this receiver listens on loopback only, which is said.
+    assert "UDP ports for mirroring can be opened on every address" in findings
+    alone = f"Port {castd.ready['native_port']} answers on this TV only, not on its network address"
+    lan = [what for what in findings if what.startswith("Mirroring offers phones ") and "IPv4 " in what]
+    assert findings.get(alone) == ("warn" if any(" IPv4 " in what for what in lan) else None)
     assert "is-active couchloom-castd.service" in home.log.read_text()
 
     castd.send_signal(signal.SIGTERM)

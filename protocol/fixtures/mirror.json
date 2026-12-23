@@ -179,6 +179,9 @@
   "state": "live",
   "width": 1080,
   "height": 2400,
+  "audio": "playing",
+  "stalled": false,
+  "window": 1,
   "started_at": "2026-12-21T20:40:00Z"
  },
  "transfers": [],

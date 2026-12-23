@@ -180,9 +180,8 @@ class UiServer:
 
         async def connections(sub: Subscriber, d: dict[str, Any]) -> Any:
             action = d["command"].split(".", 1)[1]
-            return await r.connection_call(
-                d.get("connection"), action, d.get("values"), force=d.get("force") is True
-            )
+            given = d.get("source" if action == "import" else "values")
+            return await r.connection_call(d.get("connection"), action, given, force=d.get("force") is True)
 
         async def connections_list(sub: Subscriber, d: dict[str, Any]) -> Any:
             return await r.connections_list()
@@ -226,6 +225,7 @@ class UiServer:
             ),
             "art.get": lambda s, d: r.art_get(p(s), d.get("path", d.get("art"))),
             "commands.get": sync(lambda s, d: r.command_status(p(s), _arg(d, "command_id"))),
+            "commands.show": sync(lambda s, d: r.command_show(p(s), _arg(d, "command_id"))),
             "commands.cancel": sync(lambda s, d: r.cancel_command(p(s), _arg(d, "command_id"))),
             "queue.list": sync(lambda s, d: r.queue_wire(p(s))),
             "queue.move": sync(lambda s, d: r.queue_move(p(s), body(d))),
@@ -256,7 +256,12 @@ class UiServer:
             },
             "photos.control": photos,
             **{f"photos.{a}": photos for a in ("next", "previous", "goto", "play", "pause", "options")},
-            "mirror.stop": lambda s, d: r.mirror_stop(p(s), d.get("mirror_id")),
+            "mirror.stop": lambda s, d: r.mirror_stop(
+                p(s),
+                schemas.validate("mirror_stop", d).get("mirror_id"),
+                restore_focus=d.get("restore_focus", True),
+            ),
+            "mirror.stats": lambda s, d: r.mirror_stats(p(s), d.get("mirror_id")),
             "airplay.close_pin": sync(lambda s, d: r.airplay.close_pin(_arg(d, "pin_id"))),
             "airplay.log": sync(lambda s, d: r.airplay.log()),
             "recovery.choose": sync(
@@ -275,6 +280,7 @@ class UiServer:
             "connections.list": connections_list,
             "connections.test": connections,
             "connections.configure": connections,
+            "connections.import": connections,
             "connections.disconnect": connections,
             "players.list": players_list,
             "players.set_default": players_set_default,

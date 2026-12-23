@@ -20,6 +20,7 @@ import asyncio
 import json
 import time
 from collections import OrderedDict
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
@@ -250,11 +251,14 @@ class FakeCouchside(FakeApp):
         super().__init__(bridge, **kw)
         self.content_types = [
             "couchside_now_playing",
+            "couchside_search",
             "couchside_track",
             "couchside_album",
             "couchside_playlist",
         ]
         self.views: list[str] = []
+        self.view: dict[str, Any] | None = None
+        self.on_open: Callable[[], None] | None = None  # the bridge gives the TV's speaker back
 
     def entry(self) -> dict[str, Any]:
         entry = super().entry()
@@ -262,13 +266,18 @@ class FakeCouchside(FakeApp):
         entry.pop("hook_installed", None)
         entry.pop("control_available", None)
         entry["playback_owner"] = "music_assistant"
+        if self.running and self.view:
+            entry["view"] = self.view
         return entry
 
     async def open(self, request: dict) -> dict:
         self.running = True
         self.views.append(request.get("content_type"))
+        self.view = {"type": request.get("content_type"), "id": request.get("content_id")}
+        if self.on_open:
+            self.on_open()
         self.bridge.changed()
-        return {"view": {"kind": request.get("content_type")}}
+        return {"view": self.view, "playback_owner": "music_assistant"}
 
 
 class FakeBridge:
@@ -286,6 +295,8 @@ class FakeBridge:
         self.local_cache: OrderedDict[str, tuple[dict, dict]] = OrderedDict()
         self.runner: web.AppRunner | None = None
         self.port = 0
+        self.available = True  # the window manager answers
+        self.refuse_open: dict[str, AppError] = {}  # app id -> what its next opens are answered with
         self.drop_after_open = False  # close the socket instead of answering an open (uncertain)
 
     # -- state ----------------------------------------------------------------------------------
@@ -296,7 +307,7 @@ class FakeBridge:
             "device_id": "fixture-tv",
             "name": "Living Room TV",
             "active_app": next((a.id for a in self.apps.values() if a.running), None),
-            "available": True,
+            "available": self.available,
             "apps": [a.entry() for a in self.apps.values()],
             "now_playing": None,
         }
@@ -327,6 +338,8 @@ class FakeBridge:
                 raise AppError("unsupported", "No verified content hook for this application")
             if not app.installed:
                 raise AppError("not_installed", "Application is not installed")
+            if app.id in self.refuse_open:
+                raise self.refuse_open[app.id]
             self.calls.append(dict(request))
             return {"app": app.id, **await app.open(request)}
         if command in ("play", "pause", "stop", "seek", "volume_set", "volume_mute"):

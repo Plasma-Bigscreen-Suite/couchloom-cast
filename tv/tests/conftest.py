@@ -19,6 +19,8 @@ TV = Path(__file__).resolve().parents[1]
 PROTOCOL_FIXTURES = TV.parent / "protocol" / "fixtures"
 sys.path.insert(0, str(TV / "src"))
 os.environ["COUCHLOOM_CAST_TEST"] = "1"
+os.environ["TZ"] = "UTC"  # the fixtures' times are UTC; the tests' answers must not depend on the machine
+time.tzset()
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("QT_FORCE_STDERR_LOGGING", "1")
 

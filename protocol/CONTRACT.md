@@ -67,7 +67,7 @@ Every route checks the role and permission on the receiver. Errors use
 ```jsonc
 // Media: what is to be shown. `ref` is typed and safe to persist; never a signed URL or a path.
 {"type": "youtube_video",            // youtube_video | youtube_playlist | youtube_live | movie | series | episode
-                                      // | music_track | music_album | music_playlist | immich_assets | immich_album
+                                      // | music_track | music_album | music_playlist | music_search | immich_assets | immich_album
                                       // | file | stream | webpage | mirror
  "ref": {"video_id": "…"},           // per type, see couchloom_protocol.media
  "title": "Alpine Light", "subtitle": "Nature documentary", "source": "YouTube",
@@ -104,6 +104,29 @@ observed the app showing the item (for example Stremio details) without confirme
 `playing` needs an observed player state for the same item. A status carries
 `"detail": {"code","message","player"?}` when there is something to say.
 
+Routing and progress (added 2026-12-23, `info.capabilities.player_availability` and `.command_progress`):
+
+- `players[]` in a preview and in `GET /api/v1/players` carry `availability`: `ready` (running and
+  answering), `launchable` (closed, can be started and controlled), `unreachable` (should answer and
+  does not now), `uncontrollable` (installed, but its control hook or connection is missing) or
+  `missing`. `default` is true only for `ready` and `launchable`; `note` explains the others. When no
+  player can open anything the preview has a `problem` with that reason, and a command that names no
+  player is refused `unavailable` with the same `problem`.
+- `detail` also has `phase` (`resolving`, `opening_app`, `searching`, `shown`, `playing`), `shown`, what
+  the app was observed to show (`item`, `search`, `now_playing`, `app`), and `partial`
+  `{"code":"ui_not_opened","message","retry":"show"}` when the music plays and the app's screen did not
+  open. `player` is one of the `players[]` listed for the candidate, unless a person at the TV chose
+  another match; `player_name` names it either way. `opening` is acceptance, not success. An app that
+  accepts an item and never confirms it gets `ready` when it was seen to show it, else `opening` with
+  code `uncertain`, after a minute.
+- `POST /api/v1/commands/{command_id}/show` opens the app's screen again for what is on the TV now and
+  answers like `GET /api/v1/commands/{command_id}`. It never plays anything. `conflict` when the
+  command is no longer on the TV. On the UI socket: `commands.show {command_id}`.
+- `music_search` `{"query"}`: a music link Music Assistant cannot play exactly. It opens a search in
+  Couchside and plays nothing; exact recordings found on other services may follow as more candidates.
+- Fixtures `responses/command-opening.json`, `command-shown.json`, `command-partial.json`,
+  `resolve-music-search.json`, `resolve-uncontrollable.json`.
+
 ## 6. Snapshot and events
 
 `GET /api/v1/state` and the first message of `GET /api/v1/events` (WebSocket) give a snapshot
@@ -120,7 +143,7 @@ sessions show as `{"private": true}` to everyone else). See `protocol/fixtures/*
  "queue":{"items":[{"item_id","command_id","status":"queued","media":Media,"player":…,"sender":…,"added_at","can":["move","remove","retry"]}],"contributors":3,"paused_reason":null|"awaiting_person"|"player_unavailable"},
  "requests":[{"request_id","command_id","sender":…,"media":Media,"will_pause":"Alpine Light"|null,"expires_at","default_action":"queue"}],
  "photos": null | {"album":{"id","title","count"},"items":[{"asset_id","kind":"photo"|"video","duration":…,"thumb":"/api/v1/art/…","location":…}],"index":3,"playing":true,"options":{"duration":8,"transition":"crossfade","loop":true,"fit":"fit","live":false}},
- "mirror": null | {"mirror_id","sender":…,"kind":"webrtc"|"airplay","state":"connecting"|"live","width","height","content"?:"screen"|"video"},
+ "mirror": null | {"mirror_id","sender":…,"kind":"webrtc"|"airplay","state":"connecting"|"live","width","height","audio"?:"off"|"playing"|"unavailable","stalled"?:bool,"window"?:int,"content"?:"screen"|"video"},
  "transfers":[{"transfer_id","name","size","received","state":"receiving"|"validating"|"ready"|"failed"|"canceled"}],
  "you":{"role","id","name","permissions":…,"private_session":false}}
 ```
@@ -138,7 +161,7 @@ Position is not streamed; clients interpolate from `position`, `position_at` and
 - `POST /api/v1/remote` `{"key":"up"|"down"|"left"|"right"|"ok"|"back"|"home"}` (permission `remote`; closed list). `POST /api/v1/remote/text` `{"text"}` only while the receiver reports a focused, authorized text field. `POST /api/v1/remote/power` `{"on":bool}` (permission `wake` for on).
 - Photos: `POST /api/v1/photos/control` `{"action":"next"|"previous"|"goto"|"play"|"pause"|"options","index"?,"options"?}`. `GET /api/v1/immich/albums`, `GET /api/v1/immich/albums/{id}` (permission `private_albums`), thumbnails only through `/api/v1/art/`.
 - Transfers: `POST /api/v1/transfers` `{"name","size","mime"}` → `{"transfer_id","chunk"}`; `PUT /api/v1/transfers/{id}?offset=n` (raw bytes, bounded); `DELETE /api/v1/transfers/{id}`. Size cap and free-space check on the receiver; files are removed on cancel, expiry, session end and at start-up after a crash.
-- Mirror: `POST /api/v1/mirror` `{"command_id"}` → `{"mirror_id","ice":[]}` then signalling messages `{"type":"mirror_signal","mirror_id","sdp"|"candidate"}` on the events socket (authenticated, same session). `DELETE /api/v1/mirror/{id}`.
+- Mirror: `POST /api/v1/mirror` `{"command_id","audio"?:bool,"profile"?:string}` → `{"mirror_id","ice":[],"audio"?:bool}` (section 10, Mirroring with sound) then signalling messages `{"type":"mirror_signal","mirror_id","sdp"|"candidate"}` on the events socket (authenticated, same session). `DELETE /api/v1/mirror/{id}`. `GET /api/v1/mirror/{id}/stats` (the sender only).
 - History (opt-in on T16): `GET /api/v1/history`, `DELETE /api/v1/history/{id}`, `DELETE /api/v1/history`, `PUT /api/v1/session/private` `{"private":bool}`. History rows hold Media `ref`s only.
 - Devices: `GET /api/v1/players?type=…`, `PUT /api/v1/players/default` `{"type","player"}` (only with `remember_player` consent and the permission to configure).
 
@@ -152,15 +175,34 @@ the owner snapshot on connect and then the same events plus owner-only ones
 `pairing.offer`, `pairing.cancel`, `pairing.decide {pairing_id, allow}`, `guest.open`,
 `guest.extend`, `guest.end`, `request.decide {request_id, decision: "play_now"|"queue"|"decline"}`,
 `match.choose {command_id, candidate}`/`match.cancel`, `queue.*`, `control.*`, `photos.*`,
-`mirror.stop`, `recovery.choose`, `settings.get`, `settings.set {key, value}`,
+`mirror.stop {mirror_id?, restore_focus?: bool}`, `mirror.stats {mirror_id}`,
+`commands.show {command_id}`, `recovery.choose`, `settings.get`, `settings.set {key, value}`,
 `devices.list`, `devices.set_permission`, `devices.revoke`, `connections.list`,
-`connections.test {id}`, `connections.configure`, `connections.disconnect`, `players.list`,
+`connections.test {connection}`, `connections.configure {connection, values}`,
+`connections.import {connection, source}`, `connections.disconnect {connection}`, `players.list`,
 `players.set_default`, `players.reset`, `history.*`, `tv.rename`.
+
+An entry of `connections.list` has `fields.fields[]` to fill in. Since 2026-12-23 a field may have
+`choices [{"id","name"}]` (Music Assistant's speakers, after a successful test), and `values` may hold
+only the ones to change.
+
+`connections.test`, `.configure`, `.import` and `.disconnect` answer `{"id","name","state","detail"}`
+(`connection_status`). `configure` and `import` try the new settings first and keep them only when the
+service accepts them; else `state` is `error`, `detail` says why, and what was there goes on. Values that
+are not given stay; for Music Assistant that includes the speaker, unless the server does not have it: then
+the TV's own is used and `detail` says so. `connections.import {"connection":"music_assistant",
+"source":"couchside"}` uses the address and token Couchside has on this TV. When Couchside is not signed
+in, or its sign-in cannot be read, the answer is `ok: false`, `unavailable`, with a `message` to show as it
+is; another connection or source is `invalid_request`. The token is in no answer, event or log. These
+commands exist on this socket only, never in the HTTP API. For `airplay` they change the TV's settings
+(section 14).
 
 `surface` events tell the TV app which decision surface to raise over another app
 (`incoming_cast` T05, `pairing_request` T17, `match` T08, `recovery` T20, `mirror` T12). The
 receiver starts the TV app with a fixed command when none is connected, and restores the
-previous app's focus through the bridge when the surface closes.
+previous app's focus through the bridge when the surface closes. `mirror.stop` with
+`restore_focus: false` (the person pressed Home) ends the mirror without bringing that app back;
+the default is true.
 
 Settings keys (per TV): `tv.name`, `cec.wake_and_switch` (false), `guest.decision`
 (`ask`|`queue_only`|`block`), `history.enabled` (false), `artwork.colors` (`artwork`|`theme`),
@@ -214,8 +256,39 @@ fixture in `fixtures/responses/` (`{"_comment","_schema","value"}`; `value` vali
   `mirror` block (`connecting` → `live` → gone). When the TV ends a mirror that never showed a
   picture it first sends `{"type":"mirror_signal","mirror_id","problem":{"code","message"}}`
   (`timeout` with what was missing: no offer, no network route, no secure link or no picture;
-  `unsupported_media` for an unusable offer), so the phone can show the reason. Without WebRTC support on the TV,
-  `POST /api/v1/mirror` answers `503 unavailable` with a plain message.
+  `unsupported_media` for an unusable offer), so the phone can show the reason. Without WebRTC
+  support or a video player on the TV, `POST /api/v1/mirror` answers `503 unavailable` with a plain
+  message. A `problem` can also end a mirror that was live: `internal` when the TV's window failed
+  twice.
+- **Mirroring with sound, and its numbers** (added 2026-12-23). `/info`'s `capabilities.mirror`
+  `{audio, video_codecs[], stats}` says what this TV can do; `null`, or no `capabilities`, means an
+  older receiver or a TV that cannot mirror. **Only then** may a phone send `audio` and `profile` in
+  `POST /api/v1/mirror`: older receivers refuse unknown keys. `audio: true` asks for the phone's sound
+  and the answer's `audio` says whether this session will play it; only then does the offer carry one
+  send-only Opus section. A sound section nobody asked for, or that cannot be played, is answered
+  `inactive`; the picture is mirrored all the same. `profile` (at most 32 characters) is for the TV's
+  log; any value is accepted. Of the offered video codecs the answer keeps those the TV decodes, in the
+  phone's order (VP8, H.264 constrained baseline and baseline with packetization mode 1).
+  The `mirror` block's `width` and `height` are the picture on the screen now; `audio` is `off` (not
+  asked for, or nothing heard yet), `playing`, or `unavailable` (asked for, but the offer had no
+  sound after all, or the TV has no output now; it keeps trying). Silence is sound: a phone that
+  mutes itself sends silence and the state stays `playing`. `GET /api/v1/mirror/{mirror_id}/stats`
+  for the sender, and `mirror.stats {mirror_id}` on the UI socket, answer [`mirror_stats`]; `404`
+  also from a receiver without them. A value that was not measured is `null`. `longest_stall` is the
+  longest time a picture that had started to arrive was waited for, so a still screen is not a
+  stall; `dropped` counts decoded pictures replaced by a newer one; `pending` is how many wait now
+  (one, or two while the next arrives); `audio.drift` is how far the sound is behind the picture
+  (negative: ahead).
+  `stalled` in the `mirror` block is true while nothing at all has come from the phone for 3 seconds (not
+  while its screen stands still: a phone that is there is always heard); after 10 the session ends.
+  `silent` in the stats is that time in seconds.
+  `window` in the `mirror` block counts the picture windows that have shown a picture: 0 before the
+  first, 1 with it, and one more each time the TV had to replace the window. A new window takes the
+  keyboard when it appears, so the TV app takes it back whenever the number grows.
+  An AirPlay session (`kind: "airplay"`) has none of `audio`, `stalled` and `window`, its size is null and
+  its `mirror.stats` answers `unavailable`: UxPlay draws the picture and says nothing about it.
+  Fixtures `responses/mirror-started.json`, `mirror-stats.json`, `mirror-stats-connecting.json`,
+  `requests/mirror-start.json`, `requests/mirror-start-sound.json`.
 - **History for phones.** Device snapshots never carry `history`; phones read
   `GET /api/v1/history` (only their own rows; the `history` permission is required). The `history`
   event `{"changed":true}` goes to the TV only. Fixture `snapshot-device.json` is a phone's view.

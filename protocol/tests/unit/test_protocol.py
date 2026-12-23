@@ -38,6 +38,7 @@ GOOD_REFS = [
     ("stream", {"url": "https://media.example/x.m3u8", "format": "hls"}),
     ("webpage", {"url": "https://films.example/watch/x"}),
     ("mirror", {"mirror_id": "m-1"}),
+    ("music_search", {"query": "June Vale Violet Hour"}),
 ]
 
 BAD_REFS = [
@@ -62,6 +63,8 @@ BAD_REFS = [
     ("stream", {"url": "https://media.example/x", "format": "exe"}),
     ("webpage", {"url": "https://user:pw@example.org/"}),
     ("mirror", {}),
+    ("music_search", {}),
+    ("music_search", {"query": "June Vale", "uri": "ytmusic://track/abc"}),
 ]
 
 
@@ -224,6 +227,7 @@ REQUESTS_OK = {
     "session_private": {"private": True},
     "players_default": {"type": "youtube_video", "player": "vacuumtube"},
     "ui_command": {"id": 1, "command": "pairing.offer"},
+    "mirror_stop": {"id": 1, "command": "mirror.stop", "mirror_id": "m-1", "restore_focus": False},
 }
 
 REQUESTS_BAD = {
@@ -265,7 +269,13 @@ REQUESTS_BAD = {
         {"item_id": "i", "before": None, "base_revision": 1.5},
     ],
     "transfer_create": [{"name": "x", "size": 0}, {"name": "x", "size": 1, "mime": "not a mime"}],
+    "mirror_start": [
+        {"command_id": "0123456789abcdef", "audio": "yes"},
+        {"command_id": "0123456789abcdef", "profile": "x" * 33},
+        {"command_id": "0123456789abcdef", "video": True},
+    ],
     "ui_command": [{"command": "x"}, {"id": 1, "command": "rm -rf"}],
+    "mirror_stop": [{"restore_focus": "no"}, {"mirror_id": 7}],
 }
 
 
@@ -355,6 +365,53 @@ def test_immich_album_partial_selection():
         validate_ref("immich_album", {"album_id": "al-1", "asset_ids": ["a-1"], "live": True})
     with pytest.raises(MediaError):
         validate_ref("immich_album", {"album_id": "al-1", "asset_ids": []})
+
+
+def fixture(name):
+    document = json.loads((fixtures.fixture_dir() / f"{name}.json").read_text())
+    schemas.validate(document["_schema"], document["value"])
+    return document["value"]
+
+
+def test_request_fixtures_validate():
+    names = {path.stem for path in (fixtures.fixture_dir() / "requests").glob("*.json")}
+    assert names == {"mirror-start", "mirror-start-sound"}
+    assert set(fixture("requests/mirror-start")) == {"command_id"}  # all an older receiver takes
+    sound = fixture("requests/mirror-start-sound")
+    assert sound["audio"] is True
+    schemas.validate("mirror_start", {**sound, "profile": "a profile of a later phone"})
+
+
+def test_capabilities_say_what_this_receiver_can_do():
+    info = fixture("responses/info")
+    assert info["capabilities"]["command_progress"] and info["capabilities"]["player_availability"]
+    assert info["capabilities"]["mirror"]["audio"] is True
+    older = {key: value for key, value in info.items() if key != "capabilities"}
+    schemas.validate("info", older)
+    schemas.validate("info", {**older, "capabilities": {"mirror": None, "later": {"x": 1}}})
+    with pytest.raises(schemas.SchemaError):
+        schemas.validate("info", {**older, "capabilities": {"mirror": {"audio": True}}})
+
+
+def test_mirror_stats_may_be_mostly_null_but_never_partly_missing():
+    before = fixture("responses/mirror-stats-connecting")
+    assert before["silent"] is None and before["video"]["width"] is None
+    measured = ("received_fps", "decoded_fps", "presented_fps", "bitrate", "dropped", "pending")
+    video = {**before["video"], **dict.fromkeys((*measured, "longest_stall"))}
+    schemas.validate("mirror_stats", {**before, "video": video})
+    del video["bitrate"]
+    with pytest.raises(schemas.SchemaError):
+        schemas.validate("mirror_stats", {**before, "video": video})
+
+
+def test_mirror_block_of_older_and_newer_receivers():
+    snapshot = fixtures.load_fixture("mirror")
+    assert snapshot["mirror"]["audio"] in C.MIRROR_AUDIO and snapshot["mirror"]["stalled"] is False
+    for key in ("audio", "stalled"):
+        del snapshot["mirror"][key]
+    schemas.validate("snapshot", snapshot)
+    with pytest.raises(schemas.SchemaError):
+        schemas.validate("snapshot", {**snapshot, "mirror": {**snapshot["mirror"], "audio": "muted"}})
 
 
 def test_response_fixtures_validate():

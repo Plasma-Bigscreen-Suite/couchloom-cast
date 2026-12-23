@@ -19,6 +19,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from couchloom_protocol.media import media_key
 from couchloom_protocol.ports import (
+    Availability,
     Candidate,
     ControlResult,
     Media,
@@ -68,7 +69,14 @@ class FakePlayer:
     verified: bool = True
     installed: bool = True
     reachable: bool = True
+    availability: Availability | None = None  # None: from installed and reachable
+    per_type: dict[str, Availability] = field(default_factory=dict)
     ready_only: bool = False  # Stremio: shows details, playback needs a person
+    accept_only: bool = False  # accepts an open and says nothing about playback
+    shown: str | None = None
+    show_next: bool = False  # Couchside: the music plays first, then its screen is opened
+    show_problem: Problem | None = None
+    shows: int = 0
     open_delay: float = 0.0
     volume: Volume = field(default_factory=lambda: Volume("absolute", 0.36, False, "Living Room TV"))
     fail_next: Problem | None = None
@@ -91,6 +99,8 @@ class FakePlayer:
             tuple(self.media_types),
             verified_playback=self.verified,
             note=None if self.installed else f"{self.name} is not installed",
+            availability=self.availability,
+            per_type=dict(self.per_type),
         )
 
     def _notify(self) -> None:
@@ -137,13 +147,22 @@ class FakePlayer:
             if self.uncertain_acted:
                 self._show(request, key, notify=False)
         else:
-            self._show(request, key)
-            result = OpenResult(ok=True, status="ready" if self.ready_only else "playing", item_key=key)
+            searching = request.media.type == "music_search"
+            if not self.accept_only:
+                self._show(request, key)
+            status = "opening" if self.accept_only else "ready" if self.ready_only or searching else "playing"
+            result = OpenResult(
+                ok=True,
+                status=status,
+                item_key=key,
+                shown="search" if searching else self.shown,
+                show_next=self.show_next and not searching,
+            )
         self.results[request.command_id] = result
         return result
 
     def _show(self, request: OpenRequest, key: str, notify: bool = True) -> None:
-        status = "ready" if self.ready_only else "playing"
+        status = "ready" if self.ready_only or request.media.type == "music_search" else "playing"
         self.current = PlaybackState(
             status=status,
             item_key=key,
@@ -206,6 +225,14 @@ class FakePlayer:
         return None
 
 
+class FakeCouchside(FakePlayer):
+    """Has a screen of its own to open once the music plays (``AppScreen``)."""
+
+    async def show(self) -> ControlResult:
+        self.shows += 1
+        return ControlResult(self.show_problem is None, self.show_problem)
+
+
 def _sign_in_rule(request: OpenRequest) -> Problem | None:
     if request.media.type == "webpage" and "/watch/" in str(request.media.ref.get("url", "")):
         return Problem("sign_in_required", "This page needs a sign-in", ("find_in_stremio", "mirror"))
@@ -218,12 +245,13 @@ def default_players() -> list[FakePlayer]:
     return [
         FakePlayer("vacuumtube", "VacuumTube", ("youtube_video", "youtube_playlist", "youtube_live")),
         FakePlayer("stremio", "Stremio TV", ("movie", "series", "episode"), capabilities=(), ready_only=True),
-        FakePlayer(
+        FakeCouchside(
             "couchside",
             "Couchside",
-            ("music_track", "music_album", "music_playlist"),
+            ("music_track", "music_album", "music_playlist", "music_search"),
             capabilities=("play", "pause", "seek", "stop", "next", "previous", "shuffle", "repeat"),
             volume=Volume("absolute", 0.42, False, "Living Room speaker"),
+            show_next=True,
         ),
         FakePlayer("direct", "Video player", ("file", "stream", "webpage"), fail_rule=_sign_in_rule),
         FakePlayer(
@@ -558,20 +586,60 @@ class FakeMirrorReceiver:
         self.senders: dict[str, Callable[[dict], Awaitable[None]]] = {}
         self.listeners: list[Callable[[Any], None]] = []
         self.fail_next = False
+        self.sound = True  # whether this TV can play the phone's sound
+        self.asked: list[tuple[bool, str | None]] = []  # (audio, profile) of every start
+
+    def capabilities(self) -> dict[str, Any]:
+        return {"audio": self.sound, "video_codecs": ["VP8", "H264"], "stats": True}
+
+    async def stats(self, mirror_id: str) -> dict[str, Any] | None:
+        if mirror_id not in self.senders:
+            return None
+        video: dict[str, Any] = dict.fromkeys(
+            ("codec", "width", "height", "received_fps", "decoded_fps", "presented_fps", "bitrate",
+             "packets_lost", "jitter", "longest_stall")
+        )  # fmt: skip
+        video |= {"decoder": "software", "dropped": 0, "pending": 0}
+        video["renderer"] = {"backpressure": False, "restarts": 0}
+        sound = {"state": "off", "codec": None, "drift": None}
+        return {"connection": "connected", "since": 1.0, "silent": 0.1, "video": video, "audio": sound}
 
     def subscribe(self, listener: Callable[[Any], None]) -> Callable[[], None]:
         self.listeners.append(listener)
         return lambda: self.listeners.remove(listener) if listener in self.listeners else None
 
     def publish(
-        self, mirror_id: str, state: str, width: int | None = None, height: int | None = None
+        self,
+        mirror_id: str,
+        state: str,
+        width: int | None = None,
+        height: int | None = None,
+        audio: str = "off",
+        stalled: bool = False,
+        window: int = 1,
     ) -> None:
         """Report a state through ``subscribe`` (the other path is ``send_signal({"state": ...})``)."""
-        snapshot = SimpleNamespace(mirror_id=mirror_id, state=state, width=width, height=height)
+        snapshot = SimpleNamespace(
+            mirror_id=mirror_id,
+            state=state,
+            width=width,
+            height=height,
+            audio=audio,
+            stalled=stalled,
+            window=window,
+        )
         for listener in list(self.listeners):
             listener(snapshot)
 
-    async def start(self, mirror_id: str, send_signal: Callable[[dict], Awaitable[None]]) -> ControlResult:
+    async def start(
+        self,
+        mirror_id: str,
+        send_signal: Callable[[dict], Awaitable[None]],
+        *,
+        audio: bool = False,
+        profile: str | None = None,
+    ) -> ControlResult:
+        self.asked.append((audio, profile))
         if self.fail_next:
             self.fail_next = False
             return ControlResult(False, Problem("unsupported", "Mirroring could not start"))
@@ -597,6 +665,14 @@ class FakeConnection:
     def __init__(self, cid: str, name: str, state: str = "not_configured"):
         self.id, self.name, self.state = cid, name, state
         self.configured: list[Mapping[str, str]] = []
+        self.sign_in: ServiceStatus | Problem | None = None  # what ``import_from`` answers, when not success
+
+    async def import_from(self, source: str) -> ServiceStatus | Problem:
+        if self.id != "music_assistant" or source != "couchside":
+            return Problem("invalid_request", "There is no sign-in to use from there")
+        if self.sign_in is None:
+            self.state = "connected"
+        return self.sign_in or await self.status()
 
     async def status(self) -> ServiceStatus:
         return ServiceStatus(self.id, self.name, self.state)

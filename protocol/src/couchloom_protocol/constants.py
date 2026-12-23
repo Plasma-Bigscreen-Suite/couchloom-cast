@@ -2,7 +2,17 @@
 
 from __future__ import annotations
 
-from .ports import CAPABILITIES, MEDIA_TYPES, PROBLEM_CODES, STATUSES, TERMINAL_STATUSES, VOLUME_MODES
+from .ports import (
+    AVAILABILITIES,
+    CAPABILITIES,
+    MEDIA_TYPES,
+    PHASES,
+    PROBLEM_CODES,
+    SHOWN,
+    STATUSES,
+    TERMINAL_STATUSES,
+    VOLUME_MODES,
+)
 
 PROTOCOL = 1
 
@@ -13,6 +23,7 @@ __all__ = [
     "AIRPLAY_KINDS",
     "AIRPLAY_PASSWORD_PATTERN",
     "AIRPLAY_REASONS",
+    "AVAILABILITIES",
     "BROWSER_REASONS",
     "BROWSER_STATES",
     "BROWSER_STEPS",
@@ -29,9 +40,11 @@ __all__ = [
     "EVENTS",
     "INTERRUPT_RULES",
     "MEDIA_TYPES",
+    "MIRROR_AUDIO",
     "MIRROR_STATES",
     "PAIRING_STATES",
     "PERMISSIONS",
+    "PHASES",
     "PHOTO_ACTIONS",
     "PLATFORMS",
     "PROBLEM_CODES",
@@ -47,6 +60,7 @@ __all__ = [
     "SESSION_COOKIE",
     "SETTINGS_CHOICES",
     "SETTINGS_DEFAULTS",
+    "SHOWN",
     "STATUSES",
     "SURFACES",
     "TERMINAL_STATUSES",
@@ -130,6 +144,7 @@ PAIRING_STATES = ("pending", "approved", "declined", "expired", "canceled")
 QUEUE_PAUSED_REASONS = ("awaiting_person", "player_unavailable", "stopped")
 TRANSFER_STATES = ("receiving", "validating", "ready", "failed", "canceled")
 MIRROR_STATES = ("connecting", "live")
+MIRROR_AUDIO = ("off", "playing", "unavailable")  # added 2026-12-23
 RECOVERY_ALTERNATIVES = ("find_in_stremio", "mirror", "choose_player", "retry", "close")
 
 CONTROL_ACTIONS = (

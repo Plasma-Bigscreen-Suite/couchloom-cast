@@ -270,3 +270,14 @@ async def test_launcher_passes_the_surface_kind(tmp_path):
             break
         await asyncio.sleep(0.05)
     assert out.read_text() == "--surface pairing_request"
+
+
+async def test_home_ends_a_mirror_without_bringing_the_app_back(rx, ui, coordinator):
+    alex = await watching(rx)
+    for extra, restored in (({}, True), ({"restore_focus": True}, True), ({"restore_focus": False}, False)):
+        await rx.mirror_start(alex, {"command_id": uuid.uuid4().hex})
+        await settle(rx)
+        assert (await ui.call("mirror.stop", restore_focus="no"))["ok"] is False and rx.mirror
+        await ui.ok("mirror.stop", **extra)
+        await settle(rx)
+        assert coordinator.calls[-1][:2] == ("closed", "mirror") and coordinator.calls[-1][3] is restored

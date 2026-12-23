@@ -22,6 +22,7 @@ from couchloom_receiver.config import Settings
 from couchloom_receiver.util import ApiError
 
 from ..conftest import COAST, YT, cast, fakes_of, guest, make_receiver, pair, settle, trust
+from .test_local_extras import FakeCoordinator
 
 PNG = b"\x89PNG\r\n\x1a\n-cover"
 
@@ -312,6 +313,30 @@ async def test_any_paired_phone_stops_it(tv):
     await tv.queue_skip(trust(tv, alex, interrupt="play_now"))
     await settle(tv)
     assert tv.now is None and air(tv).ended == 3
+
+
+async def test_home_leaves_the_app_before_where_it_is(tv):
+    """`restore_focus: false` from the TV app means the same for an iPhone as for a phone."""
+    coordinator = FakeCoordinator()
+    tv.registry.set_surface_coordinator(coordinator)
+    for n, restore in enumerate((True, False)):
+        air(tv).say(session=screen(session_id=f"a-{n}"))
+        await settle(tv)
+        # a mirror like any other for the bridge, the focus and the screen saver
+        assert coordinator.calls[-1][:2] == ("opening", "mirror")
+        await tv.mirror_stop(tv.owner(), f"a-{n}", restore_focus=restore)
+        await settle(tv)
+        assert coordinator.calls[-1][:2] == ("closed", "mirror") and coordinator.calls[-1][3] is restore
+        assert tv.mirror is None and air(tv).ended == n + 1
+
+
+async def test_nothing_is_claimed_about_an_airplay_picture(tv):
+    air(tv).say(session=screen())
+    mirror = shot(tv)["mirror"]
+    assert mirror["width"] is None and not {"audio", "stalled", "window"} & set(mirror)
+    with pytest.raises(ApiError) as error:
+        await tv.mirror_stats(tv.owner(), "a-1")
+    assert error.value.code == "unavailable"
 
 
 async def test_news_of_a_stopped_session_is_ignored(tv):

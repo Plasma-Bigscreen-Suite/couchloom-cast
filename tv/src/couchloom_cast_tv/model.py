@@ -62,6 +62,7 @@ COMMANDS = {
     "photos.control",
     "mirror.stop",
     "airplay.close_pin",
+    "mirror.stats",  # asked for only while the connection details are on screen
     "recovery.choose",
     "settings.get",
     "settings.set",
@@ -72,6 +73,9 @@ COMMANDS = {
     "connections.test",
     "connections.configure",
     "connections.disconnect",
+    "connections.import",  # Couchside's Music Assistant sign-in, read by the receiver itself
+    "commands.get",
+    "commands.show",
     "players.list",
     "players.set_default",
     "players.reset",
@@ -98,6 +102,8 @@ class CastModel(QObject):
     playbackChanged = Signal()
     clockChanged = Signal()
     artChanged = Signal()
+    mirrorStatsChanged = Signal()
+    commandDetailChanged = Signal()
     commandFinished = Signal(str, str, bool, "QVariant", "QVariant")  # id, command, ok, result, error
     notice = Signal(str, str)  # text, icon name
 
@@ -125,6 +131,10 @@ class CastModel(QObject):
         self._pending: dict[str, str] = {}
         self._position_ms = 0.0
         self._said_hello = False
+        self._mirror_stats: dict[str, Any] = {}
+        self._mirror_stats_for = ""
+        self._command_detail: dict[str, Any] = {}
+        self._command_detail_for = ""
         self._art_unsupported = False
         self.launched: list[str] = []  # fixture mode: apps that would have been started
         backend.message.connect(self._on_message)
@@ -226,6 +236,7 @@ class CastModel(QObject):
     def _on_state(self, state: str) -> None:
         if state != "online":
             self._said_hello = False
+            self._pending = {k: c for k, c in self._pending.items() if c != "mirror.stats"}
         if state != self._connection:
             self._connection = state
             self.connectionChanged.emit()
@@ -240,6 +251,8 @@ class CastModel(QObject):
             if not self._said_hello:
                 # Tells the receiver the TV app is up, so it does not start another for a surface.
                 self._said_hello = bool(self._send("hello", {"client": "tv"}, quiet=True))
+            if self._command_detail_for:
+                self.followCommand(self._command_detail_for)  # it may have changed in the meantime
         elif kind == "event":
             if not self._snapshot:
                 return
@@ -254,6 +267,8 @@ class CastModel(QObject):
                 return
             if message.get("event") == "history":
                 self._send("history.list", {}, quiet=True)
+            elif message.get("event") == "command":
+                self._set_command_detail(message.get("data"))
         elif "id" in message and "ok" in message:
             command = self._pending.pop(str(message.get("id")), "")
             ok = bool(message.get("ok"))
@@ -266,6 +281,14 @@ class CastModel(QObject):
                     self._set_snapshot({**self._snapshot, "history": result["items"]})
                 return
             if command == "hello":
+                return
+            if command == "commands.get":
+                self._set_command_detail(message.get("result") if ok else None)
+                return
+            if command == "mirror.stats":
+                # An older receiver doesn't know the command: then nothing is measured.
+                result = message.get("result")
+                self._set_mirror_stats(result if ok and isinstance(result, dict) else {})
                 return
             error = message.get("error") if not ok else None
             if not ok:
@@ -396,6 +419,55 @@ class CastModel(QObject):
             retry()
         else:
             self._backend.resync()
+
+    # -- mirroring ---------------------------------------------------------------------------
+
+    @Property("QVariantMap", notify=mirrorStatsChanged)
+    def mirrorStats(self) -> dict:
+        """The latest `mirror.stats` answer; empty until one came, a value None when not measured."""
+        return self._mirror_stats
+
+    @Slot(str)
+    def requestMirrorStats(self, mirror_id: str) -> None:
+        """Ask how a mirroring session runs. One question at a time, and never a message about it."""
+        if mirror_id != self._mirror_stats_for:
+            self._mirror_stats_for = mirror_id
+            self._set_mirror_stats({})
+        if not self.pending("mirror.stats"):
+            self._send("mirror.stats", {"mirror_id": mirror_id}, quiet=True)
+
+    def _set_mirror_stats(self, stats: dict) -> None:
+        if stats != self._mirror_stats:
+            self._mirror_stats = stats
+            self.mirrorStatsChanged.emit()
+
+    # -- how a cast went ---------------------------------------------------------------------
+
+    @Property("QVariantMap", notify=commandDetailChanged)
+    def commandDetail(self) -> dict:
+        """The receiver's `detail` for the followed cast; empty until it said something."""
+        return self._command_detail
+
+    @Slot(str)
+    def followCommand(self, command_id: str) -> None:
+        """Keep `commandDetail` for this cast ("" for none). Its events carry it; the start is asked."""
+        if command_id != self._command_detail_for:
+            self._command_detail_for = command_id
+            self._command_detail = {}
+            self.commandDetailChanged.emit()
+        if command_id:
+            self._send("commands.get", {"command_id": command_id}, quiet=True)
+
+    def _set_command_detail(self, command: Any) -> None:
+        if isinstance(command, dict) and command.get("command_id") == self._command_detail_for:
+            self._command_detail = command.get("detail") or {}
+            self.commandDetailChanged.emit()
+
+    @Property(str, constant=True)
+    def connectCommand(self) -> str:
+        """What to type in a terminal on this TV to set up a service (adapters, tools/connect.py)."""
+        app = flatpak_id()
+        return f"flatpak run --command=couchloom-cast-connect {app}" if app else "couchloom-cast-connect"
 
     # -- artwork and codes -------------------------------------------------------------------
 

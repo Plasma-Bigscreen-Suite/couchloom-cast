@@ -32,7 +32,7 @@ Fixtures named without a folder are looked up in `tests/fixtures/` first, then i
 | T09 | Immich gallery | `PhotosPage.qml` | `photos` | D-pad walk |
 | T10 | Slideshow | `SlideshowPage.qml` | `photos` | reduced motion |
 | T11 | Slideshow options | `SlideshowOptions.qml` | `photos` | Back closes the drawer, focus returns to Options |
-| T12 | Screen mirror | `MirrorView.qml` | `mirror-frame` (`mirror` in tests; `airplay-mirror` for an iPhone) | Back asks first, Stop sends `mirror.stop`; AirPlay: the panel goes away and any key brings it back |
+| T12 | Screen mirror | `MirrorView.qml`, `MirrorDetails.qml` | `mirror-frame` (also `mirror-landscape`, `mirror-connecting`, `airplay-mirror`) | `test_mirror.py`: nothing over the picture, OK, D-pad, Back and volume with the controls shown and hidden, sound and details, rotation, a lost phone or receiver; real receiver test |
 | T13 | Connections | `ConnectionsPane.qml` | `household-owner` + `responses.json` (also `airplay-ready`, `airplay-problem`) | D-pad walk; real receiver list shapes; who can use AirPlay, its password, the question while a phone uses it, every reason it does not work; since when it runs, its restarts and version |
 | T14 | Default players | `PlayersPane.qml` | `household-owner` + `responses.json` | D-pad walk; real receiver list shapes |
 | T15 | Phone permissions | `PermissionsPane.qml` | `household-owner` | D-pad walk |
@@ -86,10 +86,17 @@ States with a way forward:
 - **T11 header.** `ContextDrawerHeader` shows a large centred icon and title.
 - **Switches.** The `SwitchIndicator` is a little smaller than in the reference.
 - **T09.** Location lines come from the fixture data.
-- **T12.** The phone picture is a still from the fixture (`_mirror_frame`). On the TV it is the
-  mirror player's own window, so the stand-in has no live phone interface.
-- **T13.** The rows show the receiver's `detail` text. Set-up and changes happen on a phone (they
-  need typing); the TV says where to do them.
+- **T12.** The reference frames the phone between a title and a Stop button on a teal backdrop. The
+  app shows the phone's screen on the whole TV instead: as large as fits, black around it, and
+  nothing else once the controls have gone. The controls are T05's card. The picture in the
+  renders is a still from the fixture (`_mirror_frame`); on the TV it is the mirror player's own
+  window.
+- **T13.** The rows show the receiver's `detail` text. A menu has what is true for its
+  service, and nothing is typed on the TV: Music Assistant connects with Couchside's sign-in on
+  this TV (`connections.import`; the receiver reads it, the token never reaches the TV app) and its
+  speaker is picked from the ones Music Assistant knows, first this TV's own; Home Assistant is
+  shared or not; Immich shows the terminal command that asks for its address and API key. A row
+  says "Checking…" until the receiver has tried the settings; settings that don't work are not kept.
 - **T14.** The receiver lists players by media type. The rows group those types (YouTube, Movies
   and series, Music, Photos and albums, Direct streams, Web pages) and a choice is set for each
   type in its group. "Web pages" is a sixth row, below the five in the reference (the list
@@ -107,13 +114,68 @@ States with a way forward:
   characters (the certificate); its code has the whole text.
 - **T18.** The background tone and the accent come from the album art (Kirigami `ImageColors`).
   They are not the reference's hand-picked colours. The accent turns to mint when it would fall
-  below 4.5:1 contrast. "Open Couchside" appears only when Couchside is installed.
+  below 4.5:1 contrast. "Open Couchside" appears only when Couchside is installed. When the
+  music plays but Couchside's screen did not open (`partial` in the cast's detail), the line at the
+  top says so and Open Couchside has the receiver open the screen again (`commands.show`).
 - **T22 (and Recent casts on T02).** OK on a history entry offers Play again, Add to queue,
   Remove and Close (`history.replay`, `history.delete`). OK on a Recent casts card plays it again.
 - **Artwork from a real receiver** comes over the local socket (`art.get`). Fixture renders read
   the sample pictures directly.
 - **Glow.** The soft teal light from the top right is a still radial gradient (no motion), and it
   is not drawn when a high-contrast theme is active.
+
+## Mirroring and the remote
+
+A mirrored phone is a session, not a question, so T12 holds the screen and every key from its
+`surface` event until the snapshot's `mirror` goes.
+
+| Key | Controls hidden | Controls shown |
+|---|---|---|
+| OK | shows them | the focused control; focus starts on Hide controls, so OK twice does nothing |
+| D-pad | nothing (the key is used up) | moves between the controls |
+| Back | "Stop mirroring?", focus on Keep | closes the connection details, else the same question |
+| Home | the home screen, and mirroring ends | the same |
+| Volume, mute, power | as always | as always |
+
+- **Controls** come up with the first picture and go after 3 seconds without a key, except while the
+  details or the question is open. They name the phone, say whether its sound plays here
+  (`mirror.audio`) and offer Hide controls, Connection details and Stop mirroring. Hiding them moves
+  no focus out of the surface.
+- **A phone that vanishes** leaves its last picture until the receiver gives the connection up. The
+  keys above work all that time. When the receiver says so (`mirror.stalled`: nothing for 3 seconds;
+  it ends the session after 10), the controls come up with "The phone has stopped sending its
+  screen" and stay until OK.
+- **Connection details** ask the receiver (`mirror.stats`) once a second while they are open. What
+  is not measured, or an older receiver that knows no such command, reads "Not available".
+- **Windows on Wayland**, from the top: the overlay (`SurfaceWindowLayer`, clear, keyboard
+  exclusive), the mirror player's window, `MirrorTask`, and a black curtain on the bottom layer over
+  the home screen. The overlay never depends on the picture's size. The player fits the picture.
+  Fill and zoom are not offered: they would need the player to crop.
+- **Keyboard.** KWin activates every window that opens, also under an exclusive overlay, so the
+  player's window would get the D-pad. `MirrorGuard` takes the keyboard back within a fifth of a
+  second, for 5 seconds after the session starts or its state or picture size changes, and whenever
+  another window of this app has it. A changed count of the player's windows (`mirror.window`) is
+  such a moment too. A receiver that doesn't send the count is asked (`mirror.stats`) when the
+  keyboard goes at any other moment, and only a replaced window makes it take the keyboard back. A
+  Glance panel, the home overlay or the power menu that the person opens later keeps it until it
+  closes.
+- **Home** minimizes every application window, which an overlay is not. `MirrorTask`, a clear
+  application window, goes with the others and so tells the app: it sends `mirror.stop` with
+  `restore_focus: false` and lets go.
+- **Never locked.** The surface goes when `mirror` goes (the phone stops or is lost), at once on
+  Stop (also when the receiver doesn't answer: the stop is sent again on reconnection), and when the
+  receiver has been away for 3 seconds. If the player dies the screen is black, and Back works.
+- **Decisions** (T05, T17, T08, T20) show over mirroring, which is back when they are answered.
+- **AirPlay** (`mirror.kind` is `airplay`) is the same session with the same keys. UxPlay draws the
+  picture and fits it, so its size is not known and the picture counts as shown from the start. The
+  controls say "AirPlay screen mirroring" or "AirPlay video" (then the button is "Stop video"), and
+  Connection details are not offered: nothing is measured.
+- **Screen saver and Ambient** are held off by the player's window, which keeps the TV from counting
+  as idle while it is there, also under the overlay. This app holds nothing of its own.
+
+Offscreen tests cannot see what a compositor does with these windows. After changing them, check
+in a nested `kwin_wayland --virtual` with Plasma's Bigscreen shell which window gets the keys while
+a player window opens, closes and opens again, and after Home and Meta.
 
 ## When a decision surface closes
 

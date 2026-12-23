@@ -6,21 +6,86 @@
    "name": "Immich",
    "state": "connected",
    "detail": "Photos and videos · Display only",
-   "fields": {}
+   "fields": {
+    "id": "immich",
+    "name": "Immich",
+    "fields": [
+     {
+      "key": "url",
+      "label": "Server address",
+      "secret": false,
+      "value": "http://immich.home.example:2283"
+     },
+     {
+      "key": "api_key",
+      "label": "API key",
+      "secret": true,
+      "set": true
+     }
+    ]
+   }
   },
   {
    "id": "music_assistant",
    "name": "Music Assistant",
    "state": "connected",
    "detail": "Living Room TV · Couchside",
-   "fields": {}
+   "fields": {
+    "id": "music_assistant",
+    "name": "Music Assistant",
+    "fields": [
+     {
+      "key": "url",
+      "label": "Server address",
+      "secret": false,
+      "value": "http://ma.home.example:8095"
+     },
+     {
+      "key": "token",
+      "label": "Long-lived token",
+      "secret": true,
+      "set": true
+     },
+     {
+      "key": "player_id",
+      "label": "This room's speaker",
+      "secret": false,
+      "value": "living-room-tv",
+      "choices": [
+       {
+        "id": "living-room-tv",
+        "name": "Living Room TV"
+       },
+       {
+        "id": "kitchen",
+        "name": "Kitchen"
+       },
+       {
+        "id": "bedroom",
+        "name": "Bedroom"
+       }
+      ]
+     }
+    ]
+   }
   },
   {
    "id": "home_assistant",
    "name": "Home Assistant",
    "state": "connected",
    "detail": "Couchloom Bridge",
-   "fields": {}
+   "fields": {
+    "id": "home_assistant",
+    "name": "Home Assistant",
+    "fields": [
+     {
+      "key": "enabled",
+      "type": "bool",
+      "label": "Share with Home Assistant",
+      "value": true
+     }
+    ]
+   }
   },
   {
    "id": "airplay",
@@ -68,7 +133,8 @@
     "media_types": [
      "music_track",
      "music_album",
-     "music_playlist"
+     "music_playlist",
+     "music_search"
     ],
     "verified": true,
     "note": null,
@@ -131,5 +197,45 @@
  "browser.config": {
   "proxy": "caddy",
   "text": "cast.home.example {\n\t# Not reachable from the internet? Prove the name by DNS:\n\t# tls {\n\t# \tdns <provider> <token>\n\t# }\n\treverse_proxy https://192.168.1.40:8773 {\n\t\theader_up Host {hostport}\n\t\theader_up X-Couchloom-Proxy sample\n\t\ttransport http {\n\t\t\ttls_server_name couchloom-cast.local\n\t\t\ttls_trust_pool inline {\n\t\t\t\ttrust_der MIIBsTCCAVegAwIBAgIUSampleSampleMIIBsTCCAVegAwIBAgIUSampleSampleMIIBsTCCAVegAwIBAgIUSampleSampleMIIBsTCCAVegAwIBAgIUSampleSampleMIIBsTCCAVegAwIBAgIUSampleSampleMIIBsTCCAVegAwIBAgIUSampleSampleMIIBsTCCAVegAwIBAgIUSampleSampleMIIBsTCCAVegAwIBAgIUSampleSampleMIIBsTCCAVegAwIBAgIUSampleSampleMIIBsTCCAVegAwIBAgIUSampleSampleMIIBsTCCAVegAwIBAgIUSampleSampleMIIBsTCCAVegAwIBAgIUSampleSampleMIIBsTCCAVegAwIBAgIUSampleSampleMIIBsTCCAVegAwIBAgIUSampleSampleMIIBsTCCAVegAwIBAgIUSampleSampleMIIBsTCCAVegAwIBAgIUSampleSampleMIIBsTCCAVegAwIBAgIUSampleSampleMIIBsTCCAVegAwIBAgIUSampleSample\n\t\t\t}\n\t\t}\n\t}\n}\n"
+  },
+ "mirror.stats": {
+  "connection": "connected",
+  "since": 754.0,
+  "video": {
+   "codec": "H.264",
+   "decoder": "software",
+   "width": 1080,
+   "height": 2400,
+   "received_fps": 59.6,
+   "decoded_fps": 59.6,
+   "presented_fps": 58.9,
+   "bitrate": 7840000,
+   "packets_lost": 3,
+   "jitter": 0.004,
+   "dropped": 12,
+   "pending": 1,
+   "longest_stall": 0.1,
+   "renderer": {
+    "backpressure": false,
+    "restarts": 0
+   }
+  },
+  "audio": {
+   "state": "playing",
+   "codec": "Opus",
+   "drift": 0.012
+  }
+ },
+ "connections.configure": {
+  "id": "music_assistant",
+  "name": "Music Assistant",
+  "state": "connected",
+  "detail": "Speaker: Kitchen"
+ },
+ "connections.import": {
+  "id": "music_assistant",
+  "name": "Music Assistant",
+  "state": "connected",
+  "detail": "Speaker: Living Room TV"
  }
 }

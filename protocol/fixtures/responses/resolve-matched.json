@@ -25,7 +25,8 @@
       "name": "Stremio TV",
       "verified": true,
       "default": true,
-      "note": null
+      "note": null,
+      "availability": "launchable"
      }
     ],
     "actions": [

@@ -1,0 +1,80 @@
+{
+ "_comment": "POST /api/v1/resolve: a Spotify track Music Assistant cannot play exactly. The first candidate opens a search in Couchside and plays nothing; a substitute found on another service follows as an extra choice. ambiguous is false: the search itself needs no confirmation.",
+ "_schema": "resolved",
+ "value": {
+  "preview_id": "pv-7c3e1a9d5b2f4e8a0c61",
+  "candidates": [
+   {
+    "media": {
+     "type": "music_search",
+     "ref": {
+      "query": "June Vale Violet Hour"
+     },
+     "title": "Violet Hour",
+     "subtitle": "June Vale",
+     "source": "Spotify",
+     "artwork": null,
+     "duration": null,
+     "live": false
+    },
+    "start_time": null,
+    "start_time_source": null,
+    "players": [
+     {
+      "id": "couchside",
+      "name": "Couchside",
+      "verified": true,
+      "default": true,
+      "note": null,
+      "availability": "launchable"
+     }
+    ],
+    "actions": [
+     "play_now",
+     "queue"
+    ],
+    "notes": [
+     "Music Assistant has no Spotify account set up, so it cannot play this link",
+     "Couchside shows a search for it; nothing plays by itself"
+    ]
+   },
+   {
+    "media": {
+     "type": "music_track",
+     "ref": {
+      "uri": "apple_music://track/1440000001",
+      "provider": "apple_music",
+      "item_id": "1440000001"
+     },
+     "title": "Violet Hour",
+     "subtitle": "June Vale · Afterglow",
+     "source": "Apple Music",
+     "artwork": null,
+     "duration": 227.0,
+     "live": false
+    },
+    "start_time": null,
+    "start_time_source": null,
+    "players": [
+     {
+      "id": "couchside",
+      "name": "Couchside",
+      "verified": true,
+      "default": true,
+      "note": null,
+      "availability": "launchable"
+     }
+    ],
+    "actions": [
+     "play_now",
+     "queue"
+    ],
+    "notes": [
+     "Found on a different service than the link; check it is the right one."
+    ]
+   }
+  ],
+  "ambiguous": false,
+  "problem": null
+ }
+}

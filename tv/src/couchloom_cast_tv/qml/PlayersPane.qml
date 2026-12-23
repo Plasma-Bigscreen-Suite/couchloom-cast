@@ -42,7 +42,7 @@ SettingsPane {
     readonly property var groups: [
         { type: "youtube", label: i18n("YouTube"), types: ["youtube_video", "youtube_playlist", "youtube_live"] },
         { type: "movie", label: i18n("Movies and series"), types: ["movie", "series", "episode"] },
-        { type: "music", label: i18n("Music"), types: ["music_track", "music_album", "music_playlist"] },
+        { type: "music", label: i18n("Music"), types: ["music_track", "music_album", "music_playlist", "music_search"] },
         { type: "photos", label: i18n("Photos and albums"), types: ["immich_assets", "immich_album"] },
         { type: "direct", label: i18n("Direct streams"), types: ["file", "stream"] },
         { type: "web", label: i18n("Web pages"), types: ["webpage"] }

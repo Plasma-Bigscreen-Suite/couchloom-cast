@@ -53,12 +53,17 @@ async def test_shutdown_goes_on_when_guards_and_players_fail(paths, caplog):
 
     fakes.players["direct"].close = close_broken
     fakes.players["browser"].close = close_ok
+    for connection, close in zip(
+        receiver.registry.connections.values(), (close_broken, close_ok), strict=False
+    ):
+        connection.close = close
     await receiver.start()
     with caplog.at_level(logging.WARNING, logger="couchloom_receiver.core"):
         await receiver.stop()
-    assert receiver.state == "stopped" and closed == ["browser"]
+    assert receiver.state == "stopped" and closed == ["browser", "browser"]
     assert "Ending surface guards failed: RuntimeError" in caplog.text
     assert "Closing player direct failed: OSError" in caplog.text
+    assert "Closing connection " in caplog.text
 
 
 async def test_a_failed_background_task_is_logged(rx, caplog):

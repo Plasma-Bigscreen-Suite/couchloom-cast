@@ -62,7 +62,8 @@ if [ "$flatpak_mode" = 1 ]; then
     exit 0
 fi
 [ "$unit_is_flatpak" = 1 ] || stop_unit
-rm -f "$HOME/.local/bin/couchloom-cast" "$HOME/.local/bin/couchloom-castd" "$HOME/.local/bin/couchloom-cast-doctor"
+rm -f "$HOME/.local/bin/couchloom-cast" "$HOME/.local/bin/couchloom-castd" "$HOME/.local/bin/couchloom-cast-doctor" \
+    "$HOME/.local/bin/couchloom-cast-connect"
 rm -f "$data/applications/couchloom-cast.desktop" "$data/icons/hicolor/scalable/apps/couchloom-cast.svg"
 rm -rf "$data/couchloom-cast/releases" "$data/couchloom-cast/current" "$data/couchloom-cast/update" "$cache/couchloom-cast"
 if [ "$purge" = 1 ]; then

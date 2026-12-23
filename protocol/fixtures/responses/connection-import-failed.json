@@ -1,0 +1,10 @@
+{
+ "_comment": "connections.import on the local UI socket: Couchside's sign-in was tried and does not work, so nothing was changed.",
+ "_schema": "connection_status",
+ "value": {
+  "id": "music_assistant",
+  "name": "Music Assistant",
+  "state": "error",
+  "detail": "Music Assistant cannot be reached"
+ }
+}

@@ -1,16 +1,17 @@
 # Verification matrix
 
-What ran, where, on 2026-12-21. Labels as in `docs/TEST-PLAN.md`. A cell names the test that ran;
+What ran, where, on 2026-12-23. Labels as in `docs/TEST-PLAN.md`. A cell names the test that ran;
 an empty cell means nothing of that kind ran. **automated** here means: the real receiver process
 (`couchloom-castd`, test mode) with the real plugins from `media/` and `adapters/`, the adapters'
 wire fakes, and this suite's fakes on a private `dbus-daemon`, in a private HOME and XDG folders,
 on Linux (the TV box, Python 3.12.3, run as an ordinary user in private folders, nothing installed
 or enabled) and, for the parts that need no bus, on macOS.
 
-Results: `tests/e2e`: **27 passed, 2 xfailed**, twice in a row on the TV box (about 70 s each),
+Results: `tests/e2e`: **55 passed** on the TV box (Linux) and 54 passed, 1 skipped (Linux only) on macOS,
 with the log check after every test (no token, cookie, CSRF value, bridge token, Music Assistant
 token or Immich key in the receiver's log, and `packaging/checks/privacy.py` finds nothing in it).
-`integrations/tests`: 71 passed (Linux and macOS). `packaging/tests`: 16 passed (Linux and macOS).
+`integrations/tests`: 155 passed, `packaging/tests`: 225 passed (Linux; the Flatpak bundle's own tests run
+in CI only).
 
 The **rendered** and **emulator** columns belong to the TV, web and Android suites (`tv/`, `web/`,
 `android/`); this suite ran none of those, so they are left to those suites' own matrices.
@@ -27,7 +28,12 @@ The **rendered** and **emulator** columns belong to the TV, web and Android suit
 | Cancel racing the owner's answer: one outcome; second answer refused; unanswered request expires | `test_guest_interruption` | | | | |
 | Ambiguous film (The Crossing 1961/2023) → T08 → Stremio opens details of the choice, no play, no seek | `test_film_music` | | | | Stremio on the TV |
 | Exact episode; unknown title gives a problem with alternatives | `test_film_music` | | | | |
-| Music (Apple Music, YouTube Music) through Music Assistant, this room, one command | **xfail (strict)**: `test_film_music` | | | | fix below, then a real Music Assistant |
+| Music (Apple Music, YouTube Music, Spotify) through Music Assistant, this room, one command, shown in Couchside | `test_film_music`, `test_routing` | | | | a real Music Assistant |
+| Music it cannot play exactly: a Couchside search, nothing plays by itself | `test_routing` | | | | a real Music Assistant without that account |
+| The right app, closed, missing, without its hook, or not starting; the reason on the phone | `test_routing` | | | | the real apps and bridge |
+| Music without its screen: said, and shown again without a second play | `test_routing` | | | | |
+| Music Assistant connected from a terminal (`couchloom-cast-connect`) | `test_routing` | | | | a real token |
+| A phone's screen: one window, turned, measured, ended; sound asked for on a TV without an output | `test_streams_mirror` (aiortc sender, stand-in window) | | | | a real phone, Wi-Fi and TV: `docs/DEVICE-TESTS.md` |
 | Photos: one asset, a nine-item album from photo four, zero Immich writes on the wire | `test_photos` | | | | a real Immich server |
 | Transfer cancelled at 42% leaves no file | `test_photos` | | | | |
 | Direct mp4 and HLS go to the direct player (mpv stand-in) | `test_streams_mirror` | | | | real mpv output on the TV screen |
@@ -44,13 +50,6 @@ The **rendered** and **emulator** columns belong to the TV, web and Android suit
 | Focus restore of the previous app when a TV surface closes | integrations unit and component tests of the helper only | | | | the receiver does not call the helper yet (integrations/README.md) |
 | Install, uninstall, doctor, privacy check | `packaging/tests` (stub `systemctl`, private HOME) | | | | a real `systemctl --user` session on the TV |
 | KDE Bigscreen UI at `ef7d939b…` in a private prefix | `packaging/bigscreen-ui/build-private-prefix.sh` on the TV box: two builds in different folders gave identical bytes (78 files); `qml6` offscreen loaded the module's `qmldir` and plugin from the private prefix (strace) | | | | |
-
-## Known failure
-
-**Music plays nowhere (`player_missing`).** The receiver passes the TV's own name as the room; the
-Music Assistant adapter expects `None` (or `""`) for "this TV". Marked `xfail(strict=True)` so the
-fix turns it red until the marker is removed. Owners: the receiver and the adapters (reported in
-`protocol/CHANGES.md`).
 
 ## Needs the owner (exact steps)
 
@@ -76,6 +75,6 @@ Run each only on purpose; they touch the real TV, LAN or accounts.
    bridge after the receiver: the Couchloom Cast sensor shows the state and title, the stop button
    stops, nothing appears for a private session.
 6. **Real VacuumTube, Stremio, mpv, Immich, Music Assistant.** The first path with a real YouTube
-   link at `?t=734`; a film title; an album; a music link (after the fix above).
+   link at `?t=734`; a film title; an album; a music link.
 7. **Phones.** Pair a real Android phone and an iPhone (Safari through the proxy); a guest from a
    second phone.

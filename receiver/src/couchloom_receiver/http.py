@@ -119,6 +119,7 @@ class Gateway:
             ("GET", "/commands/{command_id}", self.commands_get),
             ("POST", "/commands/{command_id}/cancel", self.commands_cancel),
             ("POST", "/commands/{command_id}/queue", self.commands_queue),
+            ("POST", "/commands/{command_id}/show", self.commands_show),
             ("GET", "/state", self.state),
             ("GET", "/events", self.events),
             ("GET", "/queue", self.queue_get),
@@ -139,6 +140,7 @@ class Gateway:
             ("DELETE", "/transfers/{transfer_id}", self.transfers_delete),
             ("POST", "/mirror", self.mirror_post),
             ("DELETE", "/mirror/{mirror_id}", self.mirror_delete),
+            ("GET", "/mirror/{mirror_id}/stats", self.mirror_stats),
             ("GET", "/history", self.history_get),
             ("DELETE", "/history", self.history_clear),
             ("DELETE", "/history/{history_id}", self.history_delete),
@@ -369,6 +371,9 @@ class Gateway:
     async def commands_queue(self, request: web.Request) -> web.StreamResponse:
         return _json(self.receiver.command_to_queue(self.auth(request), request.match_info["command_id"]))
 
+    async def commands_show(self, request: web.Request) -> web.StreamResponse:
+        return _json(self.receiver.command_show(self.auth(request), request.match_info["command_id"]))
+
     # -- state and events ---------------------------------------------------------------------------
 
     async def state(self, request: web.Request) -> web.StreamResponse:
@@ -497,6 +502,9 @@ class Gateway:
 
     async def mirror_delete(self, request: web.Request) -> web.StreamResponse:
         return _json(await self.receiver.mirror_stop(self.auth(request), request.match_info["mirror_id"]))
+
+    async def mirror_stats(self, request: web.Request) -> web.StreamResponse:
+        return _json(await self.receiver.mirror_stats(self.auth(request), request.match_info["mirror_id"]))
 
     # -- history, players, art ----------------------------------------------------------------------
 

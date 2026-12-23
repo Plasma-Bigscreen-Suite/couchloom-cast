@@ -183,7 +183,7 @@ async def test_playlist_context_and_controls(bridge, link):
     vt = adapter(link)
     media = Media("youtube_playlist", {"playlist_id": "PLBCF2DAC6FFB574DE"})
     result = await vt.open(OpenRequest("cmd-pl", media))
-    assert result.ok and result.item_key is None
+    assert result.ok and result.status == "ready" and result.item_key == "PLBCF2DAC6FFB574DE"
     assert bridge.calls[-1]["content_type"] == "playlist"
     bad = await vt.open(OpenRequest("cmd-bad", Media("youtube_video", {"video_id": "short"})))
     assert bad.problem.code == "invalid_url"

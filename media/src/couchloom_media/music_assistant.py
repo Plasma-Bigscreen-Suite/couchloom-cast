@@ -20,7 +20,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import itertools
-import json
 import secrets
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -28,11 +27,14 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import aiohttp
-from couchloom_protocol.ports import ServiceStatus
+from couchloom_protocol.ports import Problem, ServiceStatus
 
+from . import couchside
 from .private import read_private_json, remove, write_private_json
 
 SCHEMA_AUTH = 28
+CONFIGURE_TIMEOUT = 15.0  # for the whole try, below what the receiver waits (20 s)
+SPEAKER_GONE = "The speaker chosen before is not in this Music Assistant, so music plays on this TV's own"
 
 
 class MAError(Exception):
@@ -85,6 +87,9 @@ class MAClient:
             except (aiohttp.ClientError, OSError, TimeoutError, ValueError, TypeError) as exc:
                 await self._close_quietly()
                 raise MAError("provider_unavailable", "Music Assistant cannot be reached") from exc
+            except asyncio.CancelledError:  # stopped while connecting: leave no open session behind
+                await self._close_quietly()
+                raise
             if not isinstance(info, dict) or "schema_version" not in info:
                 await self._close_quietly()
                 raise MAError("provider_unavailable", "This is not a Music Assistant server")
@@ -174,6 +179,14 @@ class MAClient:
         await self._close_quietly()
 
 
+def _speakers(players: Any) -> list[dict[str, str]]:
+    return [
+        {"id": str(p["player_id"]), "name": str(p.get("name") or p["player_id"])}
+        for p in players or []
+        if isinstance(p, dict) and p.get("player_id")
+    ][:64]
+
+
 class MusicAssistantConnection:
     """T13 row: address, token and this TV's speaker (MA player id). Stored 0600, never echoed."""
 
@@ -184,6 +197,8 @@ class MusicAssistantConnection:
         self.client_factory = client_factory
         self.client: MAClient | None = None
         self._last: ServiceStatus | None = None
+        self._refused = False  # the token was refused: asking again cannot help, only new settings
+        self._speakers: list[dict[str, str]] = []  # from the last test, for choosing this TV's one
 
     def settings(self) -> dict[str, Any] | None:
         try:
@@ -232,6 +247,7 @@ class MusicAssistantConnection:
                     "label": "This room's speaker",
                     "secret": False,
                     "value": data.get("player_id") if data else None,
+                    "choices": list(self._speakers),
                 },
             ],
         }
@@ -239,67 +255,106 @@ class MusicAssistantConnection:
     async def status(self) -> ServiceStatus:
         if self.settings() is None:
             return ServiceStatus(self.id, "Music Assistant", "not_configured")
-        return self._last or ServiceStatus(
-            self.id, "Music Assistant", "connected", "Not tested since start-up"
-        )
+        online = self.client is not None and self.client.connected
+        if self._last is None or not (online or self._refused):
+            return await self.test()  # never "connected" from an earlier time
+        return self._last
 
     async def test(self) -> ServiceStatus:
         data = self.settings()
         if data is None:
             return ServiceStatus(self.id, "Music Assistant", "not_configured")
         try:
-            client = await self.get_client()
-            players = await client.command("players/all")
+            players = await (await self.get_client()).command("players/all")
         except MAError as exc:
+            self._refused = exc.code == "sign_in_required"
             self._last = ServiceStatus(self.id, "Music Assistant", "error", str(exc))
             return self._last
-        wanted = data.get("player_id")
-        found = next((p for p in players or [] if isinstance(p, dict) and p.get("player_id") == wanted), None)
-        if wanted and found is None:
-            detail = "Connected, but this room's speaker is not in Music Assistant"
-            self._last = ServiceStatus(self.id, "Music Assistant", "error", detail)
-        else:
-            name = found.get("name") if found else None
-            self._last = ServiceStatus(
-                self.id, "Music Assistant", "connected", f"Speaker: {name}" if name else None
-            )
+        self._refused = False
+        self._speakers = _speakers(players)
+        self._last = self._judge(data.get("player_id"), self._speakers)
         return self._last
 
+    def _judge(self, wanted: str | None, speakers: list[dict[str, str]]) -> ServiceStatus:
+        """Music Assistant answered: is this room's speaker one of its own?"""
+        found = next((s for s in speakers if s["id"] == wanted), None)
+        if wanted and found is None:
+            detail = "Connected, but this room's speaker is not in Music Assistant"
+            return ServiceStatus(self.id, "Music Assistant", "error", detail)
+        detail = f"Speaker: {found['name']}" if found else None
+        return ServiceStatus(self.id, "Music Assistant", "connected", detail)
+
     async def configure(self, values: Mapping[str, str]) -> ServiceStatus:
-        url = str(values.get("url") or "").strip().rstrip("/")
+        """Tried on a connection of its own and kept only when it works; until then, and when it does
+        not, the one in use goes on. What is not given stays: the address, the token (for the same
+        address) and the speaker, unless this Music Assistant does not have that speaker."""
+
+        def refused(detail: str) -> ServiceStatus:
+            return ServiceStatus(self.id, "Music Assistant", "error", detail)
+
+        current = self.settings() or {}
+        url = str(values["url"] if "url" in values else current.get("url") or "").strip().rstrip("/")
         token = str(values.get("token") or "").strip()
-        player_id = str(values.get("player_id") or "").strip()
-        current = self.settings()
         if not token and current and current["url"] == url:
             token = current["token"]
+        inherited = "player_id" not in values
+        player_id = str((current if inherited else values).get("player_id") or "").strip()
         try:
             ws_url(url)
         except ValueError as exc:
-            return ServiceStatus(self.id, "Music Assistant", "error", str(exc))
+            return refused(str(exc))
         if not 16 <= len(token) <= 4096 or any(ord(c) < 33 for c in token):
-            return ServiceStatus(
-                self.id, "Music Assistant", "error", "Enter a long-lived token from Music Assistant"
-            )
+            return refused("Enter a long-lived token from Music Assistant")
         if len(player_id) > 256 or any(ord(c) < 32 for c in player_id):
-            return ServiceStatus(self.id, "Music Assistant", "error", "Choose this room's speaker")
-        rooms = (current or {}).get("rooms") or {}
-        previous = self.path.read_bytes() if self.path.exists() else None
-        write_private_json(self.path, {"url": url, "token": token, "player_id": player_id, "rooms": rooms})
-        if self.client is not None:
-            await self.client.close()
-            self.client = None
-        status = await self.test()
-        if status.state != "connected":
-            if previous is None:
-                remove(self.path)
-            else:
-                write_private_json(self.path, json.loads(previous))
+            return refused("Choose this room's speaker")
+        client = self.client_factory(url, token)
+        kept = False
+        try:
+            async with asyncio.timeout(CONFIGURE_TIMEOUT):
+                await client.connect()
+                speakers = _speakers(await client.command("players/all"))
+            status = self._judge(player_id, speakers)
+            if status.state != "connected" and inherited:
+                player_id = ""
+                status = ServiceStatus(self.id, "Music Assistant", "connected", SPEAKER_GONE)
+            if status.state != "connected":
+                return status
+            rooms = current.get("rooms") or {}
+            write_private_json(
+                self.path, {"url": url, "token": token, "player_id": player_id, "rooms": rooms}
+            )
+            kept = True
+        except MAError as exc:
+            return refused(str(exc))
+        except TimeoutError:
+            return refused("Music Assistant did not answer in time")
+        finally:
+            if not kept:
+                await client.close()
+        previous, self.client = self.client, client
+        self._speakers, self._last, self._refused = speakers, status, False
+        if previous is not None:
+            await previous.close()
         return status
 
-    async def disconnect(self) -> ServiceStatus:
+    async def import_from(self, source: str) -> ServiceStatus | Problem:
+        """Connect with the sign-in another app on this TV has. The token stays between the two."""
+        if source != "couchside":
+            return Problem("invalid_request", "There is no sign-in to use from there")
+        try:
+            values = couchside.sign_in()
+        except couchside.SignInError as exc:
+            return Problem("unavailable", str(exc))
+        return await self.configure(values)
+
+    async def close(self) -> None:
+        """The receiver stops: end the session, keep the settings."""
         if self.client is not None:
             await self.client.close()
             self.client = None
+
+    async def disconnect(self) -> ServiceStatus:
+        await self.close()
         remove(self.path)
         self._last = None
         return ServiceStatus(self.id, "Music Assistant", "not_configured")

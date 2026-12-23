@@ -172,6 +172,7 @@ def build(args: argparse.Namespace):
     from .localized import Localized
     from .model import CastModel
     from .uisocket import SocketBackend
+    from .windowwatch import WindowWatch
 
     app = QGuiApplication.instance() or QGuiApplication(sys.argv[:1])
     app.setApplicationName("couchloom-cast")
@@ -202,6 +203,8 @@ def build(args: argparse.Namespace):
     localized = Localized(engine)
     engine.rootContext().setContextObject(localized)
     engine.rootContext().setContextProperty("cast", model)
+    windows = WindowWatch(engine)
+    engine.rootContext().setContextProperty("windowWatch", windows)
     engine.rootContext().setContextProperty("startScreen", args.screen if args.fixture else "")
     engine.rootContext().setContextProperty("appColors", themed)
     engine.rootContext().setContextProperty("debugFocus", bool(args.debug_focus))
@@ -210,7 +213,7 @@ def build(args: argparse.Namespace):
     engine.rootContext().setContextProperty("surfaceOnly", bool(args.surface))
     engine.addImageProvider("qr", QrProvider())
     engine.addImageProvider("art", ArtProvider(model._art))
-    engine._keep = (localized, model, backend)  # owned by Python; keep alive with the engine
+    engine._keep = (localized, model, backend, windows)  # owned by Python; keep alive with the engine
     return app, engine, model, backend
 
 

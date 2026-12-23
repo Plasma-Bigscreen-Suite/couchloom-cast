@@ -171,6 +171,12 @@ def validate_ref(media_type: str, ref: object) -> dict[str, Any]:
         out = {"provider": _text(ref, "provider", _PROVIDER), "item_id": _text(ref, "item_id")}
         if (uri := _text(ref, "uri", required=False)) is not None:
             out["uri"] = uri
+    elif media_type == "music_search":
+        allowed = ("query",)
+        query = _text(ref, "query") or ""
+        if not query.strip():
+            raise MediaError("ref.query must have words to search for")
+        out = {"query": query.strip()}
     elif media_type == "immich_assets":
         allowed = ("asset_ids", "start_index")
         ids = _asset_ids(ref)
@@ -222,6 +228,8 @@ def media_key(media_type: str, ref: Mapping[str, Any]) -> str:
         return str(ref.get("imdb_id") or ref.get("stremio_id"))
     if media_type == "episode":
         return str(ref["video_id"])
+    if media_type == "music_search":
+        return str(ref["query"])
     if media_type.startswith("music_"):
         return str(ref.get("uri") or f"{ref['provider']}:{ref['item_id']}")
     if media_type == "immich_assets":

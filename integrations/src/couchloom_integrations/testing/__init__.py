@@ -5,7 +5,16 @@ The fakes refuse to run on any bus but a ``PrivateBus`` of this process: they ow
 session bus of a television, belong to services that switch the TV's power and inputs.
 """
 
-from .fakes import FakeBridge, FakeGlance, FakeRemote, start_fakes
+from .fakes import FakeAmbient, FakeBridge, FakeGlance, FakePortal, FakeRemote, start_fakes
 from .private_bus import PrivateBus, RealBusRefused
 
-__all__ = ["FakeBridge", "FakeGlance", "FakeRemote", "PrivateBus", "RealBusRefused", "start_fakes"]
+__all__ = [
+    "FakeAmbient",
+    "FakeBridge",
+    "FakeGlance",
+    "FakePortal",
+    "FakeRemote",
+    "PrivateBus",
+    "RealBusRefused",
+    "start_fakes",
+]

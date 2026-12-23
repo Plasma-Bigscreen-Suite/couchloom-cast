@@ -519,3 +519,37 @@ def test_fixture_mode_records_app_launches(qapp):
     assert model.launchApp("couchside") is True
     assert model.launchApp("browser") is False
     assert model.launched == [APPS["couchside"]]
+
+
+# -- how a cast went, and the terminal's command --------------------------------------------------------
+
+
+def test_the_detail_of_the_followed_cast(online, backend):
+    seen = []
+    online.commandDetailChanged.connect(lambda: seen.append(online.commandDetail))
+    finished = finished_of(online)
+    online.followCommand("c-1")
+    asked = backend.sent[-1]
+    assert (asked["command"], asked["command_id"], seen) == ("commands.get", "c-1", [{}])
+    answer = {"command_id": "c-1", "status": "playing", "detail": {"code": "playing"}}
+    backend.message.emit({"id": asked["id"], "ok": True, "result": answer})
+    assert online.commandDetail == {"code": "playing"} and finished == []
+    backend.message.emit(event(online, "command", {**answer, "command_id": "c-2", "detail": {"code": "x"}}))
+    assert online.commandDetail == {"code": "playing"}
+    backend.message.emit(event(online, "command", {**answer, "detail": None}))
+    assert online.commandDetail == {}
+    # a new connection: asked again, and a receiver that no longer knows it says nothing new
+    backend.message.emit(owner_snapshot())
+    asked = backend.sent[-1]
+    assert (asked["command"], asked["command_id"]) == ("commands.get", "c-1")
+    backend.message.emit({"id": asked["id"], "ok": False, "error": {"code": "not_found", "message": "?"}})
+    assert online.commandDetail == {} and finished == []
+    count = len(backend.sent)
+    online.followCommand("")
+    assert len(backend.sent) == count
+
+
+def test_the_terminal_command_fits_the_install(model, monkeypatch):
+    assert model.connectCommand == "couchloom-cast-connect"
+    monkeypatch.setattr("couchloom_cast_tv.model.flatpak_id", lambda: "org.example.Cast")
+    assert model.connectCommand == "flatpak run --command=couchloom-cast-connect org.example.Cast"

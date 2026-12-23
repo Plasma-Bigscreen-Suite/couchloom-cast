@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import json
+import logging
 import shutil
 import stat
 import uuid
 
 import pytest
 from couchloom_protocol import schemas
+from couchloom_protocol.ports import Problem, ServiceStatus
 
 from couchloom_receiver.testing import ui_hooks
 from couchloom_receiver.ui import UiServer
@@ -210,6 +212,8 @@ async def test_match_recovery_photos_and_mirror(rx, ui):
     started = await rx.mirror_start(alex, {"command_id": uuid.uuid4().hex})
     await ui.ok("test.mirror_live", mirror_id=started["mirror_id"])
     assert rx.mirror["state"] == "live"
+    stats = await ui.ok("mirror.stats", mirror_id=started["mirror_id"])
+    schemas.validate("mirror_stats", stats)
     rx.airplay._show_pin("0420")
     await ui.ok("airplay.close_pin", pin_id=rx.airplay.pin["pin_id"])
     assert rx.airplay.pin is None
@@ -277,3 +281,42 @@ async def test_browser_access_commands(rx, ui):
     assert "reverse_proxy" in (await ui.ok("browser.config", proxy="caddy"))["text"]
     assert (await ui.call("browser.config"))["error"]["code"] == "invalid_request"
     assert (await ui.ok("browser.off"))["state"] == "off"
+
+
+async def test_the_sign_in_of_another_app_connects_a_service(rx, ui, caplog):
+    music = fakes_of(rx).connections["music_assistant"]
+    music.state = "not_configured"
+    ask = {"connection": "music_assistant", "source": "couchside"}
+    with caplog.at_level(logging.INFO, logger="couchloom_receiver.core"):
+        done = await ui.ok("connections.import", **ask)
+        schemas.validate("connection_status", done)
+        assert done == {
+            "id": "music_assistant",
+            "name": "Music Assistant",
+            "state": "connected",
+            "detail": None,
+        }
+        assert rx.connection_states["music_assistant"] == "connected"
+        music.sign_in = ServiceStatus(music.id, music.name, "error", "Music Assistant cannot be reached")
+        assert (await ui.ok("connections.import", **ask))["detail"] == "Music Assistant cannot be reached"
+        assert rx.connection_states["music_assistant"] == "connected"  # what was in use before still is
+        music.sign_in = Problem("unavailable", "Couchside is not signed in to Music Assistant.")
+        reply = await ui.call("connections.import", **ask)
+    assert reply["ok"] is False and reply["error"]["code"] == "unavailable"
+    assert reply["error"]["message"] == "Couchside is not signed in to Music Assistant."
+    assert "Connection music_assistant: tried the sign-in of couchside, connected" in caplog.text
+    assert "Connection music_assistant: no sign-in to use (unavailable)" in caplog.text
+
+
+async def test_only_a_known_sign_in_can_be_used(rx, ui):
+    fakes_of(rx).connections["airplay"].import_from = None  # a connection that has no such thing
+    for connection, source, code in (
+        ("music_assistant", "kodi", "invalid_request"),
+        ("music_assistant", None, "invalid_request"),
+        ("music_assistant", {"path": "x"}, "invalid_request"),
+        ("immich", "couchside", "invalid_request"),
+        ("airplay", "couchside", "invalid_request"),
+        ("kodi", "couchside", "not_found"),
+    ):
+        reply = await ui.call("connections.import", connection=connection, source=source)
+        assert reply["error"]["code"] == code, (connection, source)

@@ -18,7 +18,8 @@ is put down. Everything stays on the home network.
 
 ## Install on a television
 
-Per user, no root. From a checkout:
+Per user, no root. It uses the system's mpv (videos, files and mirroring) and `libpulse-simple` (a
+mirrored phone's sound; package `libpulse0` on KDE neon). From a checkout:
 
 ```sh
 sh packaging/install.sh --source .      # service, TV app, launch entry "Couchloom Cast"
@@ -82,6 +83,16 @@ systemctl --user disable --now couchloom-cast-update.timer     # no nightly upda
 systemctl --user enable --now couchloom-cast-update.timer      # nightly updates again
 ```
 
+**Going back to an older release**, with automatic updates off, or the next night brings the newer one again:
+
+```sh
+curl -fsSL https://github.com/Plasma-Bigscreen-Suite/couchloom-cast/releases/latest/download/get.sh |
+    COUCHLOOM_CAST_VERSION=v0.4.1 sh -s -- --no-auto-update              # with the Flatpak: --flatpak --no-auto-update
+```
+
+Pairings, settings and connections stay. What each release changes for an upgrade and a way back is in
+[DIAGNOSTICS.md](packaging/docs/DIAGNOSTICS.md#upgrading-and-going-back).
+
 The same switch is **Automatic updates** in TV preferences; `install.sh --no-auto-update`
 installs with the timer off, and a reinstall keeps it the way it was.
 
@@ -132,7 +143,7 @@ README. On the TV the receiver resolves the link only through public pages and c
 |---|---|
 | IMDb title (`imdb.com`, `m.imdb.com`), Stremio, TMDB, Trakt, Letterboxd (`boxd.it` too) | The title's page in Stremio TV (IMDb id stated by the page when there is one; a match by title alone is confirmed first). IMDb person pages: "not a film or series" |
 | Netflix, Disney+, Prime Video, Apple TV, Max, Hulu, JustWatch, Rotten Tomatoes | The same title in Stremio TV, matched from the page's public title and year ("Stremio TV · matched from a Netflix link"); several or no exact matches become a choice, with the page in the TV's browser as the last one. There is no Netflix/Disney+/Prime app on the TV |
-| Spotify (`open.spotify.com`, `spotify.link`, `spotify:` URIs rewritten by the phone), Apple Music, Tidal, Deezer, YouTube Music | Music Assistant, played through Couchside, when Music Assistant is connected and has that service; otherwise `provider_unavailable` and, where public facts allow, the exact same song from another of its services as a choice |
+| Spotify (`open.spotify.com`, `spotify.link`, `spotify:` URIs rewritten by the phone), Apple Music, Tidal, Deezer, YouTube Music | Music Assistant, played through Couchside, when Music Assistant is connected and has that service. Otherwise a Couchside search for the title and artist, which plays nothing by itself, with the reason and, where public facts allow, the exact same song from another of its services as a choice (`provider_unavailable` only when Couchside cannot show the search either) |
 | Spotify podcast episodes and shows | Not played through Spotify: the same episode from the show's public feed, as a choice |
 | Apple Podcasts, Pocket Casts, Overcast, an RSS feed | The episode's public audio in the video player; a show offers its latest episodes |
 | YouTube (`youtu.be`, `/watch`, `/shorts`, `/live`) | VacuumTube |

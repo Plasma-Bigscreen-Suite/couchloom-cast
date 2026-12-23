@@ -190,12 +190,11 @@ def sites_app(recorder: Recorder) -> web.Application:
 
     async def meta(req: web.Request) -> web.Response:
         kind, item = req.match_info["kind"], req.match_info["id"]
-        for m in fx.CROSSING:
-            if kind == "movie" and m["id"] == item:
+        known = [*fx.CROSSING, *fx.NOT_FILMS] if kind == "movie" else [fx.SERIES, fx.SERIES_STUBBED]
+        for m in known:
+            if m["id"] == item:
                 return web.json_response({"meta": m})
-        if kind == "series" and item == fx.SERIES["id"]:
-            return web.json_response({"meta": fx.SERIES})
-        return web.json_response({"meta": None}, status=404)
+        return web.json_response({})  # the live one answers 200 with nothing in it
 
     async def oembed(req: web.Request) -> web.Response:
         url = req.query.get("url", "")
@@ -240,6 +239,19 @@ def sites_app(recorder: Recorder) -> web.Application:
         }
         return web.json_response({"results": [{"wrapperType": "track", "kind": "podcast"}, episode]})
 
+    # open.spotify.com, in the shape its public page has: links where one expects names
+    r.add_get(
+        "/track/6violetHourSp",
+        text_page(
+            '<html><head><meta property="og:title" content="Violet Hour">'
+            '<meta property="og:description" content="June Vale · Afterglow · Song · 2024">'
+            '<meta name="music:album" content="https://open.spotify.com/album/2afterglow">'
+            '<meta name="music:musician" content="https://open.spotify.com/artist/7junevale">'
+            '<meta name="music:musician_description" content="June Vale"></head></html>'
+        ),
+    )
+    r.add_get("/s0ngLink", redirect_to("http://open.spotify.com/track/6violetHourSp"))  # spotify.link
+    r.add_get("/3Cr0ss", redirect_to("http://www.imdb.com/title/tt9000002/"))  # imdb.to
     r.add_get("/title/80000001", netflix)  # www.netflix.com
     r.add_get("/lookup", itunes)  # itunes.apple.com
     r.add_get(
@@ -280,6 +292,9 @@ class Sites:
             "v3-cinemeta.strem.io",
             "www.youtube.com",
             "music.apple.com",
+            "open.spotify.com",
+            "spotify.link",
+            "imdb.to",
             "www.netflix.com",
             "itunes.apple.com",
             "boxd.it",

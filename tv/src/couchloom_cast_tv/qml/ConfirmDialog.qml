@@ -27,6 +27,9 @@ BigscreenUI.Dialog {
     header: T.Control {
         padding: 28
         bottomPadding: 6
+        // a template has no size of its own: without this the message is drawn over the title
+        implicitWidth: implicitContentWidth + leftPadding + rightPadding
+        implicitHeight: implicitContentHeight + topPadding + bottomPadding
         contentItem: BigscreenUI.Label {
             text: dialog.title
             color: Theme.text
