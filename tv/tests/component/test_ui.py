@@ -822,9 +822,9 @@ def test_a_video_from_an_app_is_named_as_one(run):
     pump(0.3)
     assert app.find("stopMirroring", app.surface).property("text") == "Stop video"
     app.press("back", settle=0.5)
-    question = app.find("stopMirroringConfirm", app.surface)
-    assert question.property("title") == "Stop the video from Sample iPhone?"
-    assert question.property("confirmText") == "Stop video"
+    said = [i.property("text") for i in app.items(app.surface) if i.isVisible()]
+    assert "Stop the video from Sample iPhone?" in said and "Stop mirroring" not in said
+    assert app.find("confirmButton", app.surface).property("text") == "Stop video"
 
 
 # -- T23-T26 Browser access: the address, the proxy, the test and the iPhone's first steps ---------------
