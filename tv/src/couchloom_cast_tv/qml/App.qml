@@ -134,7 +134,8 @@ BigscreenUI.ApplicationWindow {
         function onSnapshotChanged() { root.followSnapshot() }
         function onNotice(text, icon) { toast.show(text, icon) }
         function onCommandFinished(id, command, ok, result, error) {
-            if (!ok && command !== "art.get")
+            // art.get has placeholders; a refused update.request opens its own question (T16)
+            if (!ok && command !== "art.get" && !(command === "update.request" && error && error.code === "conflict"))
                 toast.show((error && error.message) ? error.message : i18n("That didn’t work. Try again."),
                            "dialog-warning-symbolic")
             else if (ok && command === "recovery.choose")
