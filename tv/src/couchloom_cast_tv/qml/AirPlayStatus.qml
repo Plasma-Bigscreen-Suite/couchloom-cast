@@ -47,8 +47,8 @@ QtObject {
         return i18n("Not reachable right now. Check that the TV is on the same network.")
     }
 
-    // How its program has been doing, on one line; "" when it is off or the receiver does not say.
-    function when(at: string): string { return cast.daysAgo(at) === 0 ? cast.timeOf(at) : cast.dateText(at) }
+    // How its program has been doing, short enough for the menu's header; "" when it is off or the receiver does not say.
+    function when(at: string): string { return cast.daysAgo(at) === 0 ? cast.timeOf(at) : cast.shortDate(at) }
     readonly property string healthText: {
         const health = airplay.health
         if (!on || !installed || !health)

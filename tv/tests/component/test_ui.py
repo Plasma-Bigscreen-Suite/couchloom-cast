@@ -792,6 +792,12 @@ def test_the_airplay_menu_says_since_when_it_runs(run):
     last = {"at": "2026-12-20T18:39:58Z", "reason": "not_answering", "status": -15}
     airplay_now(app, health={**HEALTH, "restarts": 2, "last_exit": last})
     assert " · Restarts: 2, last " in header.property("subtitle")
+    earlier = {**last, "at": "2026-11-23T18:39:58Z"}  # another day, twice: the longest line still fits
+    airplay_now(app, health={**HEALTH, "running_since": earlier["at"], "restarts": 27, "last_exit": earlier})
+    line = header.property("subtitle")
+    assert "since 23 Nov · Restarts: 27, last 23 Nov · " in line
+    shown = [i for i in app.items() if i.property("text") == line and i.isVisible()]
+    assert shown and not any(i.property("truncated") for i in shown)
     stopped = {**HEALTH, "running_since": None, "version": None, "restarts": 5, "last_exit": last}
     airplay_now(app, reachable=False, reason="failing", health=stopped)
     assert header.property("subtitle").startswith("Not running · Restarts: 5, last ")

@@ -298,6 +298,7 @@ def test_dates_are_in_the_tvs_language(qapp, backend):
     try:
         assert fixture.dateText("2026-12-20T18:00:00Z") == "Sunday, 20 December"
         assert fixture.dateText("bad") == ""
+        assert fixture.shortDate("2026-12-20T18:00:00Z") == "20 Dec"
         QLocale.setDefault(QLocale(QLocale.Language.German, QLocale.Country.Germany))
         assert fixture.dateText("2026-12-20T18:00:00Z") == "Sonntag, 20 Dezember"
     finally:
