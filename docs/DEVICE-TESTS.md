@@ -13,17 +13,15 @@ released version does.
 
 | Mark | Branch |
 |---|---|
-| rx | `feat/mirror-receiver` |
 | tv | `feat/mirror-fullscreen` |
 | sender | `feat/mirror-sender` (couchloom-cast-android) |
-| audio | `feat/mirror-audio` (couchloom-cast-android), with rx |
+| audio | `feat/mirror-audio` (couchloom-cast-android) |
 | share | `feat/share-classification` (couchloom-cast-android) |
-| routing | `feat/native-routing` |
 
 ## Before you start
 
 - Write down: phone model, Android or GrapheneOS build, app version, TV, receiver version, Flatpak or
-  per-user install, Wi-Fi band, and the network setup (N1-N4 below).
+  per-user install, Wi-Fi band, and the network setup (N1-N5 below).
 - On the TV run the doctor with `--peer <phone address>` and keep its output.
 - Keep the receiver's log open; [TROUBLESHOOTING.md](TROUBLESHOOTING.md) has the command for each install.
 - Record each result as: item, date, setup, passed or failed, what was seen, and the `Mirror …` or
@@ -38,29 +36,30 @@ Run V01, V04 and V08 on each of these; the rest on the one you use.
 | N1 | Phone and TV on one network | the TV is found by itself; mirroring connects | manual, needs hardware |
 | N2 | Separate routed VLANs, only the two rules of [NETWORK.md](NETWORK.md) | not found by itself; pairing with **Enter address** and the code works; mirroring connects | manual, needs hardware |
 | N3 | N2 without the UDP rule | casts and the remote work; mirroring ends within 25 s with "could not reach each other on this network" on the phone | manual, needs hardware |
-| N4 | The TV also has Docker, a VPN or a second network card up | mirroring still connects; the doctor names the extra interfaces | manual, needs hardware |
+| N4 | The TV also has Docker, a VPN or a second network card up | mirroring still connects; the doctor lists only the real interfaces, and warns about a second network | manual, needs hardware |
+| N5 | N2 with `media/mirror.json` `{"ports": "47800-47819"}` and only those UDP ports let through; ten mirrors one after the other | the doctor names the range; each mirror connects | manual, needs hardware |
 
 ## Mirroring: picture
 
 | # | Waits for | Do | Expect | Status |
 |---|---|---|---|---|
-| V01 | rx, sender | Mirror steady motion for 2 minutes at 720p30 | smooth, no freeze; note the rates the TV measures | manual, needs hardware |
-| V02 | rx, sender | The same at 1080p30 | as V01, or an honest step down in quality | manual, needs hardware |
-| V03 | rx, sender | Scroll a long page fast for 30 s | the TV follows; no freeze after stopping | manual, needs hardware |
-| V04 | rx, sender | Type in a text field | each letter appears without a noticeable wait | manual, needs hardware |
-| V05 | rx, sender | Leave a still screen for 60 s, then open an app | the picture stays, the change appears at once | manual, needs hardware |
-| V06 | rx, sender | Play a video that allows capture for 5 minutes | smooth | manual, needs hardware |
-| V07 | tv, rx | Turn the phone to landscape and back | the picture fills the screen as far as its shape allows, centred on black, never stretched or cropped, and the window does not close | manual, needs hardware |
-| V08 | tv, rx | Turn it ten times, quickly and slowly | as V07 each time | manual, needs hardware |
-| V09 | rx | Block the renderer for 5 s (`kill -STOP`, then `-CONT`, on the mirror's own mpv process) | after it, the current picture within a second, not 5 s of old ones | manual, needs hardware |
-| V10 | rx, sender | Loss, jitter and a narrow link on the router (for example `tc netem`: 2% loss, 30 ms jitter, 3 Mbit/s) | quality drops, the picture keeps moving, and it recovers when the limits go | manual, needs hardware |
-| V11 | rx, sender | Mirror for 30 minutes | no growing delay, memory or heat problem; note the doctor's and the TV's figures at the start and end | manual, needs hardware |
-| V12 | rx, tv | Turn the phone's Wi-Fi off while mirroring | the TV leaves the mirror by itself and the app from before is back | manual, needs hardware |
-| V13 | rx, tv | End the renderer (`kill` the mirror's own mpv process) | it comes back by itself, or the mirror ends with a reason; never a black screen that stays | manual, needs hardware |
+| V01 | sender | Mirror steady motion for 2 minutes at 720p30 | smooth, no freeze; the log's `received`, `decoded` and `shown` are close to 30 and `longest stall` stays under half a second | manual, needs hardware |
+| V02 | sender | The same at 1080p30 | as V01, or an honest step down in quality | manual, needs hardware |
+| V03 | sender | Scroll a long page fast for 30 s | the TV follows; no freeze after stopping | manual, needs hardware |
+| V04 | sender | Type in a text field | each letter appears without a noticeable wait | manual, needs hardware |
+| V05 | sender | Leave a still screen for 60 s, then open an app | the picture stays, the change appears at once | manual, needs hardware |
+| V06 | sender | Play a video that allows capture for 5 minutes | smooth | manual, needs hardware |
+| V07 | tv | Turn the phone to landscape and back | the picture fills the screen as far as its shape allows, centred on black, never stretched or cropped, and the window does not close | manual, needs hardware |
+| V08 | tv | Turn it ten times, quickly and slowly | as V07 each time | manual, needs hardware |
+| V09 | | Block the renderer for 5 s (`kill -STOP`, then `-CONT`, on the mirror's own mpv process) | after it, the current picture within a second, not 5 s of old ones | manual, needs hardware |
+| V10 | sender | Loss, jitter and a narrow link on the router (for example `tc netem`: 2% loss, 30 ms jitter, 3 Mbit/s) | quality drops, the picture keeps moving, and it recovers when the limits go | manual, needs hardware |
+| V11 | sender | Mirror for 30 minutes | no growing delay, memory or heat problem; note the doctor's and the TV's figures at the start and end | manual, needs hardware |
+| V12 | tv | Turn the phone's Wi-Fi off while mirroring | after 3 s the log says the phone is silent; after 10 the mirror ends and the app from before is back | manual, needs hardware |
+| V13 | tv | End the renderer (`kill` the mirror's own mpv process) | another window opens by itself; killed again within a minute, the mirror ends and the phone says why; never a black screen that stays | manual, needs hardware |
 
 ## Mirroring: sound
 
-All wait for audio and rx.
+All wait for audio.
 
 | # | Do | Expect | Status |
 |---|---|---|---|
@@ -75,6 +74,7 @@ All wait for audio and rx.
 | S09 | Stop, then mirror again | sound works the second time | manual, needs hardware |
 | S10 | Speak near the phone during S01 | the voice is never heard on the TV | manual, needs hardware |
 | S11 | Stop mirroring while music plays | the TV is silent at once and the phone plays by itself again | manual, needs hardware |
+| S12 | The per-user install on a TV without `libpulse-simple`, or with the sound server stopped | the picture is mirrored; the phone and the doctor say there is no sound | manual, needs hardware |
 
 ## Mirroring: remote and focus
 
@@ -87,22 +87,24 @@ All wait for audio and rx.
 
 | # | Waits for | Do | Expect | Status |
 |---|---|---|---|---|
-| C01 | share, routing | Share a film from the IMDb app (it shares a picture and a link) | the film's page in Stremio TV, not a picture (also D35) | manual, needs hardware |
-| C02 | share, routing | The same with a series | the series' page | manual, needs hardware |
-| C03 | routing | Spotify track, Music Assistant has Spotify | it plays, Couchside shows it (also D36) | manual, needs hardware |
-| C04 | routing | Spotify track, Music Assistant has no Spotify | Couchside opens a search for it; nothing plays by itself | manual, needs hardware |
-| C05 | routing | A YouTube Music track | Couchside, not VacuumTube | manual, needs hardware |
-| C06 | routing | A YouTube link with a time | VacuumTube at that time (also D40) | manual, needs hardware |
+| C01 | share | Share a film from the IMDb app (it shares a picture and a link) | the film's page in Stremio TV, not a picture (also D35) | manual, needs hardware |
+| C02 | share | The same with a series | the series' page | manual, needs hardware |
+| C03 | | Spotify track, Music Assistant has Spotify | it plays, Couchside shows it (also D36) | manual, needs hardware |
+| C04 | | Spotify track, Music Assistant has no Spotify | Couchside opens a search for it; nothing plays by itself | manual, needs hardware |
+| C05 | | A YouTube Music track | Couchside, not VacuumTube | manual, needs hardware |
+| C06 | | A YouTube link with a time | VacuumTube at that time (also D40) | manual, needs hardware |
 | C07 | share | A photo, then a video from the gallery | sent and shown (also D70) | manual, needs hardware |
-| C08 | routing | C01, C03 and C06 with the TV app closed, then already running | both work; no second window | manual, needs hardware |
-| C09 | routing | The same with the app not installed | a clear reason and other choices; nothing else opens by itself | manual, needs hardware |
-| C10 | routing | The app is installed without its bridge hook | it is not used silently; the reason is shown | manual, needs hardware |
-| C11 | routing | Music Assistant stopped | the reason; no endless "opening" | manual, needs hardware |
+| C08 | | C01, C03 and C06 with the TV app closed, then already running | both work; no second window | manual, needs hardware |
+| C09 | | The same with the app not installed | a clear reason and other choices; nothing else opens by itself | manual, needs hardware |
+| C10 | | The app is installed without its bridge hook | it is not used silently; the reason is shown | manual, needs hardware |
+| C11 | | Music Assistant stopped | the reason; no endless "opening" | manual, needs hardware |
 | C12 | share | Two TVs paired, the default one off | the phone says so; nothing is sent to the other TV | manual, needs hardware |
 | C13 | | A guest asks while something plays | the TV asks; the answer is followed | manual, needs hardware |
-| C14 | share, routing | Tap send twice; and turn Wi-Fi off right after sending | one playback (also D41) | manual, needs hardware |
-| C15 | share, routing | A cast that is accepted and then fails (stop the player's app while it opens) | the phone changes from accepted to failed, with the reason | manual, needs hardware |
+| C14 | share | Tap send twice; and turn Wi-Fi off right after sending | one playback (also D41) | manual, needs hardware |
+| C15 | share | A cast that is accepted and then fails (stop the player's app while it opens) | the phone changes from accepted to failed, with the reason | manual, needs hardware |
 | C16 | share | Force-stop the phone app, then share from the Sharesheet | works from a cold start | manual, needs hardware |
+| C17 | | `couchloom-cast-connect music_assistant --from-couchside`, in the Flatpak with the folder shown to it | connected without typing a token; C03 works after it | manual, needs hardware |
+| C18 | | C03 with Couchside unable to open (its window closed at once) | the music plays once; the phone says Couchside did not open and opens it on request, without starting the song again | manual, needs hardware |
 
 ## GrapheneOS
 

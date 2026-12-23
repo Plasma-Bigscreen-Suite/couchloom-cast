@@ -4,8 +4,6 @@ Start with the doctor and the log. Pairing, updates, browser access and the prob
 playback are in [DIAGNOSTICS.md](../packaging/docs/DIAGNOSTICS.md); firewalls and VLANs in
 [NETWORK.md](NETWORK.md).
 
-Parts marked **Waiting for** describe work on another branch and say only what is known today.
-
 ## Commands for each install
 
 | | Flatpak | Per-user install (`get.sh`) |
@@ -32,16 +30,22 @@ Lines start with `Mirror <id>:`. No address is ever logged. In order, for a mirr
 
 | Line | Meaning |
 |---|---|
-| `waiting for the phone's offer` | the phone asked to mirror and the TV is ready |
+| `waiting for the phone's offer (sound …, profile …)` | the phone asked to mirror and the TV is ready; whether the phone wants its sound played and the TV can |
 | `offer with video codecs …; candidates …` | what the phone can send, and how many addresses of each kind it gave |
 | `answer with video codecs …; candidates …` | what the TV can take, and how many addresses it offered |
 | `ICE checking` | the two are trying to reach each other |
 | `phone sent N usable candidate(s), M not on the home network` | the phone has no more addresses; `0 usable` can still work |
 | `ICE completed` | UDP gets through both ways |
 | `DTLS connected`, `connection connected` | the link is encrypted and ready |
-| `first frame after N s, WxH` | the first picture was decoded |
+| `first picture after N s, WxH` | the TV's window took the first picture |
 | `picture now WxH` | the picture's size changed, usually because the phone was turned |
-| `ended after N frame(s)` | the mirror ended after it had shown a picture, or was stopped |
+| `sound playing`, `sound unavailable` | the phone's sound is heard, or the TV has no output to play it on (it keeps trying) |
+| `CODEC WxH, pictures per second A received, B decoded, C shown; …` | what the TV measures, after 10, 20 and 30 seconds and then every minute: [below](#the-picture-freezes-or-arrives-in-bursts) |
+| `the picture stood still for N s; …` | a picture that had started to arrive was waited for longer than a second |
+| `the phone is silent`, `the phone is back` | nothing at all came from the phone for 3 seconds, and then it did |
+| `nothing from the phone for 10 s` | the phone is gone: the mirror ends |
+| `the window failed (…); opening another` | mpv stopped or took no picture for 8 seconds; it is replaced |
+| `ended: N packets, pictures …` | the mirror ended after it had shown a picture, or was stopped, with its totals |
 
 `phone sent …` can come a little earlier or later than here.
 
@@ -53,74 +57,137 @@ message:
 | The phone did not start sharing | `timeout` | no offer in 20 s | the phone: was Android's screen-sharing question answered? Is the app still open? |
 | The phone and the TV could not reach each other on this network | `timeout` | answered, no `ICE completed` | UDP between them: [NETWORK.md](NETWORK.md); Wi-Fi client isolation; a VPN on the phone |
 | The phone's video link could not be secured | `timeout` | ICE, no DTLS | try again; if it stays, report it with these lines |
-| The phone's screen never arrived | `timeout` | connected, no frame | the phone's screen was off or the app shows only protected content; report it with these lines |
+| The phone's screen never arrived | `timeout` | connected, no picture | the phone's screen was off or the app shows only protected content; report it with these lines |
+| The TV could not show the phone's screen | `internal` | pictures came, mpv did not show them, or failed twice within a minute | the doctor's mpv line; the TV's own session must be running |
+| The TV has no home network address to mirror over | `unsupported` | no address, or no free port in your own range | the doctor's address and UDP lines; [NETWORK.md](NETWORK.md#a-smaller-udp-range) |
 | The phone's offer was not usable | `unsupported_media` | the offer was refused | update Couchloom Cast on both |
 
-When the phone says at once that mirroring is not installed on this TV, the doctor says `aiortc is
-missing or does not load`. The Flatpak carries aiortc.
+The phone can also be told at once:
+
+| Message | Look at |
+|---|---|
+| Screen mirroring is not installed on this TV | aiortc is missing: update. The Flatpak always had it; the per-user install has it since the release that brought sound |
+| The TV has no video player (mpv) to show the phone's screen in | install mpv (the Flatpak carries it) |
+| Another screen is already being mirrored | one at a time: stop the other |
 
 ## Symptoms
 
 ### The picture freezes, or arrives in bursts
 
-1. Is it the network or the TV? `couchloom-cast-doctor --peer <phone address>` while mirroring, then
-   `ping` the phone from the TV for a minute: losses or times that jump point to Wi-Fi.
-2. Put the phone on 5 GHz or 6 GHz Wi-Fi near the access point, and the TV on a cable.
-3. Look at the TV's load (`top`): the receiver decodes the picture on the processor.
-4. If the picture stops for good, the TV notices a phone that vanished only after about half a minute
-   without an answer.
+While it mirrors, the log says where the pictures are lost:
 
-**Waiting for `feat/mirror-receiver`:** the frame rates, losses and longest pause the TV measures, and how
-to read them.
+`Mirror …: H264 1920x1080, pictures per second 29.8 received, 29.8 decoded, 29.5 shown; 5.8 Mbit/s, 3
+packet(s) lost; 2 picture(s) skipped, longest stall 0.1 s, window keeping up; sound playing, 21 ms behind
+the picture`
+
+| What it says | What it means | What to do |
+|---|---|---|
+| `received` is low, packets are lost | Wi-Fi or the router | 5 GHz or 6 GHz Wi-Fi near the access point; the TV on a cable; `ping` the phone for a minute and look for jumps |
+| `received` is low, nothing is lost | the phone sends little: its screen stands still, it saves battery, or it is hot | move something on the screen and look again; a still screen is normal and is not a stall |
+| `decoded` is lower than `received` | the TV's processor: it decodes in software | look at `top`; a lower quality on the phone |
+| `shown` is lower than `decoded`, `window slow` | mpv does not keep up | other programs that use the graphics card |
+
+- Below about 2 Mbit/s the picture stutters. After a bad moment on Wi-Fi it needs 2 to 10 seconds to be
+  smooth again; the phone sets that pace.
+- The TV shows the newest picture and skips older ones, so a pause is followed by the present, never by a
+  replay.
+- A phone that vanishes (Wi-Fi off, out of battery) is noticed after 3 seconds and its mirror ends after 10.
+- In releases before the one that brought sound (their log says `first frame`, not `first picture`) the picture
+  stood still for seconds, moved, and stood still again even on a good network. That was the TV: update it.
 
 ### No sound while mirroring
 
-The released version mirrors the picture only; the phone's sound stays on the phone.
+Sound needs a phone app and a receiver that both know it; an older one mirrors the picture alone. In the log:
 
-**Waiting for `feat/mirror-audio` and `feat/mirror-receiver`:** turning on the phone's sound, apps that do not
-allow it, and what the TV reports. The doctor's sound line already says whether the TV has a sound
-output.
+| Line | What it means |
+|---|---|
+| `waiting for the phone's offer (sound not wanted, …)` | the phone did not ask: its sound switch is off, or its app is older |
+| `… (sound not available, …)` | the TV has no sound server or no `libpulse-simple` (package `libpulse0` on KDE neon; the Flatpak has it): run the doctor |
+| `… (sound wanted, …)` and never `sound playing` | the phone asked and sent none: Android's audio question was refused, or the app forbids capture |
+| `sound unavailable` | the TV's output is gone or refuses: it keeps trying, and the picture goes on |
+
+`sound playing` with silence on the TV: the phone is muted or its app sends silence, or the TV's volume or
+output is wrong. The sound goes to the output chosen in System Settings → Sound.
 
 ### No picture at all
 
 1. The phone shows a reason, and the log has it: see the table above.
-2. The phone says it is mirroring and the TV shows nothing: the doctor must say that mpv is there. Without
-   mpv the receiver takes the picture and has nothing to show it with.
-3. The app on the phone is protected (banking, some video services): Android sends black for those.
-
-**Waiting for `feat/mirror-fullscreen`:** the TV's full-screen view, turning the phone, and what the remote does
-while mirroring.
+2. The app on the phone is protected (banking, some video services): Android sends black for those.
 
 ### The phone says it was sent, but the app did not open
 
-1. Find the cast in the log. `Command <id>: <player> opened it, …` means the app confirmed it.
-   `<player> has not confirmed it yet`, then `Command <id> failed: timeout (<player> did not confirm)`, means the
-   app was asked and did not answer.
-2. For YouTube, films and Couchside the bridge does the opening: `systemctl --user status bigscreen-bridge`.
-3. Open the app on the TV by hand once. If it does not start there either, the fault is in the app.
+The phone is told each step: opening the app, searching, shown, playing. **Opening** means the app took it,
+not that it plays; the phone never sends it a second time by itself.
 
-**Waiting for `feat/native-routing`:** what the phone shows for each step, and opening the app's screen again
-without playing twice.
+| On the phone | What it means |
+|---|---|
+| "… accepted this but has not confirmed that it plays" | a minute went by without the app saying so: look at the TV |
+| "… shows this, but it has not started playing" | normal for films: pick a stream on the TV |
+| "The TV app did not confirm it opened this" | the app was asked and never answered: it failed |
+| "Music is playing, but Couchside could not be opened." | the music plays; the phone offers to open the screen again, which never plays twice |
 
-### It opened in the wrong app
+In the log, a cast is `Command <id>: <status>, <step>`, then `<player> opened it, …`, `<player> has not
+confirmed it yet`, `the <player> screen was not opened: <code>` or `failed: <code> (<player>)`. Links are
+named by service and kind (`It was a spotify track, read in 0.42 s`), never by address or title.
 
-Pick the app on the phone before sending, or set the TV's default under Settings → Default players. A link
-that opens in the web browser has a note on the phone that says why; see the codes in
+1. For YouTube, films and Couchside the bridge does the opening: `systemctl --user status bigscreen-bridge`.
+2. Open the app on the TV by hand once. If it does not start there either, the fault is in the app.
+
+### It opened in the wrong app, or no app can be chosen
+
+Pick the app on the phone before sending, or set the TV's default under Settings → Default players. The TV
+only picks an app by itself that can really open the link; the phone shows why another cannot, and the log
+says `Player <player> is <state>` when that changes:
+
+| State | What it means | What to do |
+|---|---|---|
+| `ready` | running and answering | |
+| `launchable` | closed; it is started for the cast | |
+| `unreachable` | open but not answering, or the bridge or Music Assistant is away | wait, or restart it; the queue waits for it |
+| `uncontrollable` | installed without its bridge hook, or Music Assistant is not connected | install the app's current version, or connect it (below) |
+| `missing` | not installed | install it |
+
+When no app can open a link, the phone gets that reason and nothing opens. A link that opens in the web
+browser has a note on the phone that says why; see the codes in
 [DIAGNOSTICS.md](../packaging/docs/DIAGNOSTICS.md).
-
-**Waiting for `feat/native-routing`:** how the TV chooses when an app is closed, missing or cannot be controlled.
 
 ### Music Assistant is not connected
 
 The phone or the TV says `Music Assistant is not connected on this TV (Settings → Connections)`: no address
-and token are stored. Enter them on the TV under Settings → Connections. Another message there comes from
-trying to connect: check that Music Assistant's web page opens from the same network, and that the token
-is still valid.
+and token are stored. Being signed in to Couchside is not enough. Enter them on the TV under Settings →
+Connections, or in a terminal on the TV (over SSH, as the TV's user), where a long token is easier to paste:
+
+```sh
+couchloom-cast-connect                                    # what is connected, and what is not
+couchloom-cast-connect music_assistant                    # asks for the address and a long-lived token
+couchloom-cast-connect music_assistant --from-couchside   # or takes the ones Couchside has
+couchloom-cast-connect music_assistant --speaker "Living Room"
+```
+
+In the Flatpak the command is `flatpak run --command=couchloom-cast-connect
+io.github.plasmabigscreensuite.CouchloomCast`, and it can only read Couchside's settings when that folder is
+shown to it for this one time:
+
+```sh
+flatpak run --command=couchloom-cast-connect \
+  --filesystem=~/.var/app/io.github.shreyasajj.Couchside/config/couchside:ro \
+  io.github.plasmabigscreensuite.CouchloomCast music_assistant --from-couchside
+```
+
+The settings are tested before they are kept, and the token is never printed. Another message comes from
+trying to connect: check that Music Assistant's web page opens from the same network, and that the token is
+still valid.
 
 `No Music Assistant speaker is set` means it is connected, but the TV does not know which speaker is its own:
-choose one in the same place.
+choose one in the same place or with `--speaker`. Without a choice the bridge names the TV's own.
 
-**Waiting for `feat/native-routing`:** what happens to a Spotify link when Music Assistant has no Spotify.
+### A song opens a search instead of playing
+
+Music Assistant cannot play that exact link: it has no account for the service (`Music Assistant has no
+Spotify account set up, so it cannot play this link`), the account may not play it, or Music Assistant is away.
+The TV then searches Couchside for the title and artist the link's public page names, and plays nothing by
+itself. The phone shows the reason, and the same recording from a service that does work as another choice.
+To play such links directly, set the service up in Music Assistant.
 
 ## Reporting a problem
 

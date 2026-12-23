@@ -73,10 +73,9 @@ stored 0600, and the token is never an argument and never printed. Without a spe
 used, which the bridge names. In the Flatpak:
 
 ```sh
-flatpak run --command=python3 \
+flatpak run --command=couchloom-cast-connect \
   --filesystem=~/.var/app/io.github.shreyasajj.Couchside/config/couchside:ro \
-  io.github.plasmabigscreensuite.CouchloomCast -m couchloom_adapters.tools.connect \
-  music_assistant --from-couchside
+  io.github.plasmabigscreensuite.CouchloomCast music_assistant --from-couchside
 ```
 
 ## Diagnostics for a failed playback

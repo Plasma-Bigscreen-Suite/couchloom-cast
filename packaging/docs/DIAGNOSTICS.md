@@ -31,12 +31,13 @@ python3 "$(flatpak info --show-location io.github.plasmabigscreensuite.Couchloom
 | TV certificate | `identity.cert.pem` is readable and valid; a warning 30 days before it ends |
 | Browser certificate | your browser address answers with a valid certificate; a warning 14 days before it ends |
 | KDE Bigscreen UI | `org.kde.bigscreen.ui` is installed (warns; casting works without it) |
-| mpv | `mpv` is on `PATH` (warns; YouTube, films and photos work without it) |
+| mpv | `mpv` is on `PATH` (warns; direct videos, files and screen mirroring need it, YouTube, films and photos do not) |
 | aiortc | the receiver's Python loads it; for the Flatpak from the host, its files are there (warns; only screen mirroring needs it) |
+| libpulse-simple | the library a mirroring phone's sound is played with loads (warns; the picture is mirrored without it). Not from the host for the Flatpak: its runtime has it |
 | Sound output | the sound server names a default output, and it is not the dummy one (warns). The name is not printed |
-| Addresses | the interfaces that are up and the home addresses mirroring offers to phones; public ones are only counted. Warns about bridges, VPNs, a second network and a missing IPv4 address |
+| Addresses | the interfaces that are up and the home addresses mirroring offers to phones; public ones are only counted and never offered. Warns about a second network, a missing IPv4 address, and bridges or VPNs when the TV has nothing else to offer |
 | Network address | the receiver answers on the TV's own address, not only on 127.0.0.1. The TV asks itself, so this proves nothing about the network |
-| UDP | a UDP port can be opened on each address, as each mirror does; nothing is sent |
+| UDP | a UDP port can be opened on each address, as each mirror does, from the range in `media/mirror.json` when there is one ([NETWORK.md](../../docs/NETWORK.md#a-smaller-udp-range)); nothing is sent |
 | Firewall | whether ufw, firewalld or nftables is on. Their rules need root, so it says which ports to look for instead; inside the Flatpak it says it cannot check |
 | Phone (`--peer`) | whether the phone is behind a router, is connected to the receiver now, and answers a ping. It cannot prove that the phone's UDP reaches the TV, and says so |
 
@@ -130,10 +131,9 @@ their streams: if links that used to play now say "could not be read", update
 or two of its publication. A queued Twitch or Vimeo item finds its stream again when it starts,
 so a channel that went offline in the meantime fails then with the same reason.
 
-**Music says `player_missing`.** Music plays through Music Assistant. Check
-`~/.config/couchloom-cast/media/music_assistant.json` (address, token, player) on the TV in
-the connection settings. Known issue in this release: the room name the receiver sends must match a
-Music Assistant player name; see `tests/e2e/MATRIX.md`.
+**Music says `player_missing`.** Music plays through Music Assistant, and the message says what is
+missing: the connection, or this TV's speaker. Set them on the TV under Settings → Connections or with
+`couchloom-cast-connect` ([TROUBLESHOOTING.md](../../docs/TROUBLESHOOTING.md#music-assistant-is-not-connected)).
 
 **Photos from a private album are refused.** The phone needs the private albums permission,
 given to that device on the TV.
@@ -170,8 +170,40 @@ casts the owner marked private) are never published to Home Assistant, by design
   warning with the next step.
 - `uninstall.sh` removes the program, the unit, the launcher and the menu entry and keeps your
   settings and paired devices; `uninstall.sh --purge` removes those too.
-- A failed upgrade can be rolled back by pointing `~/.local/share/couchloom-cast/current` at the
-  previous folder in `releases/` and restarting the service.
+- A failed upgrade can be rolled back: see [below](#upgrading-and-going-back).
+
+## Upgrading and going back
+
+The release notes on GitHub are made from the commits; what an owner has to know or do is here.
+
+**To the release with sound and smooth mirroring** (its phones' log lines say `first picture`, older ones `first frame`). Nothing has to be done: the
+nightly update installs it, and phones stay paired.
+
+- The TV and the phone can be updated in any order. An older phone app mirrors the picture as before,
+  smoothly; a newer one on an older receiver does the same. Sound needs both.
+- The per-user install can mirror for the first time: it now brings aiortc. It uses the system's mpv and
+  `libpulse-simple` (`libpulse0` on KDE neon). The doctor names what is missing.
+- Mirroring uses home-network addresses only. A phone that has only a public IPv6 address, or that comes
+  in through a VPN with one, can no longer mirror.
+- Behind a firewall the UDP ports can now be narrowed: [NETWORK.md](../../docs/NETWORK.md#a-smaller-udp-range).
+- A song Music Assistant cannot play opens a search in Couchside instead of failing. An app that cannot be
+  controlled is no longer chosen by itself.
+
+**Going back.** Turn automatic updates off, or the next night brings the newer release again; this does
+both:
+
+```sh
+curl -fsSL https://github.com/Plasma-Bigscreen-Suite/couchloom-cast/releases/latest/download/get.sh |
+    COUCHLOOM_CAST_VERSION=v0.4.1 sh -s -- --no-auto-update            # the per-user install
+curl -fsSL https://github.com/Plasma-Bigscreen-Suite/couchloom-cast/releases/latest/download/get.sh |
+    COUCHLOOM_CAST_VERSION=v0.4.1 sh -s -- --flatpak --no-auto-update  # the Flatpak
+```
+
+Settings, pairings and connections are kept, and `media/mirror.json` is ignored by older releases. A
+search that is still in the queue or the history cannot be opened by them; remove it. The per-user install
+also keeps the release before the current one: point `~/.local/share/couchloom-cast/current` at that
+folder in `releases/` and `systemctl --user restart couchloom-castd`. To follow the releases again:
+`systemctl --user enable --now couchloom-cast-update.timer`.
 
 ## The Flatpak's receiver does not start after an update
 
