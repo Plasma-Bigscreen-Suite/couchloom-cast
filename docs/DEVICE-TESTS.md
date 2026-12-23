@@ -81,6 +81,7 @@ All wait for audio.
 | S12 | The per-user install on a TV without `libpulse-simple`, or with the sound server stopped | the picture is mirrored; the phone and the doctor say there is no sound | manual, needs hardware |
 | S13 | Play a 440 Hz tone for 11 minutes and record what the TV plays; note the log's last line about sound | `ran out 0 time(s), 0 packet(s) left out`; no silent 10 ms; every 10 s within 0.05 % of the average pitch | failed 2026-12-23 before the fix (19 times, 10 silences, 0.11 %); to do again |
 | S14 | Flash and beep together, at least 20 times, on a quiet network and while scrolling; note `drift` and `latency` of `mirror.stats` at each beep | the measured offsets' median within 40 ms; measured less `drift` stays the same from run to run (it is the phone's own: about -55 ms on a Pixel 10); `latency` below 100 ms ten seconds after the start on a quiet network | manual, needs hardware |
+| S15 | Mirror a piano piece and one with long held chords for five minutes each, scrolling now and then; listen, and note `splices` of `mirror.stats` | no clicks, doubled notes or wavering; less than three splices a minute after the first ten seconds, hardly any forced | manual, needs hardware and ears |
 
 ## Mirroring: remote and focus
 

@@ -855,6 +855,7 @@ MIRROR_STATS = Obj(
                 "output_latency": _MEASURED,
                 "ran_out": Maybe(Int(0)),
                 "left_out": Maybe(Int(0)),
+                "splices": Maybe(Obj({"removed": Int(0), "repeated": Int(0), "forced": Int(0)}, extra=True)),
             },
             extra=True,
         ),

@@ -8,6 +8,7 @@ Read this before relying on anything not in the base contract.
 Additive; the protocol stays 1.
 
 - `mirror_stats.audio` gains optional `latency`, `output_latency` (seconds or null), `ran_out` and `left_out` (counts or null). Why: the delay of the sound and its gaps were only in the log, or nowhere.
+- `mirror_stats.audio` gains optional `splices {removed, repeated, forced}` (counts, or null). Why: the TV shortens and lengthens the sound to keep its buffer, and nobody could see how often, or whether it had to where it may be heard.
 - `mirror_stats.audio.drift` keeps its name and unit and is now measured where the window took the picture. Why: it was worked out from how long pictures were meant to be held, less 20 ms assumed for the panel, so it read 40 ms whenever pictures were held.
 
 ### 2026-12-23: mirroring with sound, and casts that open in the right app

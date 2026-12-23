@@ -295,6 +295,7 @@ class WebRTCMirrorReceiver:
                 "output_latency": _rounded(player.queued if player and state.audio == "playing" else None),
                 "ran_out": player.level.gaps if player else None,
                 "left_out": player.skipped if player else None,
+                "splices": player.level.splices if player else None,
             },
         }
 
@@ -424,10 +425,12 @@ class WebRTCMirrorReceiver:
         if stats is None:
             return
         video, audio = stats["video"], stats["audio"]
+        splices = audio["splices"] or {"removed": 0, "repeated": 0, "forced": 0}
         LOG.info(
             "Mirror %s: %s %sx%s, pictures per second %s received, %s decoded, %s shown; %.1f Mbit/s, "
             "%s packet(s) lost; %d picture(s) skipped, longest stall %.1f s, window %s; sound %s, "
-            "%s behind the picture, %s in the receiver, ran out %d time(s), %d packet(s) left out",
+            "%s behind the picture, %s in the receiver, ran out %d time(s), %d packet(s) left out, "
+            "spliced %d time(s), %d of them forced",
             mirror_id,
             video["codec"],
             video["width"],
@@ -445,6 +448,8 @@ class WebRTCMirrorReceiver:
             "not measured how long" if audio["latency"] is None else f"{audio['latency'] * 1000:.0f} ms",
             audio["ran_out"] or 0,
             audio["left_out"] or 0,
+            splices["removed"] + splices["repeated"],
+            splices["forced"],
         )
 
     async def _fail(self, mirror_id: str, problem: Problem) -> None:

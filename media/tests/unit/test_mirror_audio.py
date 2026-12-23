@@ -2,19 +2,16 @@
 
 from __future__ import annotations
 
-import json
 import math
 import random
 from array import array
-from itertools import accumulate, pairwise
-from pathlib import Path
 from statistics import fmean
 
 import pytest
+from mirror_replay import Played, phone_trace, slowdown, steady
 
 from couchloom_media import mirror_audio
 from couchloom_media.mirror_audio import (
-    CAPACITY,
     RATE,
     Level,
     LipSync,
@@ -22,7 +19,6 @@ from couchloom_media.mirror_audio import (
     SoundDelay,
     load_pulse,
     pulse_reachable,
-    splice,
     stretch,
 )
 
@@ -40,95 +36,16 @@ def test_stretching_keeps_the_ends_and_the_channels_apart():
     assert stretch(b"\0" * 4, 3) == b"\0" * 4  # one sample: nothing to interpolate
 
 
-class Played:
-    """The player and a sound server, by a clock of their own: what ``Level`` makes of arrivals."""
-
-    BLOCK = 1024 / RATE  # what the TV's sound server takes at a time, or plays silence for
-
-    def __init__(self, arrivals, held=(), *, device=0.0, ppm=0.0, moved=None, stale=(), wakes=0.0):
-        """``held``: when the player's thread did not run. ``device``: the output's own latency, and
-        ``moved`` (when, new latency) another one's. ``ppm``: how much faster the TV's clock is.
-        ``stale``: (packet, seconds) that the process stood still for while it read the latency, which
-        ``AudioPlayer`` then does not pass on.
-        ``wakes``: how long the output takes to start."""
-        self.level = level = Level()
-        self.gaps: list[tuple[float, float]] = []  # when, how long
-        self.silence: list[float] = []  # what the player itself put in, after the start
-        self.changes: list[int] = []
-        self.levels: list[tuple[float, float]] = []
-        self.left_out = 0
-        self.splices: list[tuple[float, int]] = []
-        stale = dict(stale)
-        now, end, pull, began, held, waiting = 0.0, None, 0.0, 0.0, list(held), 0
-        for n, arrival in enumerate(arrivals):
-            now = max(now, arrival)
-            for start, stop in held:
-                if start <= now < stop:
-                    now = stop
-            while waiting < len(arrivals) and arrivals[waiting] <= now:
-                waiting += 1
-            if moved and now >= moved[0]:
-                device = moved[1]
-            while end is not None and pull <= now:  # a block of sound, or of silence when it is not whole
-                if end - pull < self.BLOCK:
-                    if self.gaps and sum(self.gaps[-1]) == pytest.approx(pull):
-                        self.gaps[-1] = (self.gaps[-1][0], self.gaps[-1][1] + self.BLOCK)
-                    else:
-                        self.gaps.append((pull, self.BLOCK))
-                    end += self.BLOCK
-                pull += self.BLOCK
-            latency = device + max((end or now) - max(now, began), 0.0)
-            if n in stale:
-                now, latency = now + stale[n], None
-            plan = level.plan(latency, (waiting - n - 1) * 0.02, now, 0.02)
-            if plan is None:
-                self.left_out += 1
-                continue
-            silence, change = plan
-            if level.splice:  # a sound that always matches itself, after 9 ms
-                self.splices.append((now, level.splice))
-                change += level.splice * 432
-                level.spliced(level.splice * 432)
-            if n:
-                self.silence.append(silence)
-            if end is None:
-                end = pull = began = now + wakes
-            end += (silence + 0.02 + change / RATE) / (1 + ppm / 1e6)
-            self.changes.append(plan[1])
-            self.levels.append((now, end - now))
-            now = max(now, end - CAPACITY)  # the write blocks while the server is full
-
-    def mean(self, start: float, stop: float = 1e9) -> float:
-        return fmean(level for at, level in self.levels if start <= at < stop)
-
-    def off_pitch(self, seconds: float = 10) -> float:
-        """The most any ``seconds`` of the sound are off their own pitch."""
-        count = int(seconds * 50)
-        sums = list(accumulate(self.changes, initial=0))
-        return max(abs(b - a) for a, b in zip(sums, sums[count:], strict=False)) / (count * 960)
-
-
-def steady(seconds: float, jitter: float = 0.004) -> list[float]:
-    rng = random.Random(1)
-    return [n / 50 + rng.random() * jitter for n in range(int(seconds * 50))]
-
-
 @pytest.mark.parametrize("device", [0.0, 0.04])
 def test_a_real_phones_sound_plays_without_a_gap_at_its_own_pitch(device):
-    trace = json.loads((Path(__file__).parents[1] / "data" / "phone-sound-arrivals.json").read_text())
-    arrivals = [ms / 1000 for ms in trace["arrivals_ms"]]
-    played = Played(arrivals, [(a / 1000, b / 1000) for a, b in trace["held_ms"]], device=device)
+    arrivals, held = phone_trace()
+    played = Played(arrivals, held, device=device)
     assert played.gaps == [] and played.level.gaps == 0 and played.left_out == 0
     assert played.level.floor == pytest.approx(device, abs=0.005)
     assert max(map(abs, played.changes)) == 1  # a sample in 960: 1.8 cents; 5 can be heard
     assert abs(sum(played.changes)) / (len(arrivals) * 960) < 0.0005
     assert sum(map(bool, played.changes)) < len(arrivals) / 2  # not at the limit all the time
-    assert played.mean(30) < 0.15
-
-
-def phone_trace() -> tuple[list[float], list[tuple[float, float]]]:
-    trace = json.loads((Path(__file__).parents[1] / "data" / "phone-sound-arrivals.json").read_text())
-    return [ms / 1000 for ms in trace["arrivals_ms"]], [(a / 1000, b / 1000) for a, b in trace["held_ms"]]
+    assert played.mean(30) < 0.17  # its latest packets are 85 ms late
 
 
 def test_a_latency_that_could_not_be_read_changes_nothing():
@@ -219,48 +136,33 @@ def test_a_phone_whose_first_packets_are_late_is_there_within_seconds():
     arrivals = [max(0.1 * (1 - n / 200), 0) + at for n, at in enumerate(steady(60))]
     played = Played(arrivals)
     assert played.gaps == [] and played.left_out == 0 and played.off_pitch() < 0.0005
-    assert played.mean(2, 4) > 0.17 and played.mean(9) < 0.08
-    assert {way for _, way in played.splices} == {-1}
+    assert played.mean(2, 3) > 0.17 and played.mean(9) < 0.08
+    assert all(joined < 0 for _, joined in played.splices)
 
 
 def test_a_phone_that_slows_down_is_followed_before_the_sound_runs_out():
     """A Pixel 10 while it scrolls: each packet 60 ms later than before within five seconds, and jitter."""
     rng = random.Random(4)
-    lateness = [0.06 * min(max((n - 1000) / 250, 0), 1) + rng.random() * 0.03 for n in range(4000)]
+    quiet = 4500  # packets: nothing is left of what the start had to spare
+    lateness = [
+        0.06 * min(max((n - quiet) / 250, 0), 1) + rng.random() * (0.03 if n > quiet else 0.004)
+        for n in range(quiet + 3000)
+    ]
     played = Played([n / 50 + late for n, late in enumerate(lateness)])
     assert played.gaps == [] and played.level.gaps == 0 and not any(played.silence)
-    assert any(way == 1 and 18 < at < 27 for at, way in played.splices)
+    assert played.mean(80, 90) < 0.07
+    assert 3 <= sum(joined > 0 and 90 <= at < 97 for at, joined in played.splices) <= 8
 
 
-def sound(wave) -> bytes:
-    return array("h", [round(wave(i)) for i in range(960) for _ in "lr"]).tobytes()
-
-
-@pytest.mark.parametrize("hertz", [110, 440, 3000])
-@pytest.mark.parametrize("longer", [True, False])
-def test_periods_are_taken_out_and_repeated_without_a_seam(hertz, longer):
-    def wave(i):
-        return 8000 * math.sin(2 * math.pi * hertz * i / RATE)
-
-    pcm = sound(wave)
-    out = array("h", splice(pcm, longer, 0.85))[::2]
-    samples = len(out) - 960
-    assert 100 < (samples if longer else -samples) <= 480
-    assert abs(samples * hertz / RATE - round(samples * hertz / RATE)) < 0.05  # whole periods
-    assert out[0] == 0 and out[-1] == array("h", pcm)[-1]
-    steepest = 8000 * 2 * math.pi * hertz / RATE
-    assert max(abs(b - a) for a, b in pairwise(out)) < steepest * 1.05 + 2
-
-
-def test_a_sound_that_does_not_match_itself_is_left_alone_unless_it_must_be():
-    rng = random.Random(2)
-    noise = sound(lambda i: rng.gauss(0, 3000))
-    assert splice(noise, False, 0.85) is noise
-    assert len(splice(noise, True, -1.0)) > len(noise)
-    assert len(splice(bytes(len(noise)), False, 0.85)) == len(noise) - 480 * 4  # silence: as much as goes
-    late = sound(lambda i: 3000 if i > 900 else 0)  # nothing to compare where it is looked for
-    assert splice(late, False, 0.85) is late
-    assert splice(noise[:400], True, -1.0) == noise[:400]  # not a whole packet
+def test_sound_is_left_out_only_when_there_was_too_much_for_a_minute():
+    """What the network took once it takes again: with 15 s this was a joint every four seconds."""
+    played = Played(slowdown(660))
+    splices = played.level.splices
+    assert played.gaps == [] and played.level.gaps == 0 and played.left_out == 0
+    assert splices["removed"] == sum(joined < 0 for _, joined in played.splices)
+    assert splices["repeated"] == sum(joined > 0 for _, joined in played.splices)
+    assert splices["removed"] + splices["repeated"] < 40 and splices["forced"] <= 5
+    assert played.off_pitch() < 0.0005 and played.mean(20) < 0.2
 
 
 def test_treble_is_kept_where_a_sample_is_added():
@@ -321,6 +223,15 @@ def test_the_offset_is_measured_where_the_window_took_the_picture():
     for n in range(200):
         lip.picture_shown(90000 * n, n + 0.12)  # the window was slow
     assert lip.hold == pytest.approx(0.02) and lip.offset == pytest.approx(0.01, abs=0.001)
+
+
+def test_the_time_in_the_receiver_is_followed_within_a_second():
+    """The figure is the buffer's: when that comes down after the start, so does it."""
+    delay = SoundDelay()
+    for n in range(100):
+        delay.arrived(960 * n, n / 50)
+        delay.heard(960 * n, n / 50 + (0.22 if n < 50 else 0.07))
+    assert delay.seconds == pytest.approx(0.07, abs=0.002)
 
 
 def test_how_long_sound_is_in_the_receiver():

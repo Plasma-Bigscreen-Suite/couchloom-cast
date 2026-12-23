@@ -593,11 +593,13 @@ async def test_the_phones_sound_is_played_in_step(need, caplog):
     # in the receiver: the output's 0.2 s less the packet itself, and what it waited for the next one
     assert 0.17 < stats["audio"]["latency"] < 0.35
     assert stats["audio"]["ran_out"] == 0 and stats["audio"]["left_out"] >= 0
+    assert stats["audio"]["splices"] == {"removed": 0, "repeated": 0, "forced": 0}
     assert output.played > 960
     assert 0 < receiver.sessions["m1"].sync.hold < 1 / 30
     await asyncio.sleep(0.6)
     assert "sound wanted, profile movie" in caplog.text and "Mirror m1: sound playing" in caplog.text
     assert "ms behind the picture" in caplog.text and "ms in the receiver, ran out 0 time(s)" in caplog.text
+    assert "0 packet(s) left out, spliced 0 time(s)" in caplog.text
     assert not privacy_findings(caplog.text)
     await phone.close()
     await receiver.stop("m1")

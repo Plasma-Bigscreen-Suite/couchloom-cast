@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import random
 import threading
 import time
 
@@ -116,7 +115,7 @@ def test_what_the_level_asks_for_is_done(bench, caplog):
     plans = [(0.02, 0), (0.0, -1), None, (0.0, 1)]
     seen = []
 
-    def plan(latency, waiting, now, seconds):
+    def plan(latency, waiting, now, seconds, kept):
         seen.append((latency, waiting, seconds))
         return plans[len(seen) - 1]
 
@@ -125,23 +124,29 @@ def test_what_the_level_asks_for_is_done(bench, caplog):
     assert b.outputs[0].written[1:] == [1920, 959, 961]  # silence and sound, shorter, longer
     assert b.player.skipped == 1 and seen == [(0.06, 0.0, 0.02)] * 4
     b.player.close()
-    assert "ran out 0 time(s), 1 packet(s) left out" in caplog.text
+    assert "ran out 0 time(s), 1 packet(s) left out; splices: 0 removed, 0 repeated" in caplog.text
 
 
-def test_a_splice_the_level_asks_for_is_done_and_told(bench):
+def test_a_splice_the_level_asks_for_is_done_and_told(bench, caplog):
+    caplog.set_level("INFO")
     b = bench()
+    b.feed(3)
+    level = b.player.level
+    level.plan = lambda *_: (0.0, 0)
+    level.splice, level.most, level.must = -1, 0.012, False
+    b.feed(1)  # kept back until the next one is there: silence, so any place will do
+    assert b.outputs[0].written[3:] == []
     b.feed(1)
-    told = []
-    b.player.level.plan = lambda *_: (0.0, 0)
-    b.player.level.spliced = told.append
-    b.player.level.splice, b.player.level.match = -1, 0.85
+    assert b.outputs[0].written[3:] == [1920 - 576]
+    assert [n for n, _ in b.heard] == [0, 1, 2, 0, 0]  # each of them is timed once
+    level.splice, level.most = 1, 0.02
     b.feed(1)
-    b.player.level.splice = 1
+    level.must = True
     b.feed(1)
-    noise = random.Random(1).randbytes(len(PACKET))
-    b.player.push(noise, 7)  # matches nothing: played as it is
-    until(lambda: len(b.heard) == 4)
-    assert b.outputs[0].written[1:] == [480, 1440, 960] and told == [-480, 480]
+    assert b.outputs[0].written[4:] == [1920, 1920]
+    assert level.splices == {"removed": 1, "repeated": 2, "forced": 1}
+    b.player.close()
+    assert "splices: 1 removed, 2 repeated, 1 of them forced" in caplog.text
 
 
 def test_a_latency_read_while_the_process_stood_still_is_read_again(bench):
@@ -158,7 +163,7 @@ def test_a_latency_read_while_the_process_stood_still_is_read_again(bench):
         read.append(0.06)
         return 0.06
 
-    def plan(latency, waiting, now, seconds):
+    def plan(latency, waiting, now, seconds, kept):
         seen.append((latency, time.monotonic() - now < 0.02))
         return 0.0, 0
 
