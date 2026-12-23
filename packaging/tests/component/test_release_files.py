@@ -15,7 +15,7 @@ echo "$*" >> "$PIP_LOG"
 case "$*" in
 "- "*) exec "$REAL_PYTHON" "$@" ;;
 *" download "*) for last; do :; done; : > "$last/yt_dlp-2026.12.12-py3-none-any.whl" ;;
-*" --no-deps "*) for last; do :; done; : > "$6/couchloom_${last##*/}-0.1.0-py3-none-any.whl" ;;
+*" --no-deps "*) for last; do :; done; : > "$7/couchloom_${last##*/}-0.1.0-py3-none-any.whl" ;;
 *) while [ "$1" != -c ]; do shift; done; cp "$2" "$PIP_LOG.pins"; : > "$4/aiortc-1.18.0-py3-none-any.whl" ;;
 esac
 """
