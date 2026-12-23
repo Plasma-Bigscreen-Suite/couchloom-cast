@@ -46,7 +46,7 @@ BigscreenUI.Page {
             text: page.browserReady
                   ? i18n("Scan to join in a browser. Guests can queue media and ask to play it now.")
                   : i18n("Guests join in a browser, so this TV needs its secure browser address first. "
-                         + "Set it in Settings, TV preferences.")
+                         + "Set it in Settings, Browser access.")
             color: Theme.text
             opacity: 0.88
             font.pixelSize: 24
@@ -108,10 +108,8 @@ BigscreenUI.Page {
                 focus: !page.browserReady
                 primary: true
                 iconName: "configure-symbolic"
-                text: i18n("Open TV preferences")
-                onClicked: {
-                    page.Window.window.openSettings(3)
-                }
+                text: i18n("Open Browser access")
+                onClicked: page.Window.window.openBrowserAccess()
             }
         }
     }

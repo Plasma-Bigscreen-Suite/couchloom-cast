@@ -2,8 +2,10 @@
 """couchloom-cast-doctor: what is running, what listens, what expires soon, and what to do.
 
 Standard library only; reads, never changes anything. Exit status 1 when something is broken
-(a ``fail`` line), else 0. ``--offline`` skips the one network check (the browser address's
-certificate, which the reverse proxy renews).
+(a ``fail`` line), else 0. ``--offline`` skips the one network check: the receiver's own test of
+the browser address (Settings, Browser access, Test on the TV), or only its certificate when the
+receiver does not answer. ``--proxy-config caddy`` (or ``nginx``) prints the reverse proxy's
+configuration instead; it may hold the proxy's shared secret, so it is printed only when asked.
 
 It knows three installs (``--install``, found by itself when not given):
 
@@ -241,7 +243,8 @@ def check_ports(places: Places, native: int | None, browser: int | None) -> list
                 "Is the receiver running? Is another program using the port? ss -ltnp | grep " + str(native),
             )
         )
-    origin = read_json(places.config / "settings.json").get("browser.origin")
+    settings = read_json(places.config / "settings.json")
+    origin = settings.get("browser.origin")
     if listening("127.0.0.1", browser):
         found.append(Finding("ok", f"The browser upstream listens on 127.0.0.1:{browser}"))
     elif origin:
@@ -252,6 +255,21 @@ def check_ports(places: Places, native: int | None, browser: int | None) -> list
                 "The reverse proxy has nothing to forward to",
             )
         )
+    proxy = settings.get("browser.proxy_address")
+    if origin and proxy:
+        lan = int(config.get("browser_lan_port", 8773))
+        if listening("127.0.0.1", lan):
+            found.append(
+                Finding("ok", f"Only the reverse proxy at {proxy} may connect from the network: port {lan}")
+            )
+        else:
+            found.append(
+                Finding(
+                    "fail",
+                    f"Nothing listens on port {lan} (the reverse proxy at {proxy})",
+                    f"Is another program using the port? ss -ltnp | grep {lan}; then restart the receiver",
+                )
+            )
     sock = places.runtime / "ui.sock"
     if sock.is_socket():
         mode = sock.stat().st_mode & 0o777
@@ -322,13 +340,105 @@ def remote_cert(host: str, port: int = 443, timeout: float = 5.0) -> dt.datetime
     return dt.datetime.fromtimestamp(ssl.cert_time_to_seconds(info["notAfter"]), dt.UTC)
 
 
+def ask_receiver(sock: Path, command: str, event: str = "", timeout: float = 60.0, **args) -> dict | None:
+    """One command on ``ui.sock``: its result, or with ``event`` the first such event that is no
+    longer ``checking``. None when the receiver is not there, refuses or does not know it."""
+    try:
+        with socket.socket(socket.AF_UNIX) as client:
+            client.settimeout(timeout)
+            client.connect(str(sock))
+            client.sendall(json.dumps({"id": 1, "command": command, **args}).encode() + b"\n")
+            for line in client.makefile("rb"):
+                message = json.loads(line)
+                if message.get("id") == 1 and not (event and message.get("ok")):
+                    return message.get("result") if message.get("ok") else None
+                if event and message.get("event") == event and not message["data"].get("checking"):
+                    return message["data"]
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+# What each step of the browser test found, and what to do (CONTRACT section 13).
+BROWSER_PROBLEMS = {
+    "dns": ("the name does not resolve on this network", "Add a DNS record that points at the proxy"),
+    "dns_unusable": (
+        "the name points at an address phones cannot use",
+        "Point it at the proxy's address on your network",
+    ),
+    "unreachable": ("nothing answers at the address", "Is the reverse proxy running and listening on 443?"),
+    "tls": ("what answers does not speak HTTPS", "Check the proxy's port and its TLS settings"),
+    "cert_untrusted": (
+        "the certificate is not from a trusted authority",
+        "Use a public certificate (DNS challenge); phones refuse this one",
+    ),
+    "cert_expired": ("the certificate has expired", "Check the proxy's automatic renewal"),
+    "cert_name": ("the certificate is for another name", "Issue it for exactly the browser address"),
+    "cert_expiring": (
+        "the certificate should have been renewed by now",
+        "Check the proxy's automatic renewal (Caddy: journalctl -u caddy)",
+    ),
+    "no_answer": ("the proxy did not answer in time", "Look at the proxy's log"),
+    "proxy_unreachable": (
+        "the proxy cannot reach this TV",
+        "Forward to the address in Settings, Browser access, Proxy configuration",
+    ),
+    "proxy_address": (
+        "the proxy connects from another address than the one set on the TV",
+        "Set the proxy's address in Settings, Browser access",
+    ),
+    "proxy_secret": (
+        "the proxy does not send this TV's X-Couchloom-Proxy header",
+        "Copy the configuration again: couchloom-cast-doctor --proxy-config caddy",
+    ),
+    "redirect": ("the address redirects somewhere else", "Serve the TV at / without a redirect"),
+    "blocked": (
+        "the proxy refuses or asks for a sign-in",
+        "Let this name through without the proxy's sign-in",
+    ),
+    "other_site": ("another site answers there", "Forward this name to the TV"),
+    "host_header": ("the proxy does not pass the browser's host", "Send Host and X-Forwarded-Host unchanged"),
+    "origin_header": ("the proxy changes the Origin header", "Pass Origin through unchanged"),
+    "forwarded_for": (
+        "the proxy does not say which phone asks",
+        "Send X-Forwarded-For; until then all phones share one rate limit",
+    ),
+    "cookie_dropped": ("the proxy removes cookies", "Pass Set-Cookie and Cookie through unchanged"),
+    "cookie_changed": ("the proxy weakens cookies", "Leave Secure, HttpOnly, SameSite and Path alone"),
+    "websocket_blocked": ("WebSockets do not get through", "Pass the Upgrade and Connection headers"),
+    "page_missing": ("the web app is not served there", "Forward everything, not only /api"),
+    "page_headers": (
+        "the proxy removes the page's security headers",
+        "Leave Content-Security-Policy as the receiver sends it",
+    ),
+}
+
+
+def browser_findings(origin: str, check: dict) -> list[Finding]:
+    """The receiver's test as findings: one line when all is well, else one per problem."""
+    found = []
+    for step in check.get("steps", []):
+        if step.get("state") not in ("warn", "fail"):
+            continue
+        what, advice = BROWSER_PROBLEMS.get(step.get("reason"), ("it does not work", "See DIAGNOSTICS.md"))
+        detail = f" ({step['detail']})" if step.get("detail") else ""
+        found.append(Finding(step["state"], f"{origin}: {what}{detail}", advice))
+    if check.get("ok"):
+        found.insert(0, Finding("ok", f"{origin} reaches this TV: certificate, cookies and WebSocket work"))
+    return found
+
+
 def check_browser(places: Places, offline: bool, now: dt.datetime | None = None) -> list[Finding]:
     origin = read_json(places.config / "settings.json").get("browser.origin")
     if not origin:
-        return [Finding("ok", "Browser access is off (iPhone and guests need it; see packaging/caddy)")]
+        return [Finding("ok", "Browser access is off (iPhone and guests need it: Settings, Browser access)")]
     host = urlsplit(origin).hostname or ""
     if offline:
-        return [Finding("ok", f"Browser address {origin} (certificate not checked: --offline)")]
+        return [Finding("ok", f"Browser address {origin} (not tested: --offline)")]
+    tested = ask_receiver(places.runtime / "ui.sock", "browser.test", event="browser")
+    if tested and tested.get("last"):
+        return browser_findings(origin, tested["last"])
+    # The receiver is not running (or older): the certificate can still be looked at.
     expires = remote_cert(host, urlsplit(origin).port or 443)
     if expires is None:
         return [
@@ -435,6 +545,11 @@ def run(argv: list[str] | None = None) -> int:
     parser.add_argument("--browser-port", type=int)
     parser.add_argument("--json", action="store_true")
     parser.add_argument(
+        "--proxy-config",
+        choices=("caddy", "nginx"),
+        help="print the reverse proxy's configuration for browser access and stop",
+    )
+    parser.add_argument(
         "--install",
         choices=(NATIVE, FLATPAK, SANDBOX),
         help="which install to check (default: found by itself)",
@@ -442,6 +557,13 @@ def run(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     kind = args.install or install_kind()
     places = Places.from_env(kind=kind)
+    if args.proxy_config:
+        answer = ask_receiver(places.runtime / "ui.sock", "browser.config", proxy=args.proxy_config)
+        if answer is None:
+            print("Start the receiver and set the browser address first.", file=sys.stderr)
+            return 1
+        print(answer["text"], end="")
+        return 0
     names = {
         NATIVE: "the per-user install",
         FLATPAK: f"the Flatpak {APP_ID}",

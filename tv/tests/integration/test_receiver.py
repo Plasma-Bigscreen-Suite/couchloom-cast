@@ -230,3 +230,32 @@ def test_artwork_and_history_replay_from_the_receiver(qapp, castd):
         finished, model.send("history.replay", {"history_id": history[0]["history_id"], "action": "later"})
     )
     assert not ok and error["code"] == "invalid_request"
+
+
+def test_browser_access_is_set_up_tested_and_turned_off(qapp, castd):
+    """The Browser access section's commands, answered and followed by the real receiver."""
+    receiver = castd("household-owner")
+    model, finished, resyncs = connect(receiver.socket)
+
+    def send(command: str, args: dict):
+        _id, _c, ok, result, error = result_of(finished, model.send(command, args))
+        return ok, result, error
+
+    ok, _result, error = send("settings.set", {"key": "browser.origin", "value": "http://cast.example"})
+    assert not ok and error["message"]  # the TV shows this sentence
+    # nothing answers there: a name that never resolves (RFC 6761)
+    ok, _result, error = send("settings.set", {"key": "browser.origin", "value": "https://Cast.Invalid/"})
+    assert ok, error
+    assert pump(5, lambda: model.snapshot["browser"]["origin"] == "https://cast.invalid")
+    assert model.snapshot["browser"]["state"] == "set_up"
+    ok, config, error = send("browser.config", {"proxy": "caddy"})
+    assert ok, error
+    assert config["text"].startswith("cast.invalid {")
+
+    assert send("browser.test", {})[0]
+    assert pump(30, lambda: model.snapshot["browser"]["last"] is not None)
+    browser = model.snapshot["browser"]
+    assert (browser["state"], browser["reason"], browser["checking"]) == ("problem", "dns", False)
+    assert send("browser.off", {})[0]
+    assert pump(5, lambda: model.snapshot["browser"]["state"] == "off")
+    assert not resyncs

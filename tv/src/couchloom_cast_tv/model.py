@@ -82,6 +82,9 @@ COMMANDS = {
     "hello",
     "info",
     "update.request",  # added 2026-12-23 (CONTRACT section 12)
+    "browser.test",  # added 2026-12-23 (CONTRACT section 13)
+    "browser.config",
+    "browser.off",
     "art.get",  # an older receiver without it answers "Unknown command": placeholders then
 }
 # Other Bigscreen apps the TV app hands over to (T18 Open Couchside, T20 Find in Stremio).

@@ -79,7 +79,8 @@ BigscreenUI.ApplicationWindow {
         targets[index].forceActiveFocus()
     }
 
-    // Leave any full-screen view and open a Settings category (0 connections ... 3 preferences).
+    // Leave any full-screen view and open a Settings category (0 connections ... 3 preferences,
+    // 4 browser access).
     function openSettings(category: int): void {
         while (pageStack.depth > 1)
             pageStack.pop(null, T.StackView.Immediate)
@@ -87,10 +88,15 @@ BigscreenUI.ApplicationWindow {
         settingsPage.choose(category)
     }
 
+    // Settings, Browser access: how iPhones and guests reach this TV. Any screen that needs it links
+    // here by this name (guest access; the AirPlay guide's line about links from an iPhone).
+    function openBrowserAccess(): void { openSettings(settingsPage.browserAccess) }
+
     readonly property var screens: ({
         welcome: welcomeComponent, pair: pairComponent, guest: guestComponent, player: playerComponent,
         slideshow: slideshowComponent, couchside: couchsideComponent, airplay: airplayComponent,
-        history: historyComponent
+        history: historyComponent, browserProxy: browserProxyComponent, browserTest: browserTestComponent,
+        browserPhone: browserPhoneComponent
     })
 
     // Push a full-screen view; Back (the StackView's handler) pops exactly one.
@@ -126,6 +132,9 @@ BigscreenUI.ApplicationWindow {
     Component { id: couchsideComponent; CouchsidePage {} }
     Component { id: airplayComponent; AirPlayPage {} }
     Component { id: historyComponent; HistoryPage {} }
+    Component { id: browserProxyComponent; BrowserProxyPage {} }
+    Component { id: browserTestComponent; BrowserTestPage {} }
+    Component { id: browserPhoneComponent; BrowserPhonePage {} }
 
     // -- what the receiver asks for ---------------------------------------------------------
 
@@ -191,16 +200,17 @@ BigscreenUI.ApplicationWindow {
     }
 
     // Fixture mode only: open the screen a screenshot or test asks for (T01 ... T20, T21 Phones,
-    // T22 Cast history). Decision surfaces (T05, T08, T12, T17, T20) come from the fixture's
+    // T22 Cast history, T23 ... T26 Browser access). Decision surfaces (T05, T08, T12, T17, T20) come from the fixture's
     // `surface` and need nothing here.
     function showScreen(id: string): void {
         const views = { T01: "welcome", T03: "pair", T04: "guest", T06: "player", T10: "slideshow",
-                        T11: "slideshow", T18: "couchside", T19: "airplay", T22: "history" }
-        const sectionOf = { T02: 0, T07: 1, T09: 2, T13: 5, T14: 5, T15: 5, T16: 5, T21: 3 }
+                        T11: "slideshow", T18: "couchside", T19: "airplay", T22: "history",
+                        T24: "browserProxy", T25: "browserTest", T26: "browserPhone" }
+        const sectionOf = { T02: 0, T07: 1, T09: 2, T13: 5, T14: 5, T15: 5, T16: 5, T21: 3, T23: 5 }
         if (sectionOf[id] !== undefined) {
             section(sectionOf[id])
             if (sectionOf[id] === 5)
-                settingsPage.choose({ T13: 0, T14: 1, T15: 2, T16: 3 }[id])
+                settingsPage.choose({ T13: 0, T14: 1, T15: 2, T16: 3, T23: settingsPage.browserAccess }[id])
         } else if (views[id]) {
             const page = open(views[id])
             if (id === "T11" && page)

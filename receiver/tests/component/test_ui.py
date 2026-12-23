@@ -253,3 +253,24 @@ async def test_internal_error_and_timeout_replies(rx, ui, monkeypatch):
 
     monkeypatch.setattr(rx, "connections_list", slow)
     assert (await ui.call("connections.list"))["error"]["code"] == "unavailable"
+
+
+async def test_browser_access_commands(rx, ui):
+    assert (await ui.ok("browser.status"))["state"] == "off"
+    assert (await ui.call("browser.test"))["error"]["code"] == "conflict"
+    await ui.ok("settings.set", key="browser.origin", value="https://cast.home.example")
+
+    async def nowhere(host, port):
+        raise OSError("NXDOMAIN")
+
+    rx.browser.resolve = nowhere
+    started = await ui.ok("browser.test")  # answers at once; the result is an event
+    schemas.validate("browser", started)
+    assert started["checking"] is True and started["last"] is None
+    await settle(rx)
+    done = await ui.ok("browser.status")
+    assert (done["state"], done["reason"], done["checking"]) == ("problem", "dns", False)
+    assert [e["data"]["checking"] for e in ui.events if e.get("event") == "browser"][-1] is False
+    assert "reverse_proxy" in (await ui.ok("browser.config", proxy="caddy"))["text"]
+    assert (await ui.call("browser.config"))["error"]["code"] == "invalid_request"
+    assert (await ui.ok("browser.off"))["state"] == "off"

@@ -8,6 +8,7 @@ machine's own receiver, services or home is read.
 import json
 import os
 import signal
+import socket
 import subprocess
 import sys
 import time
@@ -87,7 +88,7 @@ def test_the_doctor_reads_a_running_receiver_then_a_stopped_one(home, tmp_path, 
     assert findings[f"The browser upstream listens on 127.0.0.1:{castd.ready['browser_port']}"] == "ok"
     assert findings["The TV app's local socket is private"] == "ok"
     assert findings["mpv is installed (direct videos and files)"] == "ok"
-    assert findings["Browser access is off (iPhone and guests need it; see packaging/caddy)"] == "ok"
+    assert findings["Browser access is off (iPhone and guests need it: Settings, Browser access)"] == "ok"
     made = [what for what, level in findings.items() if what.startswith("The TV's certificate is valid for")]
     assert len(made) == 1 and findings[made[0]] == "ok"  # the receiver made its identity at start
     assert set(findings.values()) <= {"ok", "warn"}
@@ -120,3 +121,31 @@ def test_the_receiver_log_passes_the_privacy_check(castd, tmp_path):
         [sys.executable, str(PRIVACY), "--log", str(leaky)], capture_output=True, text=True, check=False
     )
     assert flagged.returncode == 1 and "leaky.log: LAN address: 192.168.1.44" in flagged.stdout
+
+
+def ask(castd, **command):
+    with socket.socket(socket.AF_UNIX) as client:
+        client.settimeout(10)
+        client.connect(castd.ready["ui_socket"])
+        client.sendall(json.dumps({"id": 1, **command}).encode() + b"\n")
+        for line in client.makefile("rb"):
+            message = json.loads(line)
+            if message.get("id") == 1:
+                return message
+
+
+def test_the_doctor_runs_the_receivers_browser_test_and_prints_the_proxy_configuration(home, castd):
+    script = [sys.executable, str(DOCTOR)]
+
+    def run(*args):
+        return subprocess.run(
+            [*script, *args], env=environment(), capture_output=True, text=True, timeout=90, check=False
+        )
+
+    assert run("--proxy-config", "caddy").returncode == 1  # no address yet
+    origin = "https://cast.home.example"  # .example never resolves
+    assert ask(castd, command="settings.set", key="browser.origin", value=origin)["ok"]
+    assert "reverse_proxy 127.0.0.1:" in run("--proxy-config", "caddy").stdout
+    ports = [f"--{name}-port={castd.ready[f'{name}_port']}" for name in ("native", "browser")]
+    findings = {f["what"]: f["level"] for f in json.loads(run("--json", *ports).stdout)}
+    assert findings[f"{origin}: the name does not resolve on this network (cast.home.example)"] == "fail"
