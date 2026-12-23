@@ -379,9 +379,8 @@ class WebRTCMirrorReceiver:
         """Notice a phone that vanished: the TV must not stand under a dead picture for long."""
         while True:
             await asyncio.sleep(self.silent / 6)
-            if session.heard is None or session.state.state != "live":
-                continue
-            quiet = time.monotonic() - session.heard
+            live = session.heard is not None and session.state.state == "live"  # else: ``_deadline``
+            quiet = time.monotonic() - session.heard if live else 0.0
             if quiet >= self.gone:
                 LOG.info("Mirror %s: nothing from the phone for %.0f s", mirror_id, quiet)
                 await self.stop(mirror_id)
