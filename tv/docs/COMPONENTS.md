@@ -15,6 +15,7 @@ at the pin: `KeyNavigationGroup`, `EnterKeyHandler` and `BackHandler` included.
 | `CastRoundButton.qml` | `RoundButton` | Round transport buttons (T10, T18) with the same ring; `flat` for secondary ones. |
 | `CastRow.qml` | `ButtonDelegate` | Settings and list rows: icon, title, description, value and chevron. Uses the delegate's leading and trailing slots. |
 | `CastSwitchRow.qml` | `SwitchDelegate`, `SwitchIndicator` | On/off rows (T11, T15, T16). |
+| `DrawerKeys.qml` | (none) | Keeps the focus in an open `ContextDrawer` when a choice row's list closes (Qt Quick gives it to the page underneath). |
 | `CastComboRow.qml` | `ComboBoxDelegate` | Choice rows (T11, T14, T15, T16). |
 | `ConfirmDialog.qml`, `TextDialog.qml` | `Dialog`, `DialogButtonBox`, `TextField` | Ask before removing things; edit the TV name and browser address. |
 | `ConnectionLayer.qml` | `PlaceholderMessage`, `BusyIndicator` | Connecting, offline and timed-out states with Try again. |
@@ -62,7 +63,7 @@ at the pin: `KeyNavigationGroup`, `EnterKeyHandler` and `BackHandler` included.
 | T10 Slideshow | `SlideshowPage.qml` | `Page`, `KeyNavigationGroup`, `PlaceholderMessage` | CastRoundButton, two-layer crossfade |
 | T11 Slideshow options | `SlideshowOptions.qml` | `ContextDrawer`, `ContextDrawerHeader`, `ComboBoxDelegate`, `SwitchDelegate` | ConfirmDialog (live album) |
 | T12 Screen mirror | `MirrorView.qml` | `BackHandler`, `KeyNavigationGroup`, `BusyIndicator`, `Label` | DecisionPanel, CastButton, MirrorDetails, ConfirmDialog |
-| T13 Connections | `ConnectionsPane.qml` | `ContextDrawer`, `ContextDrawerHeader`, `BusyIndicator`, `ButtonDelegate` | — |
+| T13 Connections | `ConnectionsPane.qml` | `ContextDrawer`, `ContextDrawerHeader`, `BusyIndicator`, `ButtonDelegate`, `ComboBoxDelegate`, `SwitchDelegate`, `Label` | ConfirmDialog |
 | T14 Default players | `PlayersPane.qml` | `ComboBoxDelegate`, `BusyIndicator` | — |
 | T15 Phone permissions | `PermissionsPane.qml` | `ComboBoxDelegate`, `SwitchDelegate`, `PlaceholderMessage` | permission rows |
 | T16 TV preferences | `PreferencesPane.qml` | `ButtonDelegate`, `SwitchDelegate`, `ComboBoxDelegate` | TextDialog, ConfirmDialog (Update now while something plays) |
