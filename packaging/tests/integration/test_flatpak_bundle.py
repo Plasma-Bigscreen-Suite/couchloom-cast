@@ -523,7 +523,8 @@ def service(installed, receiver, monkeypatch):
     dropin = units / f"{SERVICE}.d/private.conf"
     dropin.parent.mkdir(parents=True, exist_ok=True)
     # The test starts the service more often than systemd allows by default (5 times in 10 seconds).
-    dropin.write_text("[Unit]\nStartLimitIntervalSec=0\n[Service]\n" + "".join(f"Environment={k}={v}\n" for k, v in private.items()))
+    environment = "".join(f"Environment={name}={path}\n" for name, path in private.items())
+    dropin.write_text(f"[Unit]\nStartLimitIntervalSec=0\n[Service]\n{environment}")
     bystanders = {pid for pid, _ in doctor.flatpak_receivers()}
     assert len(bystanders) == 1
     made = Service(units, bystanders)
