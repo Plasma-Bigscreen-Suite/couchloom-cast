@@ -557,6 +557,16 @@ class AirPlayReceiver(Protocol):
 
 
 @runtime_checkable
+class SignInSource(Protocol):
+    """Optional extra of a ``Connection`` (added 2026-12-23): connect with the sign-in another app on
+    this TV has (``source``, "couchside" for Music Assistant). Like ``configure``: tried first, kept only
+    when it works. A ``Problem`` when there is nothing to use; its message is shown on the TV, so it
+    holds no path and no secret."""
+
+    async def import_from(self, source: str) -> ServiceStatus | Problem: ...
+
+
+@runtime_checkable
 class StatePublisher(Protocol):
     """Home Assistant and similar: receives redacted snapshots (private sessions already removed)."""
 

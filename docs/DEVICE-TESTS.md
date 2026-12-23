@@ -115,8 +115,9 @@ All wait for audio.
 | C14 | share | Tap send twice; and turn Wi-Fi off right after sending | one playback (also D41) | manual, needs hardware |
 | C15 | share | A cast that is accepted and then fails (stop the player's app while it opens) | the phone changes from accepted to failed, with the reason | manual, needs hardware |
 | C16 | share | Force-stop the phone app, then share from the Sharesheet | works from a cold start | manual, needs hardware |
-| C17 | | `couchloom-cast-connect music_assistant --from-couchside`, in the Flatpak with the folder shown to it | connected without typing a token; C03 works after it | manual, needs hardware |
+| C17 | | `couchloom-cast-connect music_assistant --from-couchside`, in the Flatpak | connected without typing a token; C03 works after it | manual, needs hardware |
 | C18 | | C03 with Couchside unable to open (its window closed at once) | the music plays once; the phone says Couchside did not open and opens it on request, without starting the song again | manual, needs hardware |
+| C19 | | Settings, Connections, Music Assistant, **Use Couchside's sign-in** on the TV, with both Flatpaks; then with Couchside signed out; then with Couchside installed after the receiver started | connected, and C03 works; the TV says Couchside is not signed in; found after one restart of the receiver | manual, needs hardware |
 
 ## GrapheneOS
 

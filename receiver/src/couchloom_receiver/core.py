@@ -3462,12 +3462,24 @@ class Receiver:
                 status = await self.airplay.configure(values, force)
             else:
                 status = await asyncio.wait_for(connection.configure(values), 20.0)
+        elif action == "import":
+            use = getattr(connection, "import_from", None)
+            if use is None or not isinstance(values, str):
+                raise ApiError("invalid_request", "There is no sign-in to use for this")
+            status = await asyncio.wait_for(use(values), 20.0)
+            if isinstance(status, Problem):
+                LOG.info("Connection %s: no sign-in to use (%s)", cid, status.code)
+                raise ApiError(status.code, status.message)
+            LOG.info("Connection %s: tried the sign-in of %s, %s", cid, values, status.state)
         elif cid == self.airplay.id:
             status = await self.airplay.configure({"enabled": "false"}, force)
         else:
             status = await asyncio.wait_for(connection.disconnect(), 20.0)
-        self.connection_states[cid] = status.state
-        self._emit("receiver", self._view_receiver)
+        if status.state == "error" and action in ("configure", "import"):
+            await self._refresh_connections()  # settings that failed were not kept: say what is in use
+        else:
+            self.connection_states[cid] = status.state
+            self._emit("receiver", self._view_receiver)
         return {"id": status.id, "name": status.name, "state": status.state, "detail": status.detail}
 
     # ================================================================================================

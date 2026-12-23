@@ -30,6 +30,8 @@ new route does too. CONTRACT section 5 ("Routing and progress"), 8 and 10 ("Mirr
 - media, adapters: the Music Assistant connection's `player_id` field gains `choices [{"id","name"}]` (the speakers Music Assistant knows) after a successful test, and `connections.configure` without `url` changes only the values given. CONTRACT section 8 now names the argument of `connections.*` as the receiver always read it (`connection`, not `id`). New command `couchloom-cast-connect` (a client of the UI socket) connects it from a terminal on the TV.
 - receiver, adapters: **`music_search`** media type, `ref {"query"}`. Fixtures `responses/resolve-music-search.json`, `resolve-uncontrollable.json`, `command-opening.json`, `command-shown.json`, `command-partial.json`; `players.json`, `info.json`, `resolve-matched.json` extended.
 - receiver, adapters: optional `Resolver.label(url)` (service and kind, for the log only).
+- media, receiver: UI-socket command **`connections.import {connection, source}`** (section 8; `source` `couchside` for `music_assistant`), port `SignInSource.import_from`, schema `connection_status`, fixtures `responses/connection-imported.json`, `connection-import-failed.json`. Why: Music Assistant can be connected from the TV without a terminal, and the token never passes through the TV app.
+- media: `connections.configure` for Music Assistant keeps the speaker when `player_id` is not given (it was reset), and tries new settings on a connection of its own: one that fails, or is cut off, changes nothing (before, the refused token stayed in use until a restart).
 
 ### Earlier entries
 

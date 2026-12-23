@@ -26,10 +26,10 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from couchloom_media import couchside
 from couchloom_media.plugin import runtime_dir
 
 MUSIC = "music_assistant"
-COUCHSIDE = "io.github.shreyasajj.Couchside"
 MAX_LINE = 32 * 1024 * 1024  # the socket's first message is the TV's whole state
 
 
@@ -63,35 +63,6 @@ class Client:
                         return answer.get("result")
                     raise ConnectError(str((answer.get("error") or {}).get("message") or "Refused"))
         raise ConnectError("Couchloom Cast closed the connection")
-
-
-def couchside_folders() -> list[Path]:
-    home = Path.home()
-    return [home / ".var/app" / COUCHSIDE / "config/couchside", home / ".config/couchside"]
-
-
-def from_couchside(folders: list[Path]) -> dict[str, str]:
-    """The Music Assistant address and token Couchside is signed in with, read only."""
-
-    def read(path: Path) -> dict[str, Any]:
-        try:
-            data = json.loads(path.read_text())
-        except (OSError, ValueError):
-            return {}
-        return data if isinstance(data, dict) else {}
-
-    for folder in folders:
-        try:
-            token = (folder / "token").read_text().strip()
-        except OSError:
-            continue
-        # the typed address wins, else the server the token was made for
-        url = read(folder / "settings.json").get("server_url") or read(folder / "token_server.json").get(
-            "base_url"
-        )
-        if token and isinstance(url, str):
-            return {"url": url, "token": token}
-    raise ConnectError("Couchside is not signed in to Music Assistant here, or its settings cannot be read")
 
 
 def speaker_id(wanted: str, choices: list[dict[str, str]]) -> str:
@@ -147,8 +118,10 @@ async def run(args: argparse.Namespace) -> int:
     if set(values) & set(secrets):
         raise ConnectError("A secret in an argument can be read by other processes; use --secret-stdin")
     if args.from_couchside is not None:
-        folders = [args.from_couchside] if str(args.from_couchside) else couchside_folders()
-        values = {**from_couchside(folders), **values}
+        try:
+            values = {**couchside.sign_in([args.from_couchside] if args.from_couchside else None), **values}
+        except couchside.SignInError as exc:
+            raise ConnectError(str(exc)) from None
     if args.secret_stdin and secrets:
         values[secrets[0]] = sys.stdin.readline().strip()
     if not values and args.speaker is None:

@@ -19,6 +19,8 @@ from harness.clients import ApiFailure
 FILM = "https://www.imdb.com/title/tt9000002/?ref_=ext_shr_lnk"
 SERIES = "https://m.imdb.com/title/tt9100001/"  # the catalog also has a film for this id, a wrong one
 STUBBED = "https://www.imdb.com/title/tt9100002/"  # and for this one the series again, called a film
+KITCHEN = fx.KITCHEN_PLAYER
+COUCHSIDE_CONFIG = ".var/app/io.github.shreyasajj.Couchside/config/couchside"
 
 
 async def paired(world):
@@ -247,3 +249,28 @@ async def test_connecting_music_assistant_from_the_tvs_terminal(world):
     code, out = await connect()
     assert code == 0 and "music_assistant: connected" in out
     assert fx.MA_TOKEN not in world.log()
+
+
+async def test_connecting_music_assistant_from_the_tvs_settings(world):
+    """The TV app's row: the receiver reads Couchside's sign-in itself, and tells no one the token."""
+    ask = {"connection": "music_assistant", "source": "couchside"}
+    await world.ui.call("connections.configure", connection="music_assistant", values={"player_id": KITCHEN})
+    with pytest.raises(ApiFailure) as none:
+        await world.ui.call("connections.import", **ask)
+    assert "Couchside is not signed in to Music Assistant." in str(none.value)
+    folder = Path(os.environ["HOME"]) / COUCHSIDE_CONFIG
+    folder.mkdir(parents=True)
+    (folder / "token_server.json").write_text(f'{{"base_url": "{world.ma.url}"}}')
+    (folder / "token").write_text("wrong-token-0123456789")
+    failed = await world.ui.call("connections.import", **ask)
+    assert failed["state"] == "error" and "refused the token" in failed["detail"]
+    phone = await paired(world)
+    assert (await phone.resolve(fx.VIOLET_SPOTIFY_LINK))["candidates"][0]["media"]["type"] == "music_track"
+    (folder / "token").write_text(fx.MA_TOKEN)
+    done = await world.ui.call("connections.import", **ask)
+    assert (done["state"], done["detail"]) == ("connected", "Speaker: Kitchen")
+    assert fx.MA_TOKEN not in str(done) + str(await world.ui.call("connections.list"))
+    for path in ("/connections/import", "/connections.import", "/connections"):
+        with pytest.raises(ApiFailure) as refused:  # a phone cannot do this
+            await phone.post(path, ask)
+        assert refused.value.code == "not_found"

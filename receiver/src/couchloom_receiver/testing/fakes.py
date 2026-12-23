@@ -665,6 +665,14 @@ class FakeConnection:
     def __init__(self, cid: str, name: str, state: str = "not_configured"):
         self.id, self.name, self.state = cid, name, state
         self.configured: list[Mapping[str, str]] = []
+        self.sign_in: ServiceStatus | Problem | None = None  # what ``import_from`` answers, when not success
+
+    async def import_from(self, source: str) -> ServiceStatus | Problem:
+        if self.id != "music_assistant" or source != "couchside":
+            return Problem("invalid_request", "There is no sign-in to use from there")
+        if self.sign_in is None:
+            self.state = "connected"
+        return self.sign_in or await self.status()
 
     async def status(self) -> ServiceStatus:
         return ServiceStatus(self.id, self.name, self.state)

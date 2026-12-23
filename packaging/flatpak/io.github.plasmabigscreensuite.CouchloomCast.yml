@@ -46,6 +46,9 @@ finish-args:
   - --talk-name=org.freedesktop.ScreenSaver
   # The bridge's token, read-only: one folder of the host's config, never written.
   - --filesystem=xdg-config/bigscreen-bridge:ro
+  # Couchside's sign-in to Music Assistant (its address and token), read-only: read only when a person
+  # at the TV chooses "Use Couchside's sign-in", so that nobody types a long token with a remote.
+  - --filesystem=~/.var/app/io.github.shreyasajj.Couchside/config/couchside:ro
   # The person's colour scheme (a high-contrast theme wins over the app's colours).
   - --filesystem=xdg-config/kdeglobals:ro
 cleanup-commands:

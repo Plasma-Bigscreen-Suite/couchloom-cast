@@ -1,0 +1,10 @@
+{
+ "_comment": "connections.import on the local UI socket: Couchside's sign-in works and is kept.",
+ "_schema": "connection_status",
+ "value": {
+  "id": "music_assistant",
+  "name": "Music Assistant",
+  "state": "connected",
+  "detail": "Speaker: Living Room speaker"
+ }
+}

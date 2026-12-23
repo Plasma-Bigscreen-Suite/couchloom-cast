@@ -228,7 +228,7 @@ service is judged by its socket answering, since `systemctl` is out of reach).
 ## Permissions
 
 Each permission in the manifest and why it is needed. Nothing else of the host is visible: no home
-folder, no devices beyond the GPU, and one name on the system bus.
+folder (one folder of Couchside's settings, read only), no devices beyond the GPU, and one name on the system bus.
 
 | Permission | Why |
 |---|---|
@@ -244,6 +244,7 @@ folder, no devices beyond the GPU, and one name on the system bus.
 | `--system-talk-name=org.freedesktop.Avahi` | UxPlay registers `_airplay._tcp` and `_raop._tcp` with the host's `avahi-daemon`; the receiver asks it whether the name is really on the network before it says so. Avahi can also browse the network's services, which `--share=network` allows anyway. |
 | `--talk-name=org.freedesktop.ScreenSaver` | Keeps the screen on while an iPhone mirrors or plays a video (`Inhibit`, `UnInhibit`). |
 | `--filesystem=xdg-config/bigscreen-bridge:ro` | Bigscreen Bridge's token (`config.json`), read only. |
+| `--filesystem=~/.var/app/io.github.shreyasajj.Couchside/config/couchside:ro` | **This lets the receiver read Couchside's sign-in to Music Assistant**: the server's address and the token, which can control everything Music Assistant does. Read only; nothing of Couchside's is changed. It is there so that music can be connected on the TV without typing a long token with a remote. The receiver reads it only when a person at the TV chooses "Use Couchside's sign-in" (or runs `couchloom-cast-connect … --from-couchside`), then keeps its own copy (0600) and never shows or logs it. The whole folder, not single files, because Couchside replaces those. Take it away with `flatpak override --user --nofilesystem='~/.var/app/io.github.shreyasajj.Couchside/config/couchside' io.github.plasmabigscreensuite.CouchloomCast`; the sign-in is then typed. |
 | `--filesystem=xdg-config/kdeglobals:ro` | The person's colour scheme, so a high-contrast theme wins over the app's colours. Read only. |
 
 Transfers, settings, pairings, history and the TV identity live in the sandbox's own

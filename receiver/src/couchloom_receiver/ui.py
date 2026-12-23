@@ -180,9 +180,8 @@ class UiServer:
 
         async def connections(sub: Subscriber, d: dict[str, Any]) -> Any:
             action = d["command"].split(".", 1)[1]
-            return await r.connection_call(
-                d.get("connection"), action, d.get("values"), force=d.get("force") is True
-            )
+            given = d.get("source" if action == "import" else "values")
+            return await r.connection_call(d.get("connection"), action, given, force=d.get("force") is True)
 
         async def connections_list(sub: Subscriber, d: dict[str, Any]) -> Any:
             return await r.connections_list()
@@ -281,6 +280,7 @@ class UiServer:
             "connections.list": connections_list,
             "connections.test": connections,
             "connections.configure": connections,
+            "connections.import": connections,
             "connections.disconnect": connections,
             "players.list": players_list,
             "players.set_default": players_set_default,

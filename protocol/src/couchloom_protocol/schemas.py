@@ -1063,6 +1063,18 @@ REQUESTS: dict[str, Schema] = {
     "update_request": UPDATE_REQUEST,
     "settings_put": SETTINGS_PUT,
 }
+# -- local UI socket: the answer of connections.test/configure/import/disconnect ------------------------
+
+CONNECTION_STATUS = Obj(
+    {
+        "id": ID,
+        "name": NAME,
+        "state": Str(enum=("connected", "off", "error", "not_configured", "unsupported")),
+        "detail": Maybe(TEXT),
+    },
+    extra=True,
+)
+
 RESPONSES: dict[str, Schema] = {
     "error": ERROR,
     "info": INFO,
@@ -1084,6 +1096,7 @@ RESPONSES: dict[str, Schema] = {
     "mirror_stats": MIRROR_STATS,
     "airplay_health": AIRPLAY_HEALTH,
     "airplay_log": AIRPLAY_LOG,
+    "connection_status": CONNECTION_STATUS,
     "update": UPDATE,
     "update_state": UPDATE_STATE,
     "update_status": UPDATE_STATUS,

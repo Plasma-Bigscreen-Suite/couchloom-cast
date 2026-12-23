@@ -178,8 +178,9 @@ browser has a note on the phone that says why; see the codes in
 ### Music Assistant is not connected
 
 The phone or the TV says `Music Assistant is not connected on this TV (Settings → Connections)`: no address
-and token are stored. Being signed in to Couchside is not enough. Enter them on the TV under Settings →
-Connections, or in a terminal on the TV (over SSH, as the TV's user), where a long token is easier to paste:
+and token are stored. When Couchside on this TV is signed in, open Settings → Connections → Music Assistant
+on the TV and choose **Use Couchside's sign-in**. Otherwise use a terminal on the TV (over SSH, as the TV's
+user), where a long token can be pasted:
 
 ```sh
 couchloom-cast-connect                                    # what is connected, and what is not
@@ -189,16 +190,17 @@ couchloom-cast-connect music_assistant --speaker "Living Room"
 ```
 
 In the Flatpak the command is `flatpak run --command=couchloom-cast-connect
-io.github.plasmabigscreensuite.CouchloomCast`, and it can only read Couchside's settings when that folder is
-shown to it for this one time:
+io.github.plasmabigscreensuite.CouchloomCast`.
 
-```sh
-flatpak run --command=couchloom-cast-connect \
-  --filesystem=~/.var/app/io.github.shreyasajj.Couchside/config/couchside:ro \
-  io.github.plasmabigscreensuite.CouchloomCast music_assistant --from-couchside
-```
+"Couchside is not signed in to Music Assistant, or Couchloom Cast may not read its sign-in" in the Flatpak:
+sign in to Couchside first. If its settings folder did not exist yet when the receiver started (Couchside was
+installed or opened for the first time later), restart the receiver once: `systemctl --user restart
+couchloom-castd`. Only the Flatpak version of Couchside can be read from the Flatpak.
 
-The settings are tested before they are kept, and the token is never printed. Another message comes from
+New settings are tried on a connection of their own for up to 15 seconds and kept only when they work; until
+then, and when they fail, what was there goes on. The speaker chosen before stays. When the new server does not
+have that speaker, the connection is saved all the same, music uses the TV's own speaker, and the TV says
+so. The token is never printed. Another message comes from
 trying to connect: check that Music Assistant's web page opens from the same network, and that the token is
 still valid.
 
