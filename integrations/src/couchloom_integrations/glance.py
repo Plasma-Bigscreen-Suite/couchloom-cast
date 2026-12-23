@@ -61,10 +61,15 @@ def added_notices(previous: Mapping[str, Any] | None, current: Mapping[str, Any]
         found = queue.get("items") if isinstance(queue.get("items"), list) else []
         return [item for item in found if isinstance(item, Mapping)]
 
-    before = {item.get("item_id") for item in items(previous)}
-    asking = {
-        request.get("command_id") for request in current.get("requests") or [] if isinstance(request, Mapping)
-    }
+    def asked(snapshot: Mapping[str, Any]) -> set[Any]:
+        requests = snapshot.get("requests") or []
+        return {request.get("command_id") for request in requests if isinstance(request, Mapping)}
+
+    # An item whose request was still open in the previous snapshot was held back there, so it is
+    # still new now: the owner's answer can reach the queue one snapshot before the request goes.
+    held = asked(previous)
+    before = {item.get("item_id") for item in items(previous) if item.get("command_id") not in held}
+    asking = asked(current)
     notices = []
     for item in items(current):
         if item.get("item_id") in before or is_private(item) or item.get("command_id") in asking:

@@ -213,6 +213,7 @@ class Receiver:
         self._work: set[asyncio.Task[Any]] = set()
         self._unsubscribe: list[Callable[[], None]] = []
         self._publish_handle: asyncio.TimerHandle | None = None
+        self._publish_order = asyncio.Lock()
         self._last_launch = -1e9
 
     # ================================================================================================
@@ -521,12 +522,15 @@ class Receiver:
         self._publish_handle = loop.call_later(0.2, fire)
 
     async def _publish(self) -> None:
-        snapshot = self.snapshot(publisher())
-        for target in list(self.registry.publishers):
-            try:
-                await asyncio.wait_for(target.publish(snapshot), CALL_TIMEOUT)
-            except Exception as error:
-                LOG.warning("A state publisher failed: %s", type(error).__name__)
+        # One round at a time: publishers compare each snapshot with the one before, so a slow
+        # publisher must not let a newer snapshot overtake an older one further down the list.
+        async with self._publish_order:
+            snapshot = self.snapshot(publisher())
+            for target in list(self.registry.publishers):
+                try:
+                    await asyncio.wait_for(target.publish(snapshot), CALL_TIMEOUT)
+                except Exception as error:
+                    LOG.warning("A state publisher failed: %s", type(error).__name__)
 
     # ================================================================================================
     # surfaces (T05, T08, T12, T17, T20 over another app)
