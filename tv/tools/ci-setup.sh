@@ -21,13 +21,25 @@ set -eu
 level=${1:-all}
 commit=ef7d939b8de6485ae2a64a7bce21182cd7991df6
 lock="$(dirname "$0")/../requirements-ci.txt"
+# Every download gets a time limit and three tries: a stalled mirror otherwise holds the job
+# until its 45-minute limit. The echo names the step, so a slow one shows in the log.
+net() {
+    limit=$1
+    shift
+    try=1
+    until echo "ci-setup: $1 ${2:-} ${3:-} (try $try)" && timeout "$limit" "$@"; do
+        [ "$try" -lt 3 ] || return 1
+        try=$((try + 1))
+        sleep 5
+    done
+}
 if [ "$level" = unit ]; then
-    dnf -y -q install --setopt=install_weak_deps=False \
+    net 600 dnf -y -q install --setopt=install_weak_deps=False \
         python3-pyside6 dbus-daemon python3-pip python3-pytest
-    python3 -m pip install -q --no-deps --require-hashes --break-system-packages -r "$lock"
+    net 300 python3 -m pip install -q --no-deps --require-hashes --break-system-packages -r "$lock"
     exit 0
 fi
-dnf -y -q install --setopt=install_weak_deps=False \
+net 900 dnf -y -q install --setopt=install_weak_deps=False \
     cmake gcc-c++ git gettext extra-cmake-modules \
     qt6-qtbase-devel qt6-qtdeclarative-devel kf6-kirigami-devel kf6-ki18n-devel \
     kf6-kcolorscheme-devel kf6-kcoreaddons-devel kf6-kconfig-devel \
@@ -37,9 +49,12 @@ dnf -y -q install --setopt=install_weak_deps=False \
     python3-aiohttp python3-zeroconf python3-cryptography
 # segno (QR codes) and the coverage tools (coverage, pytest-cov): pip, from a lock with hashes,
 # nothing else resolved.
-python3 -m pip install -q --no-deps --require-hashes --break-system-packages -r "$lock"
+net 300 python3 -m pip install -q --no-deps --require-hashes --break-system-packages -r "$lock"
 src=$(mktemp -d)
-git clone -q https://invent.kde.org/libraries/bigscreen-ui.git "$src"
+# Fetching into an existing repository can be retried after a try that timed out.
+git init -q "$src"
+net 300 git -C "$src" fetch -q https://invent.kde.org/libraries/bigscreen-ui.git \
+    '+refs/heads/*:refs/remotes/origin/*'
 git -C "$src" checkout -q "$commit"
 cmake -S "$src" -B "$src/build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr \
     -DBUILD_TESTING=OFF > "$src/configure.log"

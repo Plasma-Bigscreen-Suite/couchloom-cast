@@ -263,6 +263,7 @@ def check_identity(places: Places, now: dt.datetime | None = None) -> list[Findi
 
 def remote_cert(host: str, port: int = 443, timeout: float = 5.0) -> dt.datetime | None:
     context = ssl.create_default_context()
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
     try:
         with (
             socket.create_connection((host, port), timeout=timeout) as raw,
