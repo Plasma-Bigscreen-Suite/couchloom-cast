@@ -492,7 +492,9 @@ class WebRTCMirrorReceiver:
         workers = session.tasks - {asyncio.current_task()}
         for task in workers:
             task.cancel()
-        release = asyncio.create_task(self._release(session, workers))
+        # Begun at once, not at the loop's next turn: the window closes the moment the session is over.
+        loop = asyncio.get_running_loop()
+        release = asyncio.Task(self._release(session, workers), loop=loop, eager_start=True)
         try:
             await asyncio.shield(release)
         except asyncio.CancelledError:  # the TV shuts down meanwhile: no window and no sound stays behind
