@@ -855,7 +855,15 @@ MIRROR_STATS = Obj(
             extra=True,
         ),
         "audio": Obj(
-            {"state": Str(enum=C.MIRROR_AUDIO), "codec": Maybe(Str(16)), "drift": Maybe(Num())}, extra=True
+            {"state": Str(enum=C.MIRROR_AUDIO), "codec": Maybe(Str(16)), "drift": Maybe(Num())},
+            {
+                "latency": _MEASURED,
+                "output_latency": _MEASURED,
+                "ran_out": Maybe(Int(0)),
+                "left_out": Maybe(Int(0)),
+                "splices": Maybe(Obj({"removed": Int(0), "repeated": Int(0), "forced": Int(0)}, extra=True)),
+            },
+            extra=True,
         ),
     },
     {"silent": _MEASURED},

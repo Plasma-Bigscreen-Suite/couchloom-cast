@@ -20,6 +20,11 @@ so. A session is ``live`` from the first picture its window took, not from the f
 session that never connects, fails, or is stopped from either end is closed and its resources are
 released.
 
+Python's garbage collector stops every thread while it looks through all objects. With the receiver's
+70,000 that took 45 to 70 ms on the television, about once a second while a phone mirrors, and found
+nothing: pictures and sound stood still for it. So what exists when a session starts is put out of its
+sight until the session ends (``gc.freeze``); what the session makes is still collected, in a moment.
+
 Diagnostics: each session logs at INFO what the offer and the answer carry (codecs, candidates
 by kind, never an address), the ICE, DTLS and connection states, the first picture, every size
 change, stalls over a second with where the time went, and what it measured (after 10, 20 and 30
@@ -33,6 +38,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import gc
 import ipaddress
 import logging
 import re
@@ -43,8 +49,15 @@ from typing import Any
 
 from couchloom_protocol.ports import ControlResult, MirrorState, Problem
 
-from .mirror_audio import FRAME_BYTES, AudioPlayer, LipSync, Output
-from .mirror_net import LanBitrateEstimator, install_estimator, keep_to_lan, lan_address, tune_answer
+from .mirror_audio import FRAME_BYTES, AudioPlayer, LipSync, Output, SoundDelay
+from .mirror_net import (
+    LanBitrateEstimator,
+    install_estimator,
+    keep_to_lan,
+    lan_address,
+    tell_of_the_end,
+    tune_answer,
+)
 from .mirror_stats import VideoStats
 from .mirror_video import LatestFrame, Window, WindowError
 
@@ -180,6 +193,7 @@ class Session:
     slot: LatestFrame = field(default_factory=LatestFrame)
     stats: VideoStats = field(default_factory=VideoStats)
     sync: LipSync = field(default_factory=LipSync)
+    delay: SoundDelay = field(default_factory=SoundDelay)
     started: float = field(default_factory=time.monotonic)
     progress: dict[str, bool] = field(
         default_factory=lambda: {"answered": False, "ice": False, "dtls": False}
@@ -267,7 +281,7 @@ class WebRTCMirrorReceiver:
                     inbound = {"packets_lost": report.packetsLost, "jitter": round(report.jitter, 4)}
             queued = session.video.track._queue.qsize()
         state = session.state
-        offset = session.sync.offset
+        player = session.player
         return {
             "connection": session.pc.connectionState,
             "since": round(time.monotonic() - session.started, 1),
@@ -283,7 +297,12 @@ class WebRTCMirrorReceiver:
             "audio": {
                 "state": state.audio,
                 "codec": _codec(session.audio),
-                "drift": None if offset is None else round(offset, 3),
+                "drift": _rounded(session.sync.offset),
+                "latency": _rounded(session.delay.seconds),
+                "output_latency": _rounded(player.queued if player and state.audio == "playing" else None),
+                "ran_out": player.level.gaps if player else None,
+                "left_out": player.skipped if player else None,
+                "splices": player.level.splices if player else None,
             },
         }
 
@@ -329,6 +348,8 @@ class WebRTCMirrorReceiver:
             wants_sound=audio and capable,
         )
         self.sessions[mirror_id] = session
+        gc.collect()
+        gc.freeze()
 
         @pc.on("track")
         def on_track(track: Any) -> None:
@@ -411,10 +432,12 @@ class WebRTCMirrorReceiver:
         if stats is None:
             return
         video, audio = stats["video"], stats["audio"]
+        splices = audio["splices"] or {"removed": 0, "repeated": 0, "forced": 0}
         LOG.info(
             "Mirror %s: %s %sx%s, pictures per second %s received, %s decoded, %s shown; %.1f Mbit/s, "
             "%s packet(s) lost; %d picture(s) skipped, longest stall %.1f s, window %s; sound %s, "
-            "%s behind the picture",
+            "%s behind the picture, %s in the receiver, ran out %d time(s), %d packet(s) left out, "
+            "spliced %d time(s), %d of them forced",
             mirror_id,
             video["codec"],
             video["width"],
@@ -429,6 +452,11 @@ class WebRTCMirrorReceiver:
             "slow" if video["renderer"]["backpressure"] else "keeping up",
             audio["state"],
             "not measured how far" if audio["drift"] is None else f"{audio['drift'] * 1000:.0f} ms",
+            "not measured how long" if audio["latency"] is None else f"{audio['latency'] * 1000:.0f} ms",
+            audio["ran_out"] or 0,
+            audio["left_out"] or 0,
+            splices["removed"] + splices["repeated"],
+            splices["forced"],
         )
 
     async def _fail(self, mirror_id: str, problem: Problem) -> None:
@@ -452,6 +480,7 @@ class WebRTCMirrorReceiver:
         session = self.sessions.pop(mirror_id, None)
         if session is None:
             return
+        gc.unfreeze()
         final = session.state
         if final.state != "failed":
             final = replace(final, state="ended")
@@ -463,6 +492,17 @@ class WebRTCMirrorReceiver:
         workers = session.tasks - {asyncio.current_task()}
         for task in workers:
             task.cancel()
+        # Begun at once, not at the loop's next turn: the window closes the moment the session is over.
+        loop = asyncio.get_running_loop()
+        release = asyncio.Task(self._release(session, workers), loop=loop, eager_start=True)
+        try:
+            await asyncio.shield(release)
+        except asyncio.CancelledError:  # the TV shuts down meanwhile: no window and no sound stays behind
+            await release
+            raise
+
+    @staticmethod
+    async def _release(session: Session, workers: set[asyncio.Task]) -> None:
         # The sound and the window first: nothing is heard or seen after the end. Closing the window
         # also frees a worker that is blocked on it.
         if session.player is not None:
@@ -502,6 +542,7 @@ class WebRTCMirrorReceiver:
                 if not await self._replace_window(mirror_id, session, reason):
                     return
                 continue
+            session.sync.picture_shown(_timestamp(session.video, frame), time.monotonic())
             self._shown(mirror_id, session, frame, session.stats.picture_shown())
 
     async def _replace_window(self, mirror_id: str, session: Session, reason: str) -> bool:
@@ -548,9 +589,14 @@ class WebRTCMirrorReceiver:
         def changed(state: str) -> None:  # from the player's thread
             if state != "playing":
                 session.sync.sound_ended()
+                session.delay.ended()
             loop.call_soon_threadsafe(self._sound_changed, mirror_id, state)
 
-        session.player = AudioPlayer(self.output, heard=session.sync.sound_heard, changed=changed)
+        def heard(timestamp: int | None, at: float) -> None:
+            session.sync.sound_heard(timestamp, at)
+            session.delay.heard(timestamp, at)
+
+        session.player = AudioPlayer(self.output, heard=heard, changed=changed)
         with contextlib.suppress(MediaStreamError):
             while True:
                 frame = await track.recv()
@@ -637,10 +683,11 @@ class WebRTCMirrorReceiver:
                 # Nothing but Opus: ``AudioPlayer`` takes 48 kHz stereo.
                 transceiver._codecs = [c for c in transceiver._codecs if c.name.lower() == "opus"]
                 _prompt_sound(receiver)
-                _listen(receiver, session.sync.audio)
+                _listen(receiver, session.sync.audio, _arrival(session.delay))
             transceiver.direction = "recvonly" if wanted else "inactive"
         for ice in connections.values():
             keep_to_lan(ice, refused=refused, heard=heard, **self.network)
+            tell_of_the_end(ice)
 
     def _dtls(self, mirror_id: str, state: str) -> None:
         LOG.info("Mirror %s: DTLS %s", mirror_id, state)
@@ -706,6 +753,14 @@ def _listen(receiver: Any, clock: Any, packet: Callable[[int, int], None] | None
         await handle_rtcp(rtcp)
 
     receiver._handle_rtp_packet, receiver._handle_rtcp_packet = on_rtp, on_rtcp
+
+
+def _arrival(delay: SoundDelay) -> Callable[[int, int], None]:
+    return lambda timestamp, _size: delay.arrived(timestamp, time.monotonic())
+
+
+def _rounded(seconds: float | None) -> float | None:
+    return None if seconds is None else round(seconds, 3)
 
 
 def _prompt_sound(receiver: Any) -> None:

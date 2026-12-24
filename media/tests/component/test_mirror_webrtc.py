@@ -4,6 +4,7 @@ address of this machine, with a window and a sound output the test controls."""
 from __future__ import annotations
 
 import asyncio
+import gc
 import logging
 import sys
 import threading
@@ -21,7 +22,13 @@ from couchloom_media.mirror import (
     aiortc_available,
 )
 from couchloom_media.mirror_audio import FRAME_BYTES, AudioError
-from couchloom_media.mirror_net import interface_addresses, keep_to_lan, lan_address, lan_addresses
+from couchloom_media.mirror_net import (
+    interface_addresses,
+    keep_to_lan,
+    lan_address,
+    lan_addresses,
+    tell_of_the_end,
+)
 from couchloom_media.mirror_video import WindowError
 
 
@@ -588,14 +595,61 @@ async def test_the_phones_sound_is_played_in_step(need, caplog):
             await asyncio.sleep(0.05)
     assert stats["audio"]["state"] == "playing" and stats["audio"]["codec"] == "OPUS"
     assert abs(stats["audio"]["drift"]) < 0.5
+    assert stats["audio"]["output_latency"] == 0.2
+    # in the receiver: the output's 0.2 s less the packet itself, and what it waited for the next one
+    assert 0.17 < stats["audio"]["latency"] < 0.35
+    assert stats["audio"]["ran_out"] == 0 and stats["audio"]["left_out"] >= 0
+    assert stats["audio"]["splices"] == {"removed": 0, "repeated": 0, "forced": 0}
     assert output.played > 960
     assert 0 < receiver.sessions["m1"].sync.hold < 1 / 30
     await asyncio.sleep(0.6)
     assert "sound wanted, profile movie" in caplog.text and "Mirror m1: sound playing" in caplog.text
-    assert "ms behind the picture" in caplog.text and not privacy_findings(caplog.text)
+    assert "ms behind the picture" in caplog.text and "ms in the receiver, ran out 0 time(s)" in caplog.text
+    assert "0 packet(s) left out, spliced 0 time(s)" in caplog.text
+    assert not privacy_findings(caplog.text)
     await phone.close()
     await receiver.stop("m1")
     assert output.closed.is_set()
+
+
+async def test_an_end_that_is_canceled_by_a_shutdown_still_releases_everything(need):
+    """The phone leaves and the TV stops at the same moment: what ends the session is canceled."""
+    need(aiortc_available(), "aiortc is not installed")
+    windows = Windows()
+    receiver = WebRTCMirrorReceiver(windows, connect_timeout=20)
+    assert (await receiver.start("m1", lambda _m: asyncio.sleep(0))).ok
+    session, closing, go = receiver.sessions["m1"], asyncio.Event(), asyncio.Event()
+
+    async def close() -> None:
+        closing.set()
+        await go.wait()
+        windows.made[0].closed = True
+
+    windows.made[0].close = close
+    ending = asyncio.create_task(receiver.stop("m1"))
+    await closing.wait()
+    ending.cancel()
+    await asyncio.sleep(0.01)
+    assert not ending.done()  # it waits for the window
+    go.set()
+    with pytest.raises(asyncio.CancelledError):
+        await ending
+    assert windows.made[0].closed and session.pc.connectionState == "closed"
+    assert all(task.done() for task in session.tasks)
+
+
+async def test_the_garbage_collector_leaves_what_was_there_alone(need):
+    """It stopped every thread for 60 ms a second to look through the whole receiver."""
+    need(aiortc_available(), "aiortc is not installed")
+    receiver = WebRTCMirrorReceiver(Windows(), connect_timeout=20)
+    before = gc.get_freeze_count()
+    assert (await receiver.start("m1", lambda _m: asyncio.sleep(0))).ok
+    try:
+        assert gc.get_freeze_count() > before + 10_000
+        assert len(gc.get_objects()) < 10_000  # what a collection looks through now
+    finally:
+        await receiver.stop("m1")
+    assert gc.get_freeze_count() == 0
 
 
 async def test_a_lost_packet_of_sound_is_not_waited_for(need):
@@ -693,6 +747,19 @@ async def test_a_tv_without_a_home_address_says_so(need):
     await receiver.signal("m1", {"sdp": {"type": "offer", "sdp": offer}})
     assert receiver.state("m1") is None
     assert [m.get("problem", {}).get("message") for m in sent] == [NO_NETWORK.message]
+
+
+async def test_a_connection_that_closed_early_still_ends_its_monitor(lan_connection):
+    """Asked after the end, it said nothing at once, again and again: the whole receiver stood still."""
+    from aioice.ice import ConnectionClosed
+
+    connection = lan_connection()
+    tell_of_the_end(connection)
+    waiting = asyncio.create_task(connection.get_event())
+    await asyncio.sleep(0)
+    await connection.close()
+    assert isinstance(await waiting, ConnectionClosed)
+    assert isinstance(await connection.get_event(), ConnectionClosed)
 
 
 async def test_the_answer_stays_in_the_port_range(need, caplog):

@@ -115,7 +115,7 @@ def test_what_the_level_asks_for_is_done(bench, caplog):
     plans = [(0.02, 0), (0.0, -1), None, (0.0, 1)]
     seen = []
 
-    def plan(latency, waiting, now, seconds):
+    def plan(latency, waiting, now, seconds, kept):
         seen.append((latency, waiting, seconds))
         return plans[len(seen) - 1]
 
@@ -124,7 +124,61 @@ def test_what_the_level_asks_for_is_done(bench, caplog):
     assert b.outputs[0].written[1:] == [1920, 959, 961]  # silence and sound, shorter, longer
     assert b.player.skipped == 1 and seen == [(0.06, 0.0, 0.02)] * 4
     b.player.close()
-    assert "ran out 0 time(s), 1 packet(s) left out" in caplog.text
+    assert "ran out 0 time(s), 1 packet(s) left out; splices: 0 removed, 0 repeated" in caplog.text
+
+
+def test_a_splice_the_level_asks_for_is_done_and_told(bench, caplog):
+    caplog.set_level("INFO")
+    b = bench()
+    b.feed(3)
+    level = b.player.level
+    level.plan = lambda *_: (0.0, 0)
+    level.splice, level.most, level.must = -1, 0.012, False
+    b.feed(1)  # kept back until the next one is there: silence, so any place will do
+    assert b.outputs[0].written[3:] == []
+    b.feed(1)
+    assert b.outputs[0].written[3:] == [1920 - 576]
+    assert [n for n, _ in b.heard] == [0, 1, 2, 0, 0]  # each of them is timed once
+    level.splice, level.most = 1, 0.02
+    b.feed(1)
+    level.must = True
+    b.feed(1)
+    assert b.outputs[0].written[4:] == [1920, 1920]
+    assert level.splices == {"removed": 1, "repeated": 2, "forced": 1}
+    b.player.close()
+    assert "splices: 1 removed, 2 repeated, 1 of them forced" in caplog.text
+
+
+def test_a_latency_read_while_the_process_stood_still_is_read_again(bench):
+    """The defect of 2026-12-23: a pause between reading the latency and the time looked like a gap, and
+    20 ms of silence went into sound that was playing."""
+    b = bench()
+    read: list[float] = []
+    waits = [0.0, 0.0, 0.03, 0.0, 0.0, 0.03, 0.03, 0.03, 0.0]
+    seen = []
+
+    def latency() -> float:
+        if waits:
+            time.sleep(waits.pop(0))
+        read.append(0.06)
+        return 0.06
+
+    def plan(latency, waiting, now, seconds, kept):
+        seen.append((latency, time.monotonic() - now < 0.02))
+        return 0.0, 0
+
+    b.feed(1)
+    b.outputs[0].latency = latency
+    b.player.prompt = 0.02
+    b.player.level.plan = plan
+    b.feed(2)
+    b.player.push(PACKET, 9)
+    until(lambda: len(b.outputs[0].written) == 4)
+    until(lambda: not waits)
+    b.player.close()
+    # the second packet's latency was read twice; the third's three times, and then left out
+    assert [latency for latency, _ in seen] == [0.06, 0.06, None] and all(prompt for _, prompt in seen)
+    assert b.player.queued == 0.06
 
 
 def test_a_slow_output_never_keeps_more_than_half_a_second(bench):

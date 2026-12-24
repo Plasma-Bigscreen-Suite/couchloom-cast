@@ -77,8 +77,8 @@ The phone can also be told at once:
 While it mirrors, the log says where the pictures are lost:
 
 `Mirror …: H264 1920x1080, pictures per second 29.8 received, 29.8 decoded, 29.5 shown; 5.8 Mbit/s, 3
-packet(s) lost; 2 picture(s) skipped, longest stall 0.1 s, window keeping up; sound playing, 21 ms behind
-the picture`
+packet(s) lost; 2 picture(s) skipped, longest stall 0.1 s, window keeping up; sound playing, 60 ms behind
+the picture, 105 ms in the receiver, ran out 0 time(s), 0 packet(s) left out, spliced 3 time(s), 0 of them forced`
 
 | What it says | What it means | What to do |
 |---|---|---|
@@ -118,6 +118,21 @@ The mirror has the remote's keys until it ends, so nothing behind it moves:
   not clear that the TV was idle yet. Press a key on the remote before mirroring until Ambient has that fix.
 - The whole phone screen is always shown, black around it where the shapes differ. There is no Fill or Zoom
   on purpose: they would cut off parts of the phone's screen.
+
+### Sound with gaps, or out of step
+
+The same line says how the sound does:
+
+| What it says | What it means |
+|---|---|
+| `ran out N time(s)` | that many gaps, each because nothing was left to play. On a good network it stays 0. Releases before this figure stood next to "in the receiver" also counted, and caused, gaps with sound still there |
+| `N packet(s) left out` | 20 ms of sound each, skipped after the network or the phone paused and then sent everything at once: one audible jump, not a delay that stays |
+| `… ms in the receiver` | from a packet's arrival to its leaving the TV's sound output, with what the output itself says it needs. About 60 to 90 ms on a quiet network a few seconds after the start, up to 230 on a restless one, because late packets must find something still playing. It grows within seconds and comes down when the network was quiet for a minute, later while the music offers no good place |
+| `spliced N time(s)` | 10 to 30 ms of sound left out or said twice, to follow the network, where the sound matches itself so well that the joint does not stand out. A few in the first ten seconds and one or two a minute on a restless network are normal |
+| `M of them forced` | the sound would have run out, so the best joint there was had to do: it may be heard in sustained music. Many of them mean what `ran out` means: the network |
+| `… ms behind the picture` | the sound at the TV's output against the picture at its window, by the phone's own time stamps. About 50 to 110 is normal: the panel shows a picture about 20 ms later, and a phone's sound can be some 50 ms earlier than its stamps say, which this figure cannot know: judge by a clapper |
+
+More gaps with `packet(s) lost` or a high `jitter` are the network; without them, look at the TV's load.
 
 ### No sound while mirroring
 

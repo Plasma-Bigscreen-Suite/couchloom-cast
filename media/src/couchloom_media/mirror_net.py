@@ -177,6 +177,21 @@ def keep_to_lan(
     connection._add_remote_candidate = lan_remote
 
 
+def tell_of_the_end(connection: Any) -> None:
+    """Let an aioice ``Connection`` that is closed say so, however late it is asked.
+
+    It answers ``None`` at once then, and aiortc's monitor asks again until it hears of the end: a
+    connection that closes just before its monitor starts would keep the whole receiver busy forever."""
+    from aioice.ice import ConnectionClosed
+
+    get_event = connection.get_event
+
+    async def event() -> Any:
+        return await get_event() or ConnectionClosed()
+
+    connection.get_event = event
+
+
 # -- how fast the phone may send -------------------------------------------------------------------
 
 START_BITRATE = 4_000_000  # the answer's hint: where the phone's encoder starts

@@ -185,6 +185,9 @@ class MpvWindow:
 
     async def show(self, frame: Any) -> None:
         self._writing = asyncio.get_running_loop().run_in_executor(self._thread, self._write, frame)
+        # Closing breaks a picture that is being written. With its caller canceled, and ``close`` perhaps
+        # too, nobody would ask how it went, and asyncio would log that as an error.
+        self._writing.add_done_callback(lambda writing: writing.cancelled() or writing.exception())
         # Shielded: canceling the caller must not leave a thread nobody waits for.
         await asyncio.shield(self._writing)
 

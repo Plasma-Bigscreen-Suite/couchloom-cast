@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 import json
 import os
 import time
@@ -169,3 +170,26 @@ async def test_a_session_that_ends_while_the_window_opens_leaves_no_process(stub
     showing.cancel()
     await window.close()
     assert window.proc is None or window.proc.poll() is not None
+
+
+async def test_a_picture_broken_off_by_a_shutdown_is_not_an_error_in_the_log(stub_binary, tmp_path, caplog):
+    """Its writer and ``close`` canceled, nobody asks how it went: asyncio then logged a traceback."""
+    ready = tmp_path / "ready"
+    source = f"import time\nopen({str(ready)!r}, 'w').close()\ntime.sleep(60)\n"
+    window = MpvWindow(str(stub_binary("stuck", source)))
+    showing = asyncio.create_task(window.show(picture(1280, 720)))
+    await until(ready.exists)
+    writing = window._writing
+    showing.cancel()
+    closing = asyncio.create_task(window.close())
+    await asyncio.sleep(0)
+    closing.cancel()
+    await asyncio.gather(showing, closing, return_exceptions=True)
+    await until(writing.done)
+    await asyncio.sleep(0)
+    window._writing = None
+    del writing, showing, closing
+    gc.collect()
+    await asyncio.sleep(0)
+    assert "never retrieved" not in caplog.text
+    await window.close()

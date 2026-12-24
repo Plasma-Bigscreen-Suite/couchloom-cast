@@ -176,7 +176,9 @@ async def test_a_phones_screen_is_mirrored_turned_measured_and_ended(mirroring_w
         stats = await client.get(f"/mirror/{phone.mirror_id}/stats")
         assert stats["connection"] == "connected" and stats["video"]["presented_fps"] > 5
         assert stats["video"]["pending"] <= 2 and stats["video"]["renderer"]["restarts"] == 0
-        assert stats["audio"] == {"state": "unavailable", "codec": None, "drift": None}
+        measured = ("codec", "drift", "latency", "output_latency", "ran_out", "left_out", "splices")
+        unknown = dict.fromkeys(measured)
+        assert stats["audio"] == {"state": "unavailable"} | unknown
         seen_by_the_tv = await world.ui.call("mirror.stats", mirror_id=phone.mirror_id)
         assert seen_by_the_tv["video"]["codec"] == stats["video"]["codec"] == "VP8"
         await client.delete(f"/mirror/{phone.mirror_id}")

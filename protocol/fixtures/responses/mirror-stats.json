@@ -27,7 +27,16 @@
   "audio": {
    "state": "playing",
    "codec": "OPUS",
-   "drift": 0.021
+   "drift": 0.021,
+   "latency": 0.104,
+   "output_latency": 0.092,
+   "ran_out": 0,
+   "left_out": 0,
+   "splices": {
+    "removed": 6,
+    "repeated": 2,
+    "forced": 0
+   }
   }
  }
 }
