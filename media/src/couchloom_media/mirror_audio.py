@@ -7,7 +7,7 @@ the output changes, because the sound server moves it. ``libpulse-simple`` is us
 is there wherever mpv is, natively and in the Flatpak's runtime, and it reports its real latency,
 which a ``pacat`` or ``pw-cat`` child would not.
 
-**Buffer.** Everything that arrives goes to the sound server at once, which plays on while this
+**Buffer.** What arrives goes to the sound server as soon as it fits, and that plays on while this
 process or the network is late; what waits here is bounded. How much must be there depends on the
 network: ``Level`` starts with ``START`` seconds and then looks at what the latest packet of the last
 quarter of a minute still found, and keeps that at ``SPARE`` and some more if the network is restless. A
@@ -21,10 +21,18 @@ the phone's sound clock and the TV's: a rate, at most 0.04%, that changes slowly
 in evenly spread packets. Silence is only added where the sound did run out; a backlog
 after a long pause of the network is cut out once, not played late.
 
+**After a disturbance.** PipeWire takes 0.135 s of the 0.25 it is asked for, and the rest waits in
+``AudioPlayer``. A TV that had no time for a second leaves 0.3 s there, which the server's latency does not
+show. So what a packet found is also counted with what it had to wait for the packets before it. More than
+``HEAP`` over all that is ever wanted, for ``SOON``, is a *heap*: it is brought down to ``FAR`` by joints in
+quick succession at good places, in silence by every other packet, and after ``PATIENCE`` what is still too
+much is left out in one piece, with a fade over the cut. Ten seconds after the disturbance it is gone.
+
 What tells that the sound ran out is the *playout offset*: now + latency - what was written. It stands
 still while the sound plays, whatever the buffer does, and steps by the length of a gap. A latency and
 a time that do not belong together (the process stood still between reading them) look the same, so
-``AudioPlayer`` never uses such a pair.
+``AudioPlayer`` never uses such a pair. A gap can be as short as a block of the server, 5 ms on the TV, which
+is hardly more than that figure swings by: after the server was nearly empty several readings decide.
 
 **In step.** Sound sets the pace: it cannot be held or skipped without being heard. Both streams'
 RTCP sender reports map their timestamps to the phone's clock, so the delay from capture to the
@@ -48,6 +56,7 @@ from __future__ import annotations
 
 import ctypes
 import logging
+import math
 import os
 import threading
 import time
@@ -56,16 +65,17 @@ from collections import deque
 from collections.abc import Callable
 from functools import lru_cache
 from pathlib import Path
+from statistics import median
 from typing import Any, Protocol
 
-from couchloom_media.mirror_splice import Splicer
+from couchloom_media.mirror_splice import Splicer, quiet
 
 LOG = logging.getLogger(__name__)
 
 RATE = 48000
 CHANNELS = 2
 FRAME_BYTES = 2 * CHANNELS  # signed 16-bit
-CAPACITY = 0.25  # seconds the sound server takes; ``Level`` decides how much of it is used
+CAPACITY = 0.25  # seconds asked for; PipeWire takes this for its own delay as well and leaves 0.135
 MAX_WAITING = 25  # packets of 20 ms kept while the output is slow or away
 RETRY = 2.0  # between two tries to open the output
 
@@ -206,7 +216,7 @@ class Level:
     START = 0.1  # silence before the first packet
     SPARE = 0.04  # what the latest packet should still find: the server takes up to 21 ms at a time
     REFILL = 0.02  # silence added where the sound ran out: this network needs more
-    EXCESS = 0.2  # this much too much for a second is a backlog, not jitter: cut to ``KEEP``
+    EXCESS = 0.45  # this much too much for a second is a backlog, not jitter: cut to ``KEEP``
     KEEP = 0.06
     SETTLE = 1.0  # seconds that show how much of the latency is the device's own
     WINDOW = 15  # seconds the latest packet is looked for in
@@ -217,13 +227,18 @@ class Level:
     LONG = 0.02  # and this much too much by leaving one out
     DIRE = 0.04  # a packet that found less than this: the next gap is near, and any joint better than it
     FULL = 0.2  # with this much in the server nothing is repeated: it takes 0.25
+    LID = 0.115  # the TV's server has no room for a packet more: what waits for that is not missing in it
     SWING = 0.3  # more to spare on a restless network: this part of what the fill swings by
     MOST = 0.05  # and at most so much
     REST = 25  # packets between two joints: half a second
     HASTE = 10  # and where more than ``FAR`` is missing, or too much
     FAR = 0.05
+    HEAP = 0.1  # this much too much for ``SOON`` is not waited out: down to ``FAR`` by joints in quick
+    PATIENCE = 5.0  # succession, and what is still too much after so many seconds is left out at once
     AFTER = 2  # seconds to look at before anything is left out
     JUMP = 0.01  # the playout offset is this far from where it was: the sound ran out, or moved
+    SLIP = 0.0035  # and this far, for the ``LOOK`` readings after the server was nearly empty: it ran out
+    LOOK = 5  # for less than ``JUMP``. The TV's server fills 5 ms with silence when a block is not whole
     BLOCK = 0.025  # with less than this the server may already play silence
     SURE = 3  # packets in a row that say the sound moved to another output
     LIMIT = 0.0004  # the most the rate is changed: 0.7 cents
@@ -233,6 +248,7 @@ class Level:
     def __init__(self) -> None:
         # all on every output of the session
         self.gaps = 0  # how often the sound ran out
+        self.silent = 0.0  # for how many seconds in all
         self.removed = self.repeated = 0  # joints that left something out, or said it twice
         self.forced = 0  # those of the latter that had to be made where they may be heard
         self.restart()
@@ -246,26 +262,40 @@ class Level:
         self._waking: tuple[float, float] | None = None  # the last time and offset, until it plays
         self._early: list[float] = []
         self._odd = 0
+        self._least = math.inf  # what the server had, by the clock, since a latency was last understood
+        self._steps: list[float] = []  # of the offset, since the server was nearly empty
         self._moved = 0.0  # what the corrections added since the start
         # the least and the most a packet found, per second, less ``_moved`` of then
         self._lows: deque[tuple[int, float, float]] = deque()
+        self._ahead: deque[tuple[int, float]] = deque()  # the least, with what does not fit into the server
         self._rate = 0.0
         self._due = 0.0  # the part of a sample the rate asks for and no packet had yet
         self._cut = 0
+        self._heap: float | None = None  # since when there is far too much
+        self._calm = 0  # until this second only a heap is brought down: the last one has just gone
         self._fill = 0.0  # what the packet planned last still found
+        self._starved = False  # it found next to nothing, but only because the player was late
         self._rest = self.REST  # packets since the last joint
         self.splice = 0  # what the packet planned last should be: 1 longer, -1 shorter
         self.most = 0.0  # by at most so many seconds
         self.must = False  # also where it may be heard
+        self.quiet = False  # told by the player: nothing is heard in the packet planned next
 
     def plan(
-        self, latency: float | None, waiting: float, now: float, seconds: float, kept: float = 0.0
+        self,
+        latency: float | None,
+        waiting: float,
+        now: float,
+        seconds: float,
+        kept: float = 0.0,
+        held: float = 0.0,
     ) -> tuple[float, int] | None:
         """Before a packet of ``seconds`` is written, with ``waiting`` seconds more behind it: the
         seconds of silence to put before it and the samples to add to it (negative: to take away).
         ``latency`` is None when it could not be read at ``now``. None: leave the packet out.
         ``splice`` says whether to try that too; ``spliced`` is told what came of it. ``kept``: seconds
-        planned before that are still here, not in the server."""
+        planned before that are still here, not in the server. ``held``: seconds the packet waited because
+        those before it did not fit into the server, or took long: it found so much more before it."""
         self.splice = 0
         if self._start is None:
             self._start = self._fresh = now
@@ -274,19 +304,34 @@ class Level:
         offset = None if latency is None else now + latency + kept - self._written
         if self.floor is None:
             return self._write(seconds, self._settle(offset, now), 0)
-        silence = 0.0 if offset is None else self._follow(offset, now, kept)
-        self._fill = self._offset + self._written - now - self.floor
+        silence = self._follow(offset, now, kept)
+        if held:  # there is sound, it was only not handed on: silence would make it later still
+            silence = 0.0
+        fill = self._offset + self._written - now - self.floor
+        self._fill = max(fill, min(fill + held, self.LID))
+        self._starved = held > 0 and fill < self.DIRE
         self._note(self._fill, now)
-        if self._too_much(waiting, seconds):
-            self._lows.clear()  # it was behind the pause, not in the buffer
-            self._fresh = now
+        self._note_heap(fill + held, now)
+        if self._too_much(now, seconds):
+            self._moved -= seconds
+            self._rest = 0
             return None
         self._splices()
         return self._write(seconds, silence, self._correction(waiting, seconds))
 
     @property
+    def heaped(self) -> bool:
+        """Whether there is far too much, and it is being brought down."""
+        return self._heap is not None
+
+    @property
     def splices(self) -> dict[str, int]:
         return {"removed": self.removed, "repeated": self.repeated, "forced": self.forced}
+
+    def rejoined(self, samples: int) -> None:
+        """So much of what was to be left out was played after all, for a better joint."""
+        self._written += samples / RATE
+        self._moved += samples / RATE
 
     def spliced(self, samples: int) -> None:
         self._written += samples / RATE
@@ -321,19 +366,25 @@ class Level:
                 self.floor = max(self._offset - self._start, 0.0)
         return silence
 
-    def _follow(self, offset: float, now: float, kept: float) -> float:
+    def _follow(self, offset: float | None, now: float, kept: float) -> float:
         """Keep up with the playout offset. The silence to add when it says that the sound ran out."""
         assert self.floor is not None
+        self._least = min(self._least, self._offset + self._written - now - self.floor - kept)
+        if offset is None:
+            return 0.0
         step = offset - self._offset
         if abs(step) <= self.JUMP:
             self._odd = 0
-            self._offset += step / 10  # what the server says swings by some milliseconds
+            if self._steps or self._least < self.BLOCK:
+                self._slipped(step)
+            else:
+                self._offset += step / 10  # what the server says swings by some milliseconds
+                self._least = math.inf
             return 0.0
-        if step > 0 and self._offset + self._written - now - self.floor - kept < self.BLOCK:
-            self._odd = 0
-            self._offset = offset
-            self.gaps += 1
+        if step > 0 and self._least < self.BLOCK:
+            self._ran_out(step)
             self._lows.clear()
+            self._ahead.clear()
             self._fresh = now
             return self.REFILL
         self._odd += 1
@@ -341,7 +392,29 @@ class Level:
             self._odd = 0
             self._offset = offset
             self.floor = max(self.floor + step, 0.0)
+            self._steps.clear()
+            self._least = math.inf
         return 0.0
+
+    def _ran_out(self, step: float) -> None:
+        self._odd = 0
+        self._offset += step
+        self._steps.clear()
+        self._least = math.inf
+        self.gaps += 1
+        self.silent += step
+
+    def _slipped(self, step: float) -> None:
+        """A gap shorter than ``JUMP`` is told from a reading that swings by looking at some of them."""
+        self._steps.append(step)
+        if len(self._steps) == self.LOOK:
+            step = median(self._steps)
+            if step > self.SLIP:
+                self._ran_out(step)
+            else:
+                self._offset += step / 2
+                self._steps.clear()
+                self._least = math.inf
 
     def _note(self, fill: float, now: float) -> None:
         second, low = int(now), fill - self._moved
@@ -354,6 +427,21 @@ class Level:
         while self._lows[0][0] < second - window:
             self._lows.popleft()
 
+    def _note_heap(self, ahead: float, now: float) -> None:
+        """``ahead``: what is played before this packet, in the server or not. Kept as in ``_note``."""
+        second, ahead = int(now), ahead - self._moved
+        if self._ahead and self._ahead[-1][0] == second:
+            ahead = min(ahead, self._ahead.pop()[1])
+        self._ahead.append((second, ahead))
+        while self._ahead[0][0] < second - self.SOON:
+            self._ahead.popleft()
+
+    def _heaped_by(self, seconds: int) -> float:
+        """How much more than the most that is ever wanted was there all the last seconds."""
+        since = self._ahead[-1][0] - seconds
+        low = min(ahead for second, ahead in self._ahead if second >= since) + self._moved
+        return low - self.SPARE - self.MOST
+
     def _low(self, seconds: int) -> float:
         """The least a packet found in the last seconds, as it would be after the corrections since."""
         return (
@@ -361,15 +449,32 @@ class Level:
             + self._moved
         )
 
-    def _too_much(self, waiting: float, seconds: float) -> bool:
-        if not self._cut and len(self._lows) > 1:
-            over = self._over(1)
-            if over > self.EXCESS:
-                self._cut = int((over + waiting - self.KEEP) / seconds)
+    def _too_much(self, now: float, seconds: float) -> bool:
+        """Whether to leave this packet out. That there is far too much is dealt with in ``SOON`` and
+        ``PATIENCE`` seconds, by joints that are not heard if there are places for them."""
+        if not self._cut and len(self._ahead) > 1:
+            if (over := self._heaped_by(1)) > self.EXCESS:
+                self._cut = int((over - self.KEEP) / seconds)
+            over = self._heaped_by(self.SOON)
+            if not self.heaped:
+                if over > self.HEAP and self._ahead[-1][0] - self._ahead[0][0] >= self.SOON:
+                    self._heap = now
+            elif over < self.FAR or now - self._heap > self.PATIENCE:
+                self._cut = int(over / seconds) if over >= self.FAR else 0
+                self._calm = int(now) + self.MEMORY
+                self._level_out(now)
         if not self._cut:
             return False
+        self._level_out(now)
         self._cut -= 1
         return True
+
+    def _level_out(self, now: float) -> None:
+        """The heap is gone, and what was found while it was there says nothing about the network."""
+        self._heap = None
+        self._lows.clear()
+        self._fresh = now
+        self._note(self._fill, now)
 
     def _over(self, seconds: int) -> float:
         """How much more than wanted the latest packet of the last seconds found."""
@@ -381,14 +486,21 @@ class Level:
     def _splices(self) -> None:
         self._rest += 1
         over = self._over(self.WINDOW)
-        self.must = over < -self.SHORT and self._fill < self.DIRE
-        if over > 0:
+        self.must = self._starved or (over < -self.SHORT and self._fill < self.DIRE and not self.heaped)
+        if self.heaped:
+            over = self._heaped_by(self.SOON)
+        elif over > 0:
             over = max(self._over(self.MEMORY), 0.0)
-        if self._rest < (self.HASTE if self.must or abs(over) > self.FAR else self.REST):
+        rest = self.HASTE if self.must or abs(over) > self.FAR else self.REST
+        if self._rest < (0 if self.heaped and self.quiet else rest):
             return
-        if over < -self.SHORT and self._fill < self.FULL:
-            self.splice, self.most = 1, self.LONG - over
-        elif over > self.LONG and len(self._lows) > self.AFTER:
+        if self._starved or (over < -self.SHORT and self._fill < self.FULL):
+            self.splice, self.most = 1, self.LONG - min(over, 0.0)
+        elif (
+            over > self.LONG
+            and len(self._lows) > self.AFTER
+            and (self.heaped or self._lows[-1][0] >= self._calm)
+        ):
             self.splice, self.most = -1, over
 
     def _correction(self, waiting: float, seconds: float) -> int:
@@ -422,7 +534,7 @@ class AudioPlayer:
         self._heard = heard
         self._changed = changed
         self._retry = retry
-        self._packets: deque[tuple[bytes, int | None]] = deque()
+        self._packets: deque[tuple[bytes, int | None, float]] = deque()  # and when it came
         self._wake = threading.Condition()
         self._closing = False
         self.state = "off"
@@ -439,7 +551,7 @@ class AudioPlayer:
             if len(self._packets) >= MAX_WAITING:
                 self._packets.popleft()
                 self.skipped += 1
-            self._packets.append((pcm, timestamp))
+            self._packets.append((pcm, timestamp, time.monotonic()))
             self._wake.notify()
 
     def close(self) -> None:
@@ -450,12 +562,15 @@ class AudioPlayer:
             self._wake.notify()
         self._thread.join(self.close_timeout)
 
-    def _next(self) -> tuple[bytes, int | None, int] | None:
+    def _next(self) -> tuple[bytes, int | None, float, int] | None:
+        """A packet, its time stamp, how long it waited for those before it, and how many are behind it."""
+        free = time.monotonic()
         with self._wake:
             self._wake.wait_for(lambda: self._packets or self._closing)
             if self._closing:
                 return None
-            return (*self._packets.popleft(), len(self._packets))
+            pcm, timestamp, came = self._packets.popleft()
+            return pcm, timestamp, max(free - came, 0.0), len(self._packets)
 
     def _set(self, state: str) -> None:
         if state != self.state and not self._closing:
@@ -491,7 +606,7 @@ class AudioPlayer:
         output: Output | None = None
         retry_at = 0.0
         while (packet := self._next()) is not None:
-            pcm, timestamp, waiting = packet
+            pcm, timestamp, held, waiting = packet
             if output is None:
                 if time.monotonic() < retry_at:
                     continue
@@ -503,12 +618,16 @@ class AudioPlayer:
                 latency, now = self._latency(output)
                 level, splicer = self.level, self._splicer
                 kept = len(splicer.kept) / FRAME_BYTES / RATE
-                plan = level.plan(latency, waiting * seconds, now, seconds, kept)
+                level.quiet = level.heaped and quiet(pcm)
+                plan = level.plan(latency, waiting * seconds, now, seconds, kept, held)
                 if plan is None:
                     self.skipped += 1
+                    splicer.leave_out(pcm)
                     continue
                 silence, change = plan
-                pcm = stretch(pcm, change)
+                whole = splicer.rejoin(stretch(pcm, change))
+                level.rejoined((len(whole) - len(pcm)) // FRAME_BYTES - change)
+                pcm = whole
                 sound, joined = splicer.feed(
                     pcm, int(silence * RATE), level.splice, int(level.most * RATE), level.must
                 )
@@ -533,12 +652,13 @@ class AudioPlayer:
             output.close()
             LOG.info(
                 "Mirrored sound ended: ran out %d time(s), %d packet(s) left out; splices: %d removed, "
-                "%d repeated, %d of them forced",
+                "%d repeated, %d of them forced; %.0f ms of silence where it ran out",
                 self.level.gaps,
                 self.skipped,
                 self.level.removed,
                 self.level.repeated,
                 self.level.forced,
+                self.level.silent * 1000,
             )
 
 

@@ -11,11 +11,12 @@ from typing import NamedTuple
 
 import pytest
 
-from couchloom_media.mirror_audio import CAPACITY, FRAME_BYTES, RATE, Level, stretch
-from couchloom_media.mirror_splice import Splicer
+from couchloom_media.mirror_audio import FRAME_BYTES, RATE, Level, stretch
+from couchloom_media.mirror_splice import Splicer, quiet
 
 DATA = Path(__file__).parents[1] / "data"
 PACKET = 960 * FRAME_BYTES
+TAKES = 0.135  # seconds the TV's sound server takes of the 0.25 it is asked for (QA's loopback, 2026-12-23)
 
 
 class Joint(NamedTuple):
@@ -36,31 +37,49 @@ class AnyPlace(Splicer):
 class Played:
     """The player and a sound server, by a clock of their own: what ``Level`` makes of arrivals."""
 
-    BLOCK = 1024 / RATE  # what the TV's sound server takes at a time, or plays silence for
-
     def __init__(
-        self, arrivals, held=(), *, device=0.0, ppm=0.0, moved=None, stale=(), wakes=0.0, sound=None
+        self,
+        arrivals,
+        held=(),
+        *,
+        device=0.0,
+        ppm=0.0,
+        moved=None,
+        stale=(),
+        wakes=0.0,
+        sound=None,
+        slow=(),
+        block=1024,
+        noise=0.0,
+        takes=TAKES,
     ):
         """``held``: when the player's thread did not run. ``device``: the output's own latency, and
         ``moved`` (when, new latency) another one's. ``ppm``: how much faster the TV's clock is.
         ``stale``: (packet, seconds) that the process stood still for while it read the latency, which
         ``AudioPlayer`` then does not pass on.
         ``wakes``: how long the output takes to start.
+        ``slow``: (start, stop, seconds) while each packet takes the player so long, on a TV without time.
+        ``block``: samples the sound server takes at a time, or plays silence for. ``noise``: what the
+        latency it says swings by. ``takes``: seconds it takes before a write has to wait.
         ``sound``: what is played, over and over; without it a joint is good wherever one is wanted."""
         self.level = level = Level()
         self.gaps: list[tuple[float, float]] = []  # when, how long
         self.silence: list[float] = []  # what the player itself put in, after the start
         self.changes: list[int] = []
-        self.levels: list[tuple[float, float]] = []
+        self.levels: list[tuple[float, float]] = []  # when, and what a packet that comes then waits for
         self.left_out = 0
+        self.cuts: list[tuple[float, int]] = []  # packets left out: when, and where in what was played
         self.splices: list[tuple[float, int]] = []
         self.joints: list[Joint] = []
         self.written = bytearray()
+        self.block = block / RATE
+        swings = random.Random(7)
         splicer = Splicer() if sound else AnyPlace()
         kept_from = source = 0
         stale = dict(stale)
         now, end, pull, began, held, waiting = 0.0, None, 0.0, 0.0, list(held), 0
         for n, arrival in enumerate(arrivals):
+            wait = max(now - arrival, 0.0)  # for the packets before it
             now = max(now, arrival)
             for start, stop in held:
                 if start <= now < stop:
@@ -70,29 +89,35 @@ class Played:
             if moved and now >= moved[0]:
                 device = moved[1]
             while end is not None and pull <= now:  # a block of sound, or of silence when it is not whole
-                if end - pull < self.BLOCK:
+                if end - pull < self.block:
                     if self.gaps and sum(self.gaps[-1]) == pytest.approx(pull):
-                        self.gaps[-1] = (self.gaps[-1][0], self.gaps[-1][1] + self.BLOCK)
+                        self.gaps[-1] = (self.gaps[-1][0], self.gaps[-1][1] + self.block)
                     else:
-                        self.gaps.append((pull, self.BLOCK))
-                    end += self.BLOCK
-                pull += self.BLOCK
-            latency = device + max((end or now) - max(now, began), 0.0)
+                        self.gaps.append((pull, self.block))
+                    end += self.block
+                pull += self.block
+            latency = device + max((end or now) - max(now, began), 0.0) + swings.uniform(-noise, noise)
             if n in stale:
                 now, latency = now + stale[n], None
             kept = len(splicer.kept) // FRAME_BYTES
-            plan = level.plan(latency, (waiting - n - 1) * 0.02, now, 0.02, kept / RATE)
-            if plan is None:
-                self.left_out += 1
-                continue
-            silence, change = plan
             pcm = bytes(PACKET)
             if sound:
                 source = n * PACKET % len(sound)
                 pcm = sound[source : source + PACKET]
+            level.quiet = bool(sound) and level.heaped and quiet(pcm)
+            plan = level.plan(latency, (waiting - n - 1) * 0.02, now, 0.02, kept / RATE, wait)
+            if plan is None:
+                self.left_out += 1
+                self.cuts.append((now, len(self.written) // FRAME_BYTES + kept))
+                splicer.leave_out(pcm)
+                continue
+            silence, change = plan
             before, begins = kept, kept_from if kept else source
+            pcm = stretch(pcm, change) if sound else bytes((960 + change) * FRAME_BYTES)
+            whole = splicer.rejoin(pcm)
+            level.rejoined((len(whole) - len(pcm)) // FRAME_BYTES)
             out, joined = splicer.feed(
-                stretch(pcm, change) if sound else bytes((960 + change) * FRAME_BYTES),
+                whole,
                 round(silence * RATE),
                 level.splice,
                 int(level.most * RATE),
@@ -113,8 +138,12 @@ class Played:
                 end = pull = began = now + wakes
             end += len(out) / FRAME_BYTES / RATE / (1 + ppm / 1e6)
             self.changes.append(change)
-            self.levels.append((now, end + len(splicer.kept) / FRAME_BYTES / RATE - now))
-            now = max(now, end - CAPACITY)  # the write blocks while the server is full
+            self.levels.append((now, end + len(splicer.kept) / FRAME_BYTES / RATE - now + wait))
+            if end - began > takes:  # the write blocks while the server is full
+                now = max(now, end - takes)
+            for start, stop, seconds in slow:
+                if start <= now < stop:
+                    now += seconds
 
     def mean(self, start: float, stop: float = 1e9) -> float:
         return fmean(level for at, level in self.levels if start <= at < stop)

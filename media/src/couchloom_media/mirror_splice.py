@@ -122,7 +122,11 @@ def splice(past: bytes, pcm: bytes, longer: bool, most: int, forced: bool = Fals
     )
     if found is None or not (forced or (found[1] >= ALIKE and found[2] >= TREBLE)):
         return pcm
-    there = at - found[0] if longer else at + found[0]
+    return _joined(sound, at, at - found[0] if longer else at + found[0])
+
+
+def _joined(sound: array, at: int, there: int) -> bytes:
+    """What follows ``at``: a fade to what is ``there``, and on from there."""
     out = array("h", bytes(FADE * CHANNELS * 2))
     for channel in range(CHANNELS):
         one = sound[at * CHANNELS + channel : (at + FADE) * CHANNELS : CHANNELS]
@@ -131,6 +135,28 @@ def splice(past: bytes, pcm: bytes, longer: bool, most: int, forced: bool = Fals
             "h", [round(a + (b - a) * f) for a, b, f in zip(one, two, _FADING, strict=True)]
         )
     return (out + sound[(there + FADE) * CHANNELS :]).tobytes()
+
+
+def quiet(pcm: bytes) -> bool:
+    sound = array("h", pcm)
+    mono = list(map(add, sound[::2], sound[1::2]))
+    return math.sumprod(mono, mono) < QUIET * QUIET * len(mono)
+
+
+def rejoin(first: bytes, rest: bytes) -> bytes:
+    """``rest``, which comes some time after ``first``, begun with a fade from ``first`` where it is most
+    like it, of the places not too late for a whole fade. ``rest`` as it is where there is none."""
+    sound = array("h", first + rest)
+    begin, last = len(first) // (2 * CHANNELS), len(sound) // CHANNELS - FADE
+    if begin < FADE or last < begin:
+        return rest
+    look = _Sound(list(map(add, sound[::2], sound[1::2])), 0, 1)
+
+    def alike(lag: int) -> float:
+        return sum(look.alike(lag))
+
+    near = max(range(begin, last + 1, STEP), key=alike)
+    return _joined(sound, 0, max(range(max(near - STEP, begin), min(near + STEP, last) + 1), key=alike))
 
 
 _FADING = [0.5 - math.cos(math.pi * (n + 0.5) / FADE) / 2 for n in range(FADE)]
@@ -143,6 +169,19 @@ class Splicer:
     def __init__(self) -> None:
         self.kept = b""
         self._past = b""
+        self._first = self._last = b""  # of the packets being left out
+
+    def leave_out(self, pcm: bytes) -> None:
+        self._last = pcm if self._first else b""
+        self._first = self._first or pcm
+
+    def rejoin(self, pcm: bytes) -> bytes:
+        """``pcm``, or if packets before it were left out, what leads over to it from where the sound was,
+        with some of the last of them if that makes the joint better."""
+        if self._first:
+            pcm = rejoin(self._first, self._last + pcm)
+            self._first = self._last = b""
+        return pcm
 
     def feed(self, pcm: bytes, silence: int, way: int, most: int, forced: bool) -> tuple[bytes, int]:
         """What to write now for the packet ``pcm``, after ``silence`` samples of nothing, and the samples

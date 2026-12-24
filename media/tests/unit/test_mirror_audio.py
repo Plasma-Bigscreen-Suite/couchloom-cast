@@ -5,10 +5,11 @@ from __future__ import annotations
 import math
 import random
 from array import array
+from itertools import accumulate
 from statistics import fmean
 
 import pytest
-from mirror_replay import Played, phone_trace, slowdown, steady
+from mirror_replay import TAKES, Played, phone_trace, slowdown, steady
 
 from couchloom_media import mirror_audio
 from couchloom_media.mirror_audio import (
@@ -116,6 +117,34 @@ def test_a_sound_that_ran_out_gets_a_little_more_and_is_counted_once():
     assert [silence for silence in played.silence if silence] == [Level.REFILL]
 
 
+@pytest.mark.parametrize("noise", [0.0, 0.003])
+def test_a_gap_of_one_block_is_counted(noise):
+    """5 ms of silence, and the statistics said 0 (loopback on the TV, 2026-12-23)."""
+    blocks = set()
+    for late in range(30, 90, 4):  # ms, one packet
+        arrivals = accumulate((n / 50 + (late / 1000 if n == 1000 else 0) for n in range(1500)), max)
+        played = Played(list(arrivals), block=256, noise=noise)
+        silent = sum(length for _, length in played.gaps)
+        assert played.level.gaps == len(played.gaps) <= 1
+        assert played.level.silent == pytest.approx(silent, abs=0.001 + noise)
+        blocks.add(round(silent * RATE / 256))
+    assert {0, 1, 2} <= blocks and max(blocks) > 5
+
+
+@pytest.mark.parametrize("noise", [0.003, 0.007])
+def test_a_latency_that_swings_is_not_a_gap(noise):
+    played = Played(slowdown(300), noise=noise, block=256)
+    assert played.gaps == [] and played.level.gaps == 0 and played.level.silent == 0
+
+
+def test_a_latency_that_could_not_be_read_during_a_gap_does_not_hide_it():
+    """The next one that could be is far off: that is the gap, not another output."""
+    arrivals = list(accumulate((n / 50 + (0.09 if n == 2000 else 0) for n in range(3000)), max))
+    played = Played(arrivals, block=256, stale=[(n, 0.006) for n in range(2000, 2003)])
+    assert len(played.gaps) == 1 and played.level.gaps == 1
+    assert played.level.floor == pytest.approx(0, abs=0.005)
+
+
 def test_a_slow_start_is_filled_by_the_clock():
     """The second packet comes after the head start has been played."""
     played = Played([0.0, *(0.3 + n / 50 for n in range(500))])
@@ -154,14 +183,15 @@ def test_a_phone_that_slows_down_is_followed_before_the_sound_runs_out():
     assert 3 <= sum(joined > 0 and 90 <= at < 97 for at, joined in played.splices) <= 8
 
 
-def test_sound_is_left_out_only_when_there_was_too_much_for_a_minute():
+@pytest.mark.parametrize(("takes", "forced"), [(0.25, 5), (TAKES, 9)])
+def test_sound_is_left_out_only_when_there_was_too_much_for_a_minute(takes, forced):
     """What the network took once it takes again: with 15 s this was a joint every four seconds."""
-    played = Played(slowdown(660))
+    played = Played(slowdown(660), takes=takes)
     splices = played.level.splices
     assert played.gaps == [] and played.level.gaps == 0 and played.left_out == 0
     assert splices["removed"] == sum(joined < 0 for _, joined in played.splices)
     assert splices["repeated"] == sum(joined > 0 for _, joined in played.splices)
-    assert splices["removed"] + splices["repeated"] < 40 and splices["forced"] <= 5
+    assert splices["removed"] + splices["repeated"] < 40 and splices["forced"] <= forced
     assert played.off_pitch() < 0.0005 and played.mean(20) < 0.2
 
 
