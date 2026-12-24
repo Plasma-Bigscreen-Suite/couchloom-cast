@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+from types import SimpleNamespace
 
 import pytest
 from adapters_stubs import StubFetcher, page
 from couchloom_protocol.ports import FetchResult, Problem
 
+from couchloom_adapters.resolvers.episodes import WIKIDATA, OpenData
 from couchloom_adapters.resolvers.film import CINEMETA, Catalog, FilmQuery, FilmResolver, parse
 
 SERIES = {
@@ -182,7 +185,8 @@ async def test_known_ids_are_checked_in_both_kinds_and_episodes_must_exist():
     assert candidate.media.subtitle == "2022 · Animation" and candidate.media.duration is None
     episode = await resolver.lookup(FilmQuery("series", known_id="tt9100001", video_id="tt9100001:1:2"))
     [candidate] = episode.candidates
-    assert candidate.media.subtitle == "S1 E2 · Low Tide" and candidate.media.ref["episode"] == 2
+    assert candidate.media.title == "Harbour Lights · S1 E2 · Low Tide"
+    assert candidate.media.ref["episode"] == 2 and candidate.media.subtitle is None
     assert candidate.media.artwork_url is None  # never a plain-http poster
     assert (await resolver.lookup(FilmQuery(None, known_id="bad id!"))).problem.code == "invalid_url"
     bad_video = FilmQuery("series", known_id="tt9100001", video_id="bad video!")
@@ -236,16 +240,191 @@ async def test_an_id_neither_kind_knows_is_no_match():
         assert found.problem.code == "no_match" and not found.candidates
 
 
-async def test_a_stub_alone_is_confirmed_by_a_person_or_told_by_imdb():
-    """An episode's id gives such a stub, and Stremio TV has no page for it."""
+EPISODE = "tt9100102"
+EPISODE_URL = f"https://www.imdb.com/title/{EPISODE}/"
+# What the live catalog answers for an episode's id: a film of the episode's name, and no series.
+EPISODE_STUB = {
+    "id": EPISODE,
+    "type": "movie",
+    "name": "Low Tide",
+    "releaseInfo": "2021",
+    "runtime": "58 min",
+    "slug": "movie/low-tide-9100102",
+    "behaviorHints": {"hasScheduledVideos": False},
+}
+
+
+def row(**values) -> dict:
+    """One result as the live query service writes it."""
+    row = {"episode": "false", "film": "false", **{k: v for k, v in values.items() if v is not None}}
+    return {k: {"type": "literal", "value": v} for k, v in row.items()}
+
+
+def an_episode(series="tt9100001", season="1", number="2") -> dict:
+    return row(series=series, season=season, number=number, episode="true")
+
+
+def episodes(*rows, stub=EPISODE_STUB, series=SHOW, answer=None) -> FilmResolver:
+    films = catalog(meta(f"/meta/movie/{EPISODE}.json", stub))
+    if series:
+        films.fetcher.pages[f"{CINEMETA}/meta/series/{ID}.json"] = page(body=json.dumps({"meta": series}))
+    data = OpenData(films.fetcher)
+    films.fetcher.pages[data.address(EPISODE)] = answer or page(
+        body=json.dumps({"results": {"bindings": list(rows)}})
+    )
+    return FilmResolver(films, data)
+
+
+async def test_an_episodes_id_opens_that_episode_of_its_series():
+    resolver = episodes(an_episode(), an_episode())
+    found = await resolver.resolve(EPISODE_URL, room=None)
+    [candidate] = found.candidates
+    assert candidate.media.type == "episode" and found.problem is None and not found.ambiguous
+    assert candidate.media.ref == {
+        "series_id": ID,
+        "video_id": f"{ID}:1:2",
+        "season": 1,
+        "episode": 2,
+    }
+    assert candidate.media.title == "Harbour Lights · S1 E2 · Low Tide" and not candidate.notes
+
+
+@pytest.mark.parametrize(
+    ("season", "number", "name", "video", "sure"),
+    [
+        ("2", "7", "Low Tide", "1:2", True),  # numbered another way than the catalog: the name tells
+        (None, None, "Low Tide", "1:2", True),
+        ("1", "x", "LOW TIDE!", "1:2", True),
+        ("1", "1", "First Light", "1:1", False),  # called something else there: a person looks at it
+        ("1", "1", "潮", "1:1", False),  # nothing to compare
+    ],
+)
+async def test_the_number_and_the_name_of_an_episode_check_each_other(season, number, name, video, sure):
+    resolver = episodes(an_episode(season=season, number=number), stub={**EPISODE_STUB, "name": name})
+    [candidate] = (await resolver.resolve(EPISODE_URL, room=None)).candidates
+    assert candidate.media.ref["video_id"] == f"{ID}:{video}"
+    assert ("confirm" in candidate.notes) is not sure
+
+
+async def test_an_episode_that_cannot_be_told_from_the_others_opens_its_series_and_says_so():
+    for rows in (
+        [an_episode(season=None, number=None)],
+        [an_episode(season="9", number="9")],
+        [an_episode(number="1"), an_episode(number="3")],  # two answers are none
+    ):
+        resolver = episodes(*rows, stub={**EPISODE_STUB, "name": "First Light"})
+        [candidate] = (await resolver.resolve(EPISODE_URL, room=None)).candidates
+        assert candidate.media.type == "series" and candidate.media.ref == {"imdb_id": ID}
+        assert candidate.media.title == "Harbour Lights"
+        assert candidate.media.subtitle == "The series page, not the episode “First Light”"
+        assert candidate.notes[0] == "confirm" and "First Light" in candidate.notes[1]
+
+
+async def test_a_nameless_stub_is_worded_without_a_name():
+    nameless = {k: v for k, v in EPISODE_STUB.items() if k != "name"}
+    resolver = episodes(an_episode(season=None, number=None), stub=nameless)
+    [candidate] = (await resolver.resolve(EPISODE_URL, room=None)).candidates
+    assert candidate.media.subtitle == "The series page, not the episode"
+    assert "None" not in candidate.notes[1]
+    found = await episodes(stub=nameless).resolve(EPISODE_URL, room=None)
+    assert found.problem.message.startswith("This may be a single episode")
+
+
+@pytest.mark.parametrize(
+    ("rows", "series", "says"),
+    [
+        ([], SHOW, "may be a single episode"),  # not in the open data
+        ([row()], SHOW, "may be a single episode"),  # there, as neither
+        ([an_episode(series=None)], SHOW, "is a single episode"),
+        ([an_episode(series="nonsense")], SHOW, "is a single episode"),
+        ([an_episode(), an_episode(series="tt9100002")], SHOW, "is a single episode"),  # of two series
+        ([an_episode()], None, "is a single episode"),  # the catalog does not have the series
+        ([an_episode()], {**SHOW, "id": "tt9100009"}, "is a single episode"),  # answers about another
+    ],
+)
+async def test_an_episode_without_a_known_series_is_never_opened_as_a_film(rows, series, says):
+    found = await episodes(*rows, series=series).resolve(EPISODE_URL, room=None)
+    assert not found.candidates and found.problem.code == "no_match"
+    assert "Low Tide" in found.problem.message and says in found.problem.message
+    assert found.problem.alternatives == ("manual_search",)
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        page(status=429, body=""),
+        page(body="<html>"),
+        page(body="[]"),
+        page(body='{"results": {"bindings": "none"}}'),
+        page(body='{"results": {"bindings": ["junk", {"film": "true"}]}}'),
+        FetchResult(False, problem=Problem("timeout", "Too long")),
+    ],
+)
+async def test_open_data_that_cannot_be_read_is_the_same_as_none(answer):
+    found = await episodes(answer=answer).resolve(EPISODE_URL, room=None)
+    assert not found.candidates and "may be a single episode" in found.problem.message
+
+
+async def test_open_data_that_is_slow_does_not_hold_up_the_answer():
+    resolver = episodes(an_episode())
+
+    async def never(*_args, **_kwargs):
+        await asyncio.Event().wait()
+
+    resolver.open_data = OpenData(SimpleNamespace(fetch=never), timeout=0.01)
+    assert (await resolver.resolve(EPISODE_URL, room=None)).problem.code == "no_match"
+
+
+async def test_the_catalog_failing_after_the_series_is_known_is_said_as_such():
+    resolver = episodes(an_episode())
+    resolver.catalog.fetcher.pages[f"{CINEMETA}/meta/series/{ID}.json"] = page(status=500, body="{}")
+    found = await resolver.resolve(EPISODE_URL, room=None)
+    assert not found.candidates and found.problem.code == "provider_unavailable"
+
+
+async def test_open_data_is_asked_only_about_an_id_the_catalog_leaves_open():
+    films = both_kinds(REAL_FILM, None)
+    films.open_data = OpenData(films.catalog.fetcher)
+    await films.resolve(f"https://www.imdb.com/title/{ID}/", room=None)
+    assert not [url for url, *_ in films.catalog.fetcher.fetched if url.startswith(WIKIDATA)]
+    with pytest.raises(ValueError):
+        films.open_data.address('tt9100102" } #')  # an id and nothing else goes into the query
+
+
+async def test_a_film_the_catalog_has_only_a_stub_of_opens_when_something_else_says_it_is_one():
+    [candidate] = (await episodes(row(film="true")).resolve(EPISODE_URL, room=None)).candidates
+    assert candidate.media.type == "movie" and candidate.media.ref == {"imdb_id": EPISODE}
+    assert not candidate.notes
     url = f"https://www.imdb.com/title/{ID}/"
-    resolver = both_kinds(STUB, None)
-    [candidate] = (await resolver.resolve(url, room=None)).candidates
-    assert candidate.media.type == "movie" and candidate.notes[0] == "confirm"
+    resolver = both_kinds(STUB, None)  # no open data at all
+    assert (await resolver.resolve(url, room=None)).problem.code == "no_match"
     body = ld({"@type": "Movie", "name": "Harbour Lights", "datePublished": "2021"})
     resolver.catalog.fetcher.pages[url] = page(body=body)
     [candidate] = (await resolver.resolve(url, room=None)).candidates
     assert candidate.media.type == "movie" and not candidate.notes
+
+
+async def test_imdbs_own_page_saying_episode_rules_out_the_film():
+    url = f"https://www.imdb.com/title/{ID}/"
+    resolver = both_kinds(REAL_FILM, SHOW)  # two records for the id: a choice, were it not an episode
+    resolver.catalog.fetcher.pages[url] = page(body='<meta property="og:type" content="video.episode">')
+    found = await resolver.resolve(url, room=None)
+    assert not found.candidates and "single episode" in found.problem.message
+
+
+async def test_the_series_page_offered_stands_when_imdb_only_says_it_is_an_episode():
+    resolver = episodes(an_episode(season="9", number="9"), stub={**EPISODE_STUB, "name": "First Light"})
+    pages = resolver.catalog.fetcher.pages
+    pages[EPISODE_URL] = page(body='<meta property="og:type" content="video.episode">')
+    assert (await resolver.resolve(EPISODE_URL, room=None)).candidates[0].media.type == "series"
+    episode = {
+        "@type": "TVEpisode",
+        "name": "First Light",
+        "episodeNumber": 9,
+        "partOfSeason": {"seasonNumber": 9},
+    }
+    pages[EPISODE_URL] = page(body=ld({**episode, "partOfSeries": {"name": "Harbour Lights"}}))
+    assert (await resolver.resolve(EPISODE_URL, room=None)).candidates[0].media.type == "series"
 
 
 async def test_two_records_are_settled_by_imdbs_own_page_when_it_can_be_read():
@@ -329,6 +508,6 @@ async def test_episode_lookups_need_the_exact_season_and_episode():
     found = await resolver.lookup(FilmQuery("movie", title="Harbour Lights", season=1, episode=1))
     [candidate] = found.candidates
     assert candidate.media.ref["video_id"] == "tt9100001:1:1" and not found.ambiguous
-    assert candidate.media.subtitle == "S1 E1 · Arrival"
+    assert candidate.media.title == "Harbour Lights · S1 E1 · Arrival"
     missing = await resolver.lookup(FilmQuery(None, title="Harbour Lights", season=2, episode=1))
     assert missing.problem.code == "no_match" and "Season 2 episode 1" in missing.problem.message

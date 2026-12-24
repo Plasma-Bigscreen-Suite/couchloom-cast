@@ -24,6 +24,12 @@ An IMDb link does not say whether its id is a film or a series, and Cinemeta oft
 questions: for a series the film answer is the same series called a film, or even another film. So
 both are asked at once and the records decide, never the order (``_which``).
 
+A single episode's id gives only a stub: the episode's name, typed "movie". Such an id is never
+opened as a film on that word alone. Open data (``episodes.OpenData``) says whether it is a film, or
+an episode of which series; the series' own list in the catalog then has the episode, and the number
+and the name check each other (``_in_series``). Without a series there is no candidate, but a problem
+that says so.
+
 Outcomes: one exact match (same normalised title, year within one when a year is known, same
 kind) → one candidate; several → ``ambiguous`` (T08), never a guess; a match found by title
 alone, with no year to check, carries the ``confirm`` marker so a person confirms it; none →
@@ -42,6 +48,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from couchloom_protocol.ports import Candidate, Media, Problem, Resolution, SafeFetcher
 
+from .episodes import Facts, OpenData
 from .fetching import fetch_head
 from .page import PageMeta, ld_types, one_imdb_id, parse_page
 
@@ -60,7 +67,7 @@ _SERVICES = {
 CONFIRM = "confirm"  # Candidate.notes marker: a person must confirm this match (CHANGES 2026-12-23)
 BY_TITLE = "Matched by title only; check it is the right one"
 NOT_KNOWN = "Stremio's catalog does not know this title"
-UNSURE = "Stremio's catalog does not say whether this is a film or an episode"
+OTHER_NAME = "The series lists this episode under another name; check it is the right one"
 
 
 @dataclass(frozen=True)
@@ -183,6 +190,31 @@ def _episodes(meta: dict) -> bool:
     return any(isinstance(v, dict) and v.get("season") is not None for v in meta.get("videos") or [])
 
 
+def _videos(meta: dict) -> list[dict]:
+    return [v for v in meta.get("videos") or [] if isinstance(v, dict) and isinstance(v.get("id"), str)]
+
+
+def _numbered(meta: dict, season: int | None, episode: int | None) -> dict | None:
+    return next(
+        (
+            v
+            for v in _videos(meta)
+            if v.get("season") == season and (v.get("episode") or v.get("number")) == episode
+        ),
+        None,
+    )
+
+
+def _unplaced(name: str | None, episode: bool) -> Resolution:
+    """An id that is, or may be, a single episode, and nothing says of which series."""
+    what = f"“{name}”" if name else "This"
+    if episode:
+        text = f"{what} is a single episode, and its series was not found"
+    else:
+        text = f"{what} may be a single episode: Stremio's catalog does not say, or of which series"
+    return Resolution(problem=Problem("no_match", f"{text}. Share the series, or search for it", MANUAL))
+
+
 def _which(film: dict, series: dict) -> list[tuple[str, dict]]:
     """Which of the two records for one id is the title; both when they do not settle it.
 
@@ -256,8 +288,10 @@ def _media(kind: str, meta: dict) -> Media:
 
 
 def _episode(meta: dict, video: dict) -> Media:
+    """The title names the series and the episode: many screens show a title and nothing else."""
     label = f"S{video.get('season')} E{video.get('episode') or video.get('number')}"
     name = video.get("name") or video.get("title")
+    year = re.match(r"\d{4}", str(video.get("released") or video.get("firstAired") or ""))
     ref = {
         "series_id": meta["id"],
         "video_id": video["id"],
@@ -267,8 +301,8 @@ def _episode(meta: dict, video: dict) -> Media:
     return Media(
         "episode",
         ref,
-        title=meta.get("name"),
-        subtitle=" · ".join(str(x) for x in (label, name) if x),
+        title=" · ".join(str(x) for x in (meta.get("name"), label, name) if x)[:300],
+        subtitle=year[0] if year else None,
         source="Stremio TV",
         artwork_url=meta.get("poster") if str(meta.get("poster", "")).startswith("https://") else None,
     )
@@ -278,8 +312,9 @@ class FilmResolver:
     id = "film"
     priority = 40
 
-    def __init__(self, catalog: Catalog):
+    def __init__(self, catalog: Catalog, open_data: OpenData | None = None):
         self.catalog = catalog
+        self.open_data = open_data
 
     def claims(self, url: str) -> bool:
         try:
@@ -313,10 +348,15 @@ class FilmResolver:
         meta = await read_page(self.catalog.fetcher, url)
         facts = page_title(meta, _imdb_name) if meta is not None else PageTitle()
         if facts.season is not None:  # an episode's id opens nothing; its series and numbers do
-            episode = FilmQuery("series", None, None, facts.title, facts.year, facts.season, facts.episode)
-            return await self.lookup(episode)
-        episode_page = meta is not None and any("TVEpisode" in ld_types(o) for o in meta.linked_data)
-        if facts.kind is None or meta is None or episode_page or meta.og_type == "video.episode":
+            query = FilmQuery("series", None, None, facts.title, facts.year, facts.season, facts.episode)
+            episode = await self.lookup(query)
+            return episode if episode.candidates or not found.candidates else found
+        if meta is not None and (
+            meta.og_type == "video.episode" or any("TVEpisode" in ld_types(o) for o in meta.linked_data)
+        ):
+            itself = any(c.media.ref.get("imdb_id") == query.known_id for c in found.candidates)
+            return _unplaced(None, True) if itself else found  # an episode's own id opens nothing
+        if facts.kind is None:
             return found
         for candidate in found.candidates:
             if candidate.media.type == facts.kind:
@@ -376,21 +416,10 @@ class FilmResolver:
             return self._trusted(q, kind)
         if meta:
             if q.video_id or q.season is not None:
-                video = next(
-                    (
-                        v
-                        for v in meta.get("videos") or []
-                        if isinstance(v, dict)
-                        and (
-                            v.get("id") == q.video_id
-                            if q.video_id
-                            else v.get("season") == q.season
-                            and (v.get("episode") or v.get("number")) == q.episode
-                            and isinstance(v.get("id"), str)
-                        )
-                    ),
-                    None,
-                )
+                if q.video_id:
+                    video = next((v for v in _videos(meta) if v["id"] == q.video_id), None)
+                else:
+                    video = _numbered(meta, q.season, q.episode)
                 if video is None:
                     return Resolution(
                         problem=Problem("no_match", "That episode is not in this series", MANUAL)
@@ -427,9 +456,42 @@ class FilmResolver:
             found = [(kind, meta) for kind, meta in (("movie", film), ("series", series)) if meta]
         if not found:
             return Resolution(problem=Problem("no_match", NOT_KNOWN, MANUAL))
-        notes = (CONFIRM, UNSURE) if not series and _stub(film) else ()
-        candidates = [Candidate(_media(k, m), player_ids=("stremio",), notes=notes) for k, m in found]
+        if not series and _stub(film):
+            return await self._from_stub(film)
+        candidates = [Candidate(_media(k, m), player_ids=("stremio",)) for k, m in found]
         return Resolution(candidates=tuple(candidates), ambiguous=len(candidates) > 1)
+
+    async def _from_stub(self, stub: dict) -> Resolution:
+        """The catalog has a name for this id and no more, as it has for every episode."""
+        facts = await self.open_data.about(stub["id"]) if self.open_data else Facts()
+        if facts.kind == "movie":
+            return Resolution(candidates=(Candidate(_media("movie", stub), player_ids=("stremio",)),))
+        if facts.series_id:
+            series = await self.catalog.meta("series", facts.series_id)
+            if series and _about(series, facts.series_id):
+                candidate = self._in_series(series, facts, stub.get("name"))
+                return Resolution(candidates=(candidate,))
+        return _unplaced(stub.get("name"), facts.kind == "episode")
+
+    @staticmethod
+    def _in_series(series: dict, facts: Facts, name: str | None) -> Candidate:
+        """The episode in the series' own list. Two sources can number a series differently, so the
+        name decides when it is there once; a number without the name is for a person to check; and
+        without either it is the series, said plainly."""
+        numbered = _numbered(series, facts.season, facts.number) if facts.season is not None else None
+        wanted = _norm(name)
+        named = [v for v in _videos(series) if wanted and _norm(v.get("name") or v.get("title")) == wanted]
+        if numbered is not None and numbered in named:
+            return Candidate(_episode(series, numbered), player_ids=("stremio",))
+        if len(named) == 1:
+            return Candidate(_episode(series, named[0]), player_ids=("stremio",))
+        if numbered is not None:
+            media = _episode(series, numbered)
+            return Candidate(media, player_ids=("stremio",), notes=(CONFIRM, OTHER_NAME))
+        which = f"the episode “{name}”"[:200] if name else "the episode"
+        media = replace(_media("series", series), subtitle=f"The series page, not {which}")
+        note = f"The link is for {which}, which was not found in the series: this opens the series"
+        return Candidate(media, player_ids=("stremio",), notes=(CONFIRM, note))
 
     async def _by_title(self, q: FilmQuery) -> Resolution:
         if not q.title:
@@ -459,17 +521,7 @@ class FilmResolver:
         candidates = []
         for _kind, summary in found:
             meta = await self.catalog.meta("series", summary["id"]) or {}
-            video = next(
-                (
-                    v
-                    for v in meta.get("videos") or []
-                    if isinstance(v, dict)
-                    and v.get("season") == q.season
-                    and (v.get("episode") or v.get("number")) == q.episode
-                    and isinstance(v.get("id"), str)
-                ),
-                None,
-            )
+            video = _numbered(meta, q.season, q.episode)
             if video is not None:
                 candidates.append(Candidate(_episode(meta, video), player_ids=("stremio",)))
         if not candidates:
