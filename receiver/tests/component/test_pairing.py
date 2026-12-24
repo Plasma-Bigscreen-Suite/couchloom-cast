@@ -11,7 +11,7 @@ import pytest
 from couchloom_receiver.pairing import ATTEMPTS_PER_MINUTE, bound_confirm_code
 from couchloom_receiver.util import ApiError
 
-from ..conftest import ORIGIN, cast, pair, settle
+from ..conftest import ORIGIN, cast, make_receiver, pair, settle
 
 NONCE = "abcdefghijklmnopqrstuv"
 
@@ -87,6 +87,26 @@ async def test_qr_offer_token_and_confirm_codes(rx):
         start(rx, code=browser.code, transport="browser")["confirm_code"]
         == f"{browser.code[:4]}-{browser.code[4:]}"
     )
+
+
+@pytest.mark.parametrize(
+    ("config", "origin", "base"),
+    [
+        ({}, None, "https://couchloom-cast.local:8771"),
+        ({"native_port": 9443}, None, "https://couchloom-cast.local:9443"),
+        ({"native_port": 9443}, ORIGIN, ORIGIN),  # the browser address has a port of its own
+    ],
+)
+async def test_qr_names_the_configured_native_port(paths, config, origin, base):
+    receiver, _ = make_receiver(paths, **config)
+    await receiver.start()
+    try:
+        receiver.settings.set("browser.origin", origin)
+        assert receiver.pairing_offer()["qr"].split("/pair#")[0] == base
+        shown = receiver.snapshot(receiver.owner())["pairing"]["offer"]  # what the TV app draws
+        assert shown["qr"].split("/pair#")[0] == base
+    finally:
+        await receiver.stop()
 
 
 async def test_new_code_invalidates_previous(rx):
