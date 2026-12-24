@@ -63,7 +63,7 @@ from .config import Paths, ReceiverConfig, Settings
 from .db import Store
 from .fetcher import SafeFetcher
 from .guests import Guests
-from .identity import Identity
+from .identity import IDENTITY_HOST, Identity
 from .pairing import MAX_DEVICES, Pairing, bound_confirm_code
 from .principal import Principal, allowed_actions, device_permissions, integration, owner, publisher
 from .registry import Registry
@@ -191,6 +191,7 @@ class Receiver:
             lan_port=self.config.browser_lan_port,
         )
         self.browser.changed = self._emit_browser
+        self.native_port = self.config.native_port  # the daemon sets the bound port (0: any free one)
         self.updates = Updates(paths.state_dir / "update", __version__, self.clock)
         self.update_poll = 2.0  # seconds between looks at the updater's state.json
         self.registry = registry or Registry(
@@ -800,7 +801,7 @@ class Receiver:
 
     def _offer_wire(self, offer: Any) -> dict[str, Any]:
         origin = self.settings["browser.origin"]
-        base = origin or "https://couchloom-cast.local:8771"
+        base = origin or f"https://{IDENTITY_HOST}:{self.native_port}"
         qr = f"{base}/pair#v=1&tv={self.identity.tv_id}&pin={self.identity.pin}&o={offer.token}"
         return {
             "code": format_code(offer.code),
