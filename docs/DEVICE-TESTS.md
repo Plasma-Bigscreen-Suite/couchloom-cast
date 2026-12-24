@@ -120,7 +120,7 @@ sound; T10 needs older ones.
 | # | Waits for | Do | Expect | Status |
 |---|---|---|---|---|
 | C01 | share | Share a film from the IMDb app (it shares a picture and a link) | the film's page in Stremio TV, not a picture (also D35) | manual, needs hardware |
-| C02 | share | The same with a series | the series' page | manual, needs hardware |
+| C02 | share | The same with a series, then with one episode (Breaking Bad, "Pilot") | the series' page; then that episode in its season, called "Breaking Bad · S1 E1 · Pilot" on the phone, never a film called "Pilot" | manual, needs hardware |
 | C03 | | Spotify track, Music Assistant has Spotify | it plays, Couchside shows it (also D36) | manual, needs hardware |
 | C04 | | Spotify track, Music Assistant has no Spotify | Couchside opens a search for it; nothing plays by itself | manual, needs hardware |
 | C05 | | A YouTube Music track | Couchside, not VacuumTube | manual, needs hardware |

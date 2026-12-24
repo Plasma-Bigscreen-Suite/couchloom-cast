@@ -84,10 +84,15 @@ async def wait_for(player: DirectPlayer, check, timeout: float = 20.0):
 
 async def test_plays_through_the_proxy_from_the_start_time(real_player, real_sites):
     player, proxy = real_player
+    states = []
+    player.listeners.append(states.append)
     await player.load(real_sites.url("/real/clip.mp4"), item_key="clip", start=12, title="Clip")
     state = await wait_for(player, lambda s: s.status == "playing" and (s.position or 0) >= 12)
     assert 12 <= state.position < 19 and abs(state.duration - 20) < 1 and "seek" in state.capabilities
     assert state.title == "Clip" and state.volume.level is not None
+    # Never announced as playing without them, not even for a moment.
+    playing = [s for s in states if s and s.status == "playing"]
+    assert all(s.duration and "seek" in s.capabilities and not s.live for s in playing)
     await player.control("seek", 3)
     await player.control("pause")
     state = await wait_for(player, lambda s: s.status == "paused" and (s.position or 99) < 6)
@@ -109,13 +114,33 @@ async def test_a_local_transfer_plays_to_its_end_without_the_proxy(real_player, 
     assert proxy.decisions == []  # nothing went to the network
 
 
+async def test_the_next_item_is_announced_with_its_own_duration(real_player, real_media):
+    player, _proxy = real_player
+    await player.load(str(real_media / "clip.mp4"), item_key="first", network=False)
+    await wait_for(player, lambda s: s.status == "playing")
+    states = []
+    player.listeners.append(states.append)
+    await player.load(str(real_media / "short.mp4"), item_key="second", network=False)
+    await wait_for(player, lambda s: s.status == "ended")
+    second = [s for s in states if s.item_key == "second"]
+    assert all(s.duration is None or abs(s.duration - 2) < 1 for s in second)
+    playing = [s for s in second if s.status == "playing"]
+    assert playing and all(s.duration and "seek" in s.capabilities for s in playing)
+
+
 async def test_hls_segment_to_private_address_is_refused(real_player, real_sites):
     player, proxy = real_player
     await player.load(real_sites.url("/real/evil.m3u8"), item_key="evil")
-    await wait_for(player, lambda s: s.status in ("ended", "failed") or (s.position or 0) > 4.5, 30)
+
+    def refused() -> bool:
+        return any(not d.allowed and d.host == "127.0.0.1" for d in proxy.decisions)
+
+    await wait_for(
+        player, lambda s: s.status in ("ended", "failed") or (refused() and (s.position or 0) > 4.5), 30
+    )
     assert "/real/seg0.ts" in real_sites.media.paths()
     assert not real_sites.local.requests  # nothing reached the "private" server
-    assert any(not d.allowed and d.host == "127.0.0.1" for d in proxy.decisions)
+    assert refused()
 
 
 async def test_redirect_to_private_address_is_refused(real_player, real_sites):

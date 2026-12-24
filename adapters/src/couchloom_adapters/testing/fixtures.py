@@ -47,7 +47,13 @@ SERIES = {
     "genres": ["Drama"],
     "poster": "https://images.example/harbour-lights.jpg",
     "videos": [
-        {"id": f"tt9100001:{s}:{e}", "season": s, "episode": e, "name": f"Episode {e}"}
+        {
+            "id": f"tt9100001:{s}:{e}",
+            "season": s,
+            "episode": e,
+            "name": "Low Tide" if (s, e) == (1, 2) else f"Episode {e}",
+            "released": f"202{s}-02-0{e}T00:00:00.000Z",
+        }
         for s in (1, 2)
         for e in (1, 2, 3)
     ],
@@ -61,6 +67,11 @@ SERIES_STUBBED = {
     "videos": [{"id": "tt9100002:1:1", "season": 1, "episode": 1, "name": "Departure"}],
 }
 EPISODE_ID = "tt9100102"  # an episode of Harbour Lights
+LOST_EPISODE_ID = "tt9100199"  # an episode nothing names the series of
+# Wikidata's query service, by IMDb id: what its rows say (the live one's shape on 2026-12-23).
+OPEN_DATA = {
+    EPISODE_ID: {"series": "tt9100001", "season": "1", "number": "2", "episode": "true", "film": "false"},
+}
 # What the live catalog answers when asked for a *film* with the id of something else (seen
 # 2026-12-23): for some series another film, the one whose TMDB film number is the series' TMDB
 # series number; for others, and for episodes, a stub with the right name, typed "movie" and without
@@ -78,6 +89,7 @@ NOT_FILMS = [
     },
     {"id": "tt9100002", "type": "movie", "name": "Night Ferry", "releaseInfo": "2021–"},
     {"id": EPISODE_ID, "type": "movie", "name": "Low Tide", "releaseInfo": "2021"},
+    {"id": LOST_EPISODE_ID, "type": "movie", "name": "Pilot", "releaseInfo": "2008"},
 ]
 
 VIOLET = {

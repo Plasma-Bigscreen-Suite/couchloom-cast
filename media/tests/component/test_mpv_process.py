@@ -39,6 +39,11 @@ while True:
         cmd = msg["command"]
         if cmd[0] == "set_property" and cmd[1] == "start":
             start = cmd[2]
+        if cmd[0] == "get_property":
+            value = props.get(cmd[1])
+            error = "property unavailable" if value is None else "success"
+            send({"request_id": msg["request_id"], "error": error, "data": value})
+            continue
         send({"request_id": msg["request_id"], "error": "success", "data": None})
         if cmd[0] == "quit":
             sys.exit(0)
@@ -50,11 +55,17 @@ while True:
                 continue
             if "crash" in cmd[1]:
                 os._exit(9)
-            change("path", cmd[1])
-            change("duration", None if "live" in cmd[1] else 2707.0)
-            change("seekable", "live" not in cmd[1])
+            # The real mpv's order: the file is open, then one property at a time.
             send({"event": "file-loaded"})
-            change("time-pos", 0.0 if start == "none" else float(start))
+            props["duration"] = None if "live" in cmd[1] else 2707.0
+            props["seekable"] = "live" not in cmd[1]
+            for name, value in (
+                ("path", cmd[1]),
+                ("time-pos", 0.0 if start == "none" else float(start)),
+                ("duration", props["duration"]),
+                ("seekable", props["seekable"]),
+            ):
+                change(name, value)
         if cmd[0] == "seek":
             change("time-pos", float(cmd[1]))
         if cmd[0] == "stop":
@@ -98,6 +109,8 @@ async def test_hardening_and_state_mapping(run_dir, fake_mpv, monkeypatch):
     state = player.state()
     assert state.position == 734.0 and state.duration == 2707.0 and not state.live
     assert state.title == "Alpine Light" and "seek" in state.capabilities
+    playing = [s for s in states if s.status == "playing"]
+    assert all(s.duration == 2707.0 and "seek" in s.capabilities and not s.live for s in playing)
     await player.control("pause")
     await player.control("volume_set", 0.4)
     await player.control("mute")
@@ -106,7 +119,7 @@ async def test_hardening_and_state_mapping(run_dir, fake_mpv, monkeypatch):
     state = player.state()
     assert state.volume.level == 0.4 and state.volume.muted and state.rate == 0.0
     await player.load("http://media.example/live.m3u8", item_key="k2", start=50, live=True)
-    await until(player, lambda s: s.item_key == "k2" and s.position is not None)
+    await until(player, lambda s: s.status == "playing" and s.item_key == "k2" and s.position is not None)
     live = player.state()
     assert live.live and live.position == 0.0 and "seek" not in live.capabilities
     await player.load("http://media.example/broken.mp4", item_key="k3")

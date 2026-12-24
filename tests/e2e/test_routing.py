@@ -19,6 +19,8 @@ from harness.clients import ApiFailure
 FILM = "https://www.imdb.com/title/tt9000002/?ref_=ext_shr_lnk"
 SERIES = "https://m.imdb.com/title/tt9100001/"  # the catalog also has a film for this id, a wrong one
 STUBBED = "https://www.imdb.com/title/tt9100002/"  # and for this one the series again, called a film
+EPISODE = f"https://www.imdb.com/title/{fx.EPISODE_ID}/?ref_=ext_shr_lnk"
+LOST_EPISODE = f"https://www.imdb.com/title/{fx.LOST_EPISODE_ID}/"
 KITCHEN = fx.KITCHEN_PLAYER
 COUCHSIDE_CONFIG = ".var/app/io.github.shreyasajj.Couchside/config/couchside"
 
@@ -73,6 +75,31 @@ async def test_an_imdb_link_starts_stremio_tv_and_opens_its_details(world, link,
     assert again["candidates"][0]["players"][0]["availability"] == "ready"
     await phone.cast(world.tv_id, link, "play_now")
     await world.until(lambda: len(opens(world, "stremio")) == 2)
+
+
+async def test_an_imdb_episode_opens_as_that_episode_never_as_a_film(world):
+    phone = await paired(world)
+    preview = await phone.resolve(EPISODE)
+    [candidate] = preview["candidates"]
+    assert preview["problem"] is None and not preview["ambiguous"]  # the phone may send it by itself
+    assert candidate["media"]["type"] == "episode"
+    assert candidate["media"]["title"] == "Harbour Lights · S1 E2 · Low Tide"
+    sent = await phone.cast(world.tv_id, EPISODE, "play_now")
+    done = await phone.wait_status(sent["command_id"], "ready", within=20)
+    assert done["detail"]["shown"] == "item"
+    [call] = opens(world, "stremio")
+    assert call["content_type"] == "episode"
+    assert call["content_id"] == {"series_id": "tt9100001", "video_id": "tt9100001:1:2"}
+
+
+async def test_an_imdb_episode_of_no_known_series_opens_nothing_and_says_why(world):
+    phone = await paired(world)
+    preview = await phone.resolve(LOST_EPISODE)
+    assert preview["candidates"] == [] and preview["preview_id"] is None  # nothing to send
+    assert preview["problem"]["code"] == "no_match"
+    assert "“Pilot” may be a single episode" in preview["problem"]["message"]
+    assert preview["problem"]["alternatives"] == ["manual_search"]
+    assert not opens(world, "stremio")
 
 
 async def test_a_spotify_track_plays_once_and_shows_in_couchside(world):

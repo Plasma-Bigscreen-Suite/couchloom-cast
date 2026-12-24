@@ -6,6 +6,7 @@ import json
 from importlib.metadata import entry_points
 
 from couchloom_adapters.plugin import register
+from couchloom_adapters.resolvers.episodes import WIKIDATA
 from couchloom_adapters.resolvers.film import CINEMETA
 
 
@@ -49,6 +50,7 @@ def test_register_with_defaults(registry):
     }
     film = next(r for _p, r in registry.resolvers if r.id == "film")
     assert film.catalog.base == CINEMETA and film.catalog.fetcher is registry.fetcher
+    assert film.open_data.base == WIKIDATA and film.open_data.fetcher is registry.fetcher
     bridge = registry.players["vacuumtube"].bridge
     assert bridge.config_path.parts[-2:] == ("bigscreen-bridge", "config.json")
     assert registry.players["stremio"].bridge is bridge and registry.players["couchside"].bridge is bridge
@@ -56,11 +58,11 @@ def test_register_with_defaults(registry):
 
 def test_register_with_settings(registry, tmp_path):
     (registry.config_dir / "adapters.json").write_text(
-        json.dumps({"bridge_config": str(tmp_path / "bridge.json"), "catalog": None})
+        json.dumps({"bridge_config": str(tmp_path / "bridge.json"), "catalog": None, "open_data": None})
     )
     register(registry)
     film = next(r for _p, r in registry.resolvers if r.id == "film")
-    assert film.catalog.base is None
+    assert film.catalog.base is None and film.open_data is None
     assert registry.players["vacuumtube"].bridge.config_path == tmp_path / "bridge.json"
     assert registry.resolver_for("stremio:///detail/movie/tt9000002").id == "film"
     assert registry.resolver_for("https://www.netflix.com/title/80000001").id == "streaming"
