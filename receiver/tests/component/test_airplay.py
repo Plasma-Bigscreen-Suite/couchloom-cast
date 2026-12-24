@@ -264,6 +264,7 @@ async def test_the_pin_goes_after_two_minutes(tv):
 
 async def test_mirroring_interrupts_and_what_played_goes_on(tv):
     alex = await trusted(tv)
+    await tv.settings_set("cast.after", "resume")
     await cast(tv, alex, YT)
     await settle(tv)
     player = fakes_of(tv).players["vacuumtube"]

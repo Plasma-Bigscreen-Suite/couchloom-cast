@@ -140,8 +140,8 @@ sessions show as `{"private": true}` to everyone else). See `protocol/fixtures/*
  "now_playing": null | {"item_id","command_id","status","media":Media,"player":{"id","name"},"sender":{"id","name","role"},
      "position":734.0,"position_at":"…Z","duration":2707.0,"rate":1.0,"capabilities":["play","pause","seek","stop","next","previous","captions","shuffle","repeat"],
      "volume":{"mode":"absolute"|"step"|"none","level":0.36|null,"muted":false,"target":"Living Room speaker"},"detail":…},
- "queue":{"items":[{"item_id","command_id","status":"queued","media":Media,"player":…,"sender":…,"added_at","can":["move","remove","retry"]}],"contributors":3,"paused_reason":null|"awaiting_person"|"player_unavailable"},
- "requests":[{"request_id","command_id","sender":…,"media":Media,"will_pause":"Alpine Light"|null,"expires_at","default_action":"queue"}],
+ "queue":{"items":[{"item_id","command_id","status":"queued","media":Media,"player":…,"sender":…,"added_at","can":["move","remove","retry"]}],"contributors":3,"paused_reason":null|"awaiting_person"|"player_unavailable"|"stopped"|"tv_in_use"},
+ "requests":[{"request_id","command_id","sender":…,"media":Media,"will_pause":"Alpine Light"|null,"expires_at","default_action":"queue"|"decline","note"?:string|null}],
  "photos": null | {"album":{"id","title","count"},"items":[{"asset_id","kind":"photo"|"video","duration":…,"thumb":"/api/v1/art/…","location":…}],"index":3,"playing":true,"options":{"duration":8,"transition":"crossfade","loop":true,"fit":"fit","live":false}},
  "mirror": null | {"mirror_id","sender":…,"kind":"webrtc"|"airplay","state":"connecting"|"live","width","height","audio"?:"off"|"playing"|"unavailable","stalled"?:bool,"window"?:int,"content"?:"screen"|"video"},
  "transfers":[{"transfer_id","name","size","received","state":"receiving"|"validating"|"ready"|"failed"|"canceled"}],
@@ -153,6 +153,13 @@ strictly increasing revisions per `session_id`: `now_playing`, `queue`, `request
 (`{"command_id","status","detail"}`), `photos`, `mirror`, `transfer`, `receiver`, `permissions`,
 `revoked`. A client that sees a gap, a new `session_id` or a reconnect takes a new snapshot.
 Position is not streamed; clients interpolate from `position`, `position_at` and `rate`.
+
+`paused_reason` `stopped`: someone stopped playback, or a cast that interrupted something is over
+(section 15); `tv_in_use` (2026-12-23): something plays that nobody cast, and the next item's sender has
+to ask first. `queue.skip` from the owner or a trusted phone starts the queue in both cases. A request
+with `default_action` `"decline"` (2026-12-23) is about a mirrored screen or AirPlay, which cannot wait
+in the queue: offer to allow (`play_now`) or decline; `queue` is `invalid_request`. `note` is one more
+line for the person at the TV.
 
 ## 7. Queue, control, remote
 
@@ -208,7 +215,7 @@ Settings keys (per TV): `tv.name`, `cec.wake_and_switch` (false), `guest.decisio
 (`ask`|`queue_only`|`block`), `history.enabled` (false), `artwork.colors` (`artwork`|`theme`),
 `airplay.enabled` (false; the Flatpak starts with it on, section 14), `airplay.access`
 (`anyone`|`pin`|`password`, default `pin`), `browser.origin` (null), `browser.proxy_address` (null;
-section 13), `setup.done` (false).
+section 13), `cast.after` (`keep_paused`|`resume`, default `keep_paused`; section 15), `setup.done` (false).
 
 ## 9. Fresh install
 
@@ -481,8 +488,8 @@ with the UI socket command `airplay.close_pin {pin_id}`. No other viewer gets it
 
 - A picture raises the `mirror` surface over what is on the TV. UxPlay draws it over the whole
   screen; the surface only says whose it is and offers Stop.
-- What played before goes to the front of the queue and goes on when the phone leaves, as for any
-  Play now. A Play now cast ends the AirPlay session, which never goes back to the queue: only the
+- What played before goes to the front of the queue. When the phone leaves it waits there, or goes on
+  when `cast.after` is `resume` (section 15), as for any Play now with sound. A Play now cast ends the AirPlay session, which never goes back to the queue: only the
   phone can start it again. Other casts queue or ask as usual. The TV shows one mirror at a time:
   while another phone mirrors, an AirPlay picture is refused, and the reverse is a `conflict`.
 - `mirror.stop`, `DELETE /api/v1/mirror/{id}` and `control` `stop` end it. The iPhone is not paired,
@@ -492,3 +499,55 @@ with the UI socket command `airplay.close_pin {pin_id}`. No other viewer gets it
   any paired phone has one. A row cannot be played again (`unsupported`).
 - `update.status` is busy during a session, so the nightly update waits.
 - AirPlay does not wake the TV.
+
+## 15. The TV's sound output (2026-12-23)
+
+An app may have the sound output to itself: Stremio TV does while it passes Dolby sound on to a
+soundbar. Nothing else is heard then, so before a cast makes sound the receiver has the bridge pause
+what plays and close its output, waits for that, and only then starts the cast.
+
+**Which casts.** Those whose sound comes from the receiver: a mirrored phone with sound, media in the
+receiver's own player (`direct`), and AirPlay, music included. It does not for a mirrored phone without
+sound, which leaves the film's sound alone, or for casts into another app (VacuumTube, Couchside, Stremio
+TV, the browser): these take the screen, and the app from before gives up its sound with it.
+
+**How long.** From before the cast's sound until its own output is closed: the phone left, the item
+ended with no other cast after it, the cast failed, the AirPlay program died, or the receiver shut down.
+What plays now and a mirrored phone can sound at the same time and hold the output each for itself; what
+was paused goes on, if at all, after the last of them.
+
+**Afterwards.** Setting `cast.after`: `keep_paused` (default) leaves what was paused paused; `resume`
+lets it go on. The value when the cast ends counts; when the receiver dies in the middle of one, the
+value when it began. It is the same for a film and for an earlier cast, which waits at the front of the queue with
+`paused_reason` `stopped`. Skipping goes on with it at once.
+
+**Bridge calls.** `Interruptions.Begin("cast", reason, {"release_audio":true,"resume":bool})` once the
+receiver owns `org.bigscreen.Cast`, and `End(id, {"resume":bool})`. A bridge that answers `InvalidArgs`
+gets `{"release_audio":true}`, one without these forms the old `Begin`; after either, when things are
+to stay paused, the receiver also sends `pause` to each app the answer names, which keeps the bridge from
+resuming it. Without a bridge a cast starts as it always did.
+
+**What came of it.** Owner snapshot key and owner-only event `sound` [`event-sound.json`]:
+
+```jsonc
+"sound": null |                       // no cast holds the output, or there is no bridge
+  {"output":"free"|"busy"|"unknown",  // let go; still held after the wait; the app cannot say
+   "apps":["Stremio TV"],             // the ones that did not say they let go
+   "message":null|"…"}                // to show as it is
+```
+
+The cast plays in every case; `busy` and `unknown` mean that it may be silent. The log and
+`couchloom-cast-doctor` say the same.
+
+**Who may.** A device that may Play now takes the sound at once. Everyone else is asked about on the TV
+first (`incoming_cast`), also when what plays was started with the remote; until someone allows it the
+film plays on untouched.
+
+- Commands wait as `awaiting_approval`, as before. An item a guest or an `ask` device put in the queue
+  waits with `tv_in_use` while something plays that nobody cast.
+- `POST /api/v1/mirror` with sound stays open until the TV answers, 25 s at most. Then it is as always,
+  or `forbidden` (declined) or `expired` (nobody answered), with a `message` that says so.
+- AirPlay has no accounts. With `pin` and `password` someone at the TV let the phone in, so it counts as
+  trusted. With `anyone` it is a guest: when something plays the receiver disconnects it, and the TV asks
+  with a `note` to connect again. Allowed, it gets in within two minutes; declined or unanswered, it is
+  turned away for two minutes without another question.

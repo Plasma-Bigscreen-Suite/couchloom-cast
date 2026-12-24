@@ -209,6 +209,7 @@ class DirectAdapter(AdapterBase):
 
     id = "direct"
     name = "Video player"
+    makes_sound = True  # ``OwnSound``: the receiver frees the TV's sound output for it
 
     def __init__(
         self,

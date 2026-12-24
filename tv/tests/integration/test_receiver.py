@@ -199,6 +199,21 @@ def test_the_surface_answers_with_the_remote(qapp, castd):
     engine.deleteLater()
 
 
+def test_after_a_cast_ends_goes_round_through_the_receiver(qapp, castd):
+    receiver = castd("household-owner")
+    model, finished, _ = connect(receiver.socket)
+    assert model.snapshot["settings"]["cast.after"] == "keep_paused"
+    _id, _c, ok, _result, error = result_of(
+        finished, model.send("settings.set", {"key": "cast.after", "value": "resume"})
+    )
+    assert ok, error
+    assert pump(5, lambda: model.snapshot["settings"]["cast.after"] == "resume")
+    _id, _c, ok, _result, error = result_of(
+        finished, model.send("settings.set", {"key": "cast.after", "value": "sometimes"})
+    )
+    assert not ok and error["code"] == "invalid_request"
+
+
 def art_refs(value) -> list[str]:
     if isinstance(value, dict):
         return [r for k, v in value.items() for r in (art_refs(v) if k not in ("artwork", "thumb") else [v])]

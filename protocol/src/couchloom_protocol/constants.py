@@ -55,12 +55,14 @@ __all__ = [
     "RECOVERY_ALTERNATIVES",
     "REMOTE_KEYS",
     "REQUEST_DECISIONS",
+    "REQUEST_DEFAULTS",
     "ROLES",
     "SENDER_ROLES",
     "SESSION_COOKIE",
     "SETTINGS_CHOICES",
     "SETTINGS_DEFAULTS",
     "SHOWN",
+    "SOUND_OUTPUTS",
     "STATUSES",
     "SURFACES",
     "TERMINAL_STATUSES",
@@ -135,16 +137,21 @@ EVENTS = (
     "update",  # added 2026-12-23: the host updater's progress (CONTRACT section 12)
     "airplay_pin",  # added 2026-12-23: the PIN an iPhone asks for (CONTRACT section 14)
     "browser",  # added 2026-12-23: browser access and its test (CONTRACT section 13)
+    "sound",  # added 2026-12-23: whether a cast got the sound output (CONTRACT section 15)
     # a revision this viewer may not see; it keeps revisions gap-free per viewer
     "revision",
 )
 
 SURFACES = ("incoming_cast", "pairing_request", "match", "recovery", "mirror", "airplay_pin")
 PAIRING_STATES = ("pending", "approved", "declined", "expired", "canceled")
-QUEUE_PAUSED_REASONS = ("awaiting_person", "player_unavailable", "stopped")
+# "tv_in_use" added 2026-12-23: a film plays that nobody cast, and the next sender has to ask first
+QUEUE_PAUSED_REASONS = ("awaiting_person", "player_unavailable", "stopped", "tv_in_use")
+REQUEST_DEFAULTS = ("queue", "decline")  # "decline" added 2026-12-23: it cannot wait in the queue
 TRANSFER_STATES = ("receiving", "validating", "ready", "failed", "canceled")
 MIRROR_STATES = ("connecting", "live")
 MIRROR_AUDIO = ("off", "playing", "unavailable")  # added 2026-12-23
+# Whether what played let go of the sound output for a cast (CONTRACT section 15, added 2026-12-23).
+SOUND_OUTPUTS = ("free", "busy", "unknown")
 RECOVERY_ALTERNATIVES = ("find_in_stremio", "mirror", "choose_player", "retry", "close")
 
 CONTROL_ACTIONS = (
@@ -183,6 +190,7 @@ SETTINGS_DEFAULTS = {
     # added 2026-12-23: the reverse proxy's address when it runs on another machine; null: on this TV
     # (CONTRACT section 13)
     "browser.proxy_address": None,
+    "cast.after": "keep_paused",  # added 2026-12-23: what a cast with sound paused (section 15)
 }
 # What a phone with the "configure" permission may read and change (GET and PUT /api/v1/settings).
 DEVICE_SETTINGS = ("browser.origin", "browser.proxy_address", "shortcut.url")
@@ -209,6 +217,7 @@ SETTINGS_CHOICES = {
     "airplay.access": AIRPLAY_ACCESS,
     "guest.decision": ("ask", "queue_only", "block"),
     "artwork.colors": ("artwork", "theme"),
+    "cast.after": ("keep_paused", "resume"),
 }
 
 # Updates (CONTRACT section 12, added 2026-12-23). What the host's updater is doing ("requested"

@@ -20,6 +20,7 @@ import tempfile
 import uuid
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 
 import aiohttp
 import pytest
@@ -39,6 +40,7 @@ class Daemon:
     def __init__(self, root: Path, *args: str, env: dict[str, str] | None = None):
         self.root = root
         self.args = args
+        self.native_port: str | None = "0"  # None: whatever receiver.json says
         self.extra_env = env or {}
         self.proc: asyncio.subprocess.Process | None = None
         self.ready: dict[str, Any] = {}
@@ -66,8 +68,7 @@ class Daemon:
             sys.executable,
             "-m",
             "couchloom_receiver.daemon",
-            "--native-port",
-            "0",
+            *(() if self.native_port is None else ("--native-port", self.native_port)),
             "--browser-port",
             "0",
             "--native-host",
@@ -232,6 +233,29 @@ async def join_guest(daemon: Daemon, ui: UiClient, http: aiohttp.ClientSession, 
 async def opens_for(ui: UiClient, command_id: str) -> int:
     result = await ui.ok("test.opens", player_id="vacuumtube")
     return sum(1 for o in result["opens"] if o["command_id"].split("~")[0] == command_id)
+
+
+async def test_pairing_link_leads_to_the_port_of_receiver_json(root, http):
+    """The port in the TV's QR is the one the receiver listens on (0: the system picks a free one)."""
+    (root / "c" / "couchloom-cast").mkdir(parents=True)
+    (root / "c" / "couchloom-cast" / "receiver.json").write_text(json.dumps({"native_port": 0}))
+    daemon = Daemon(root, "--fakes")
+    daemon.native_port = None
+    await daemon.start()
+    try:
+        ui = await daemon.ui()
+        link = urlsplit((await ui.ok("pairing.offer"))["qr"])
+        assert link.port == daemon.ready["native_port"]
+        offer = parse_qs(link.fragment)
+        assert await peer_pin(link.port) == offer["pin"][0]
+        body = {"device_name": "Alex’s Pixel", "platform": "android", "offer": offer["o"][0]}
+        async with http.post(
+            f"https://127.0.0.1:{link.port}/api/v1/pair/start", json={**body, "client_nonce": "n" * 22}
+        ) as r:
+            assert r.status == 200, await r.text()
+        await ui.close()
+    finally:
+        await daemon.stop()
 
 
 async def test_guest_interruption_end_to_end(root, http):

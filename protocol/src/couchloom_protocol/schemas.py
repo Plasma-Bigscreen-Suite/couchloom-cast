@@ -610,9 +610,14 @@ REQUEST = Obj(
         "media": MEDIA,
         "will_pause": Maybe(TEXT),
         "expires_at": INSTANT,
-        "default_action": Str(enum=("queue",)),
+        "default_action": Str(enum=C.REQUEST_DEFAULTS),
     },
-    {"command_id": Maybe(ID), "player": Maybe(PLAYER_REF), "created_at": INSTANT},
+    {
+        "command_id": Maybe(ID),
+        "player": Maybe(PLAYER_REF),
+        "created_at": INSTANT,
+        "note": Maybe(TEXT),  # added 2026-12-23: one more line for the person at the TV
+    },
     extra=True,
 )
 PHOTO_ITEM = Obj(
@@ -763,6 +768,7 @@ SETTINGS = Obj(
         "artwork.colors": Str(enum=("artwork", "theme")),
         "airplay.enabled": Bool(),
         "airplay.access": Str(enum=C.AIRPLAY_ACCESS),
+        "cast.after": Str(enum=C.SETTINGS_CHOICES["cast.after"]),
         "browser.origin": Maybe(URL),
         "setup.done": Bool(),
         "shortcut.url": Maybe(Str(80, 1, C.SHORTCUT_URL_PATTERN)),
@@ -960,6 +966,13 @@ BROWSER = Obj(
 BROWSER_CONFIG = Obj({"proxy": Str(enum=C.PROXY_KINDS), "text": Str(8192, 1)}, extra=True)
 DEVICE_SETTINGS = Obj({"settings": SETTINGS}, extra=True)  # GET /api/v1/settings
 
+# Whether a cast got the sound output (owner only, CONTRACT section 15). `message` is for people;
+# null when there is nothing to say.
+SOUND = Obj(
+    {"output": Str(enum=C.SOUND_OUTPUTS), "apps": Arr(NAME, 20), "message": Maybe(TEXT)},
+    extra=True,
+)
+
 SNAPSHOT = Obj(
     {
         "type": Str(enum=("snapshot",)),
@@ -991,6 +1004,7 @@ SNAPSHOT = Obj(
         "text_input": TEXT_INPUT,
         "update": UPDATE,
         "browser": BROWSER,
+        "sound": Maybe(SOUND),
     },
     extra=True,
 )
@@ -1030,6 +1044,7 @@ EVENT_DATA: dict[str, Schema] = {
     "text_input": TEXT_INPUT,
     "update": UPDATE,
     "browser": BROWSER,
+    "sound": Maybe(SOUND),
 }
 
 

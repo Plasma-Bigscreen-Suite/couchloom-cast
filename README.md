@@ -124,7 +124,11 @@ install, under the TV's name. With the per-user install, install the distributio
 network, **PIN shown on the TV** (the default: once for each new device) or Password. The PIN keeps
 ordinary iPhones, iPads and Macs out until someone reads it off the TV, but UxPlay lets a purpose-made
 sender on your network past it; the password is checked before any mirroring or sound. Changing it while a phone is
-connected asks first.
+connected asks first. With Anyone on this network, a phone that would interrupt something is disconnected and the
+TV asks; allow it, then connect again.
+
+**After it**: a film that a cast with sound paused stays paused. Settings, TV preferences, **After a cast ends**
+changes that.
 
 **Is it alive**: the same place shows since when AirPlay runs and how often it had to be started again; the
 receiver restarts it when it ends or stops answering. `journalctl --user -t couchloom-uxplay` is its log.
@@ -141,7 +145,7 @@ README. On the TV the receiver resolves the link only through public pages and c
 
 | Shared link | On the TV |
 |---|---|
-| IMDb title (`imdb.com`, `m.imdb.com`), Stremio, TMDB, Trakt, Letterboxd (`boxd.it` too) | The title's page in Stremio TV (IMDb id stated by the page when there is one; a match by title alone is confirmed first). IMDb person pages: "not a film or series" |
+| IMDb title (`imdb.com`, `m.imdb.com`), Stremio, TMDB, Trakt, Letterboxd (`boxd.it` too) | The title's page in Stremio TV (IMDb id stated by the page when there is one; a match by title alone is confirmed first). A link to one episode opens that episode; its series is looked up on Wikidata by the IMDb id, and when it is not known there the TV says so instead of opening something else. IMDb person pages: "not a film or series" |
 | Netflix, Disney+, Prime Video, Apple TV, Max, Hulu, JustWatch, Rotten Tomatoes | The same title in Stremio TV, matched from the page's public title and year ("Stremio TV · matched from a Netflix link"); several or no exact matches become a choice, with the page in the TV's browser as the last one. There is no Netflix/Disney+/Prime app on the TV |
 | Spotify (`open.spotify.com`, `spotify.link`, `spotify:` URIs rewritten by the phone), Apple Music, Tidal, Deezer, YouTube Music | Music Assistant, played through Couchside, when Music Assistant is connected and has that service. Otherwise a Couchside search for the title and artist, which plays nothing by itself, with the reason and, where public facts allow, the exact same song from another of its services as a choice (`provider_unavailable` only when Couchside cannot show the search either) |
 | Spotify podcast episodes and shows | Not played through Spotify: the same episode from the show's public feed, as a choice |

@@ -495,6 +495,35 @@ def test_a_receiver_that_does_not_say_is_left_alone(places, line):
         server.close()
 
 
+@pytest.mark.parametrize(
+    ("sound", "level", "words"),
+    [
+        ({"output": "free", "apps": [], "message": None}, "ok", "has the sound output"),
+        (
+            {"output": "busy", "apps": ["Stremio TV"], "message": "Stremio TV did not let go."},
+            "warn",
+            "let go",
+        ),
+    ],
+)
+def test_whether_the_cast_has_the_sound_output(places, sound, level, words):
+    server = speaking_socket(places.runtime, json.dumps({"sound": sound}).encode() + b"\n")
+    try:
+        (finding,) = doctor.check_sound_hold(places)
+    finally:
+        server.close()
+    assert finding.level == level and words in finding.what
+
+
+@pytest.mark.parametrize("line", [b"[]\n", b'{"sound": null}\n', b"{}\n"])
+def test_no_cast_with_sound_is_nothing_to_report(places, line):
+    server = speaking_socket(places.runtime, line)
+    try:
+        assert doctor.check_sound_hold(places) == []
+    finally:
+        server.close()
+
+
 # -- mirroring and the network -------------------------------------------------------------------
 
 LOOPBACK = doctor.Interface("lo", "network", [ipaddress.ip_interface("127.0.0.1/8")])

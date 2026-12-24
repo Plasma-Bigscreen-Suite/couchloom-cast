@@ -5,7 +5,8 @@ import org.kde.kirigami as Kirigami
 import org.kde.bigscreen.ui as BigscreenUI
 
 // T16 TV preferences: this TV's name, waking and switching the TV over HDMI-CEC, what happens
-// when a guest wants to play, cast history (off unless turned on), media colours, the way to
+// when a guest wants to play, whether what a cast paused goes on after it, cast history (off
+// unless turned on), media colours, the way to
 // Browser access (T23), and updates. Everything is the receiver's setting
 // (settings.set); Update now asks the host's updater through the receiver (update.request,
 // CONTRACT section 12) and shows its progress from the snapshot's `update` block.
@@ -120,6 +121,22 @@ SettingsPane {
         valueRole: "value"
         currentIndex: Math.max(0, choices.findIndex(c => c.value === (pane.settings["guest.decision"] || "ask")))
         onActivated: (index) => pane.set("guest.decision", choices[index].value)
+    }
+    CastComboRow {
+        objectName: "castAfter"
+        Layout.fillWidth: true
+        Layout.preferredHeight: 64
+        iconName: "media-playback-pause-symbolic"
+        text: i18n("After a cast ends")
+        readonly property var choices: [
+            { text: i18n("Keep paused"), value: "keep_paused" },
+            { text: i18n("Resume"), value: "resume" }
+        ]
+        model: choices
+        textRole: "text"
+        valueRole: "value"
+        currentIndex: Math.max(0, choices.findIndex(c => c.value === (pane.settings["cast.after"] || "keep_paused")))
+        onActivated: (index) => pane.set("cast.after", choices[index].value)
     }
     CastSwitchRow {
         objectName: "historyEnabled"

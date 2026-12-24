@@ -94,6 +94,15 @@ ticket without a guard and `closed` still restores the focus. Nothing fails.
 The TV app (agent 2) does nothing for this. It shows the surface on the `surface` event and hides
 it on the closing event. It must not call `focus` itself.
 
+### The sound output
+
+`SoundOutput` (`sound.py`) is CONTRACT section 15's side of the bridge; the plugin gives it to the receiver with
+`registry.set_sound_output(output)` when the registry has that method. `take(resume=…)` returns once what played
+let go of the output, or the bridge gave up waiting (3 s); `release(hold, resume=…)` ends the interruption.
+`playing()` names the apps that play, for the question on the TV. Bridges from before `resume` (v0.14.0) or before
+options (v0.13.1) get the older forms and an explicit `pause`. `testing.FakeBridge` plays all three:
+`begin_options`, and `film(…)` for what holds the output.
+
 ### Passive notices
 
 `GlanceToasts` is a `StatePublisher`. It compares queue snapshots and shows "Added to queue by

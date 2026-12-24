@@ -5,7 +5,8 @@ the page they lead to), Immich links of the configured server 200, music hosts 1
 60, Twitch and Vimeo 55 (their streams found by yt-dlp, ``resolvers/site_streams.py``), YouTube
 50, streaming-service title pages 45, films and series 40, any other web address -100. Optional
 settings live in ``<config>/adapters.json``:
-``{"bridge_config": "<path>", "catalog": "<Cinemeta base URL>" | null}``.
+``{"bridge_config": "<path>", "catalog": "<Cinemeta base URL>" | null,
+"open_data": "<Wikidata query service URL>" | null}``.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ from .bridge import BridgeLink
 from .players.bridged import StremioAdapter, VacuumTubeAdapter
 from .players.couchside import CouchsideAdapter
 from .players.local import BrowserAdapter, DirectAdapter, ImmichViewerAdapter
+from .resolvers.episodes import WIKIDATA, OpenData
 from .resolvers.film import CINEMETA, Catalog, FilmResolver
 from .resolvers.immich import ImmichResolver
 from .resolvers.music import MusicResolver
@@ -57,7 +59,8 @@ def register(registry: Any) -> None:
 
     streams = SiteStreams(web.media_at, cache_dir=Path(registry.cache_dir) / "yt-dlp", proxy=proxy)
     sites = VideoSiteResolver(fetcher, web, streams)
-    films = FilmResolver(catalog)
+    open_data = options.get("open_data", WIKIDATA)
+    films = FilmResolver(catalog, OpenData(fetcher, open_data) if open_data else None)
     resolvers = [
         ImmichResolver(s.photos),
         MusicResolver(s.music, fetcher, web.media_at),

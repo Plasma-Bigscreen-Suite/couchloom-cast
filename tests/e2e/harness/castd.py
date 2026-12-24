@@ -23,6 +23,13 @@ def network_from(path: Path):
     return network
 
 
+class NoStream:
+    """A sound server that is there and never gives a stream: the receiver offers a mirrored phone's
+    sound, and no sound output of this machine is opened."""
+
+    pa_simple_new = staticmethod(lambda *_: None)
+
+
 def main() -> int:
     if os.environ.get("COUCHLOOM_CAST_TEST") != "1":
         print("castd.py is for the end-to-end tests only (COUCHLOOM_CAST_TEST=1)", file=sys.stderr)
@@ -36,6 +43,9 @@ def main() -> int:
     network = network_from(Path(os.environ["COUCHLOOM_E2E_NETWORK"]))
     daemon.SafeFetcher = lambda: PlainFetcher(GuardedFetcher(policy_for(network), timeout=5))
     media_plugin.Policy = lambda: policy_for(network)
+    if os.environ.get("COUCHLOOM_E2E_SOUND") == "1":
+        media_plugin.pulse_reachable = lambda: True
+        media_plugin.load_pulse = NoStream
     return daemon.main(sys.argv[1:])
 
 

@@ -148,6 +148,29 @@ Sound needs a phone app and a receiver that both know it; an older one mirrors t
 `sound playing` with silence on the TV: the phone is muted or its app sends silence, or the TV's volume or
 output is wrong. The sound goes to the output chosen in System Settings → Sound.
 
+### No sound while something else holds it
+
+A film with Dolby sound on a soundbar has the sound output to itself. The receiver has it pause and let go
+before a cast makes sound. `couchloom-cast-doctor`, run during the cast, and the log say what came of it:
+
+| Line | What it means |
+|---|---|
+| `Sound output for a cast: free` (or `for a mirror`) | the output is free; look for the reason above |
+| `… did not let go of the TV’s sound in time …` | the app still held it after three seconds: stop the film on the TV |
+| `… cannot say whether it let go …` | Stremio TV or Bigscreen Bridge is too old to say: update both. Until then stop the film first |
+| no such line | there is no Bigscreen Bridge, the phone mirrors without sound, or the cast went to another app |
+
+**The film does not go on after a cast.** That is the default. TV settings, TV preferences, **After a cast
+ends**: Keep paused or Resume. An earlier cast waits in the queue: open it there and choose Play now. With an
+older bridge, a player that is no Bigscreen app may go on all the same.
+
+**The phone could not start mirroring while a film played.** A phone that may not interrupt has to be allowed on
+the TV within 25 seconds. To skip the question, open the phone under Phones on the TV and set When TV is busy to Play now.
+
+**AirPlay disconnects and the TV asks.** With "Anyone on this network" nobody has let the phone in, so it may not
+interrupt by itself. Choose Allow, then connect again on the phone within two minutes. With a PIN or a password it
+is not asked about.
+
 ### No picture at all
 
 1. The phone shows a reason, and the log has it: see the table above.
