@@ -115,7 +115,7 @@ def test_what_the_level_asks_for_is_done(bench, caplog):
     plans = [(0.02, 0), (0.0, -1), None, (0.0, 1)]
     seen = []
 
-    def plan(latency, waiting, now, seconds, kept):
+    def plan(latency, waiting, now, seconds, kept, held):
         seen.append((latency, waiting, seconds))
         return plans[len(seen) - 1]
 
@@ -163,7 +163,7 @@ def test_a_latency_read_while_the_process_stood_still_is_read_again(bench):
         read.append(0.06)
         return 0.06
 
-    def plan(latency, waiting, now, seconds, kept):
+    def plan(latency, waiting, now, seconds, kept, held):
         seen.append((latency, time.monotonic() - now < 0.02))
         return 0.0, 0
 

@@ -95,6 +95,8 @@ The TV offers, answers and takes media from home addresses only (`mirror_net`).
 | Joints that follow such a network, 40 replays of 6 minutes (simulated output, generated programme) | 14 a minute, up to 18 in 5 s | 1.6 a minute, up to 6 in 5 s; the sound waits 184 ms on average instead of 160 |
 | Of them, a stronger onset than any within 0.2 s: piano / held chord / strings / drums / speech (places without a joint: 7 to 14 %) | 67 / 67 / 34 / 6 / 5 % | 28 / 22 / 11 / 0 / 4 % |
 | The same by at least a quarter (without a joint: 0 to 3 %) | 37 / 26 / 2 / 0 / 0 % | 1 / 0 / 0 / 0 / 0 % |
+| A TV without time for a second, on a phone's timing (simulated output that takes 0.135 s as PipeWire does; speech / piano / held chord) | 0.36 / 0.32 / 0.31 s later than before; 0.08 / 0.10 / 0.25 s still there after two minutes | 0.28 s later; within 0.1 s of before after 5 / 9 / 9 s: speech by joints, the others by one cut of 0.28 s with a fade |
+| That cut, a stronger onset by a quarter than any near it: piano / held chord / strings / drums / speech | 86 / 100 / 100 / 9 / 22 % (packets left out as they are) | 13 / 0 / 1 / 12 / 10 % |
 | `drift` against the flash and beep of a sender with exact time stamps | | 54 ms said, 63 ms measured; 54 and 76 from a sender that stamps sound when a packet is complete |
 
 Below about 2 Mbit/s the picture still stutters. After a dip the phone's own congestion control sets the

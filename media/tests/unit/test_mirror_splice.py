@@ -17,7 +17,16 @@ from mirror_replay import Played, slowdown
 
 from couchloom_media import mirror_splice
 from couchloom_media.mirror_audio import FRAME_BYTES, RATE, Level
-from couchloom_media.mirror_splice import ATTACK, FADE, LONGEST, PAST, SHORTEST, Splicer, splice
+from couchloom_media.mirror_splice import (
+    ATTACK,
+    FADE,
+    LONGEST,
+    PAST,
+    SHORTEST,
+    Splicer,
+    rejoin,
+    splice,
+)
 
 LENGTH = 8 * RATE
 CHORDS = [[130.81, 196, 261.63, 329.63, 493.88], [110, 164.81, 220, 261.63, 392]]
@@ -229,6 +238,58 @@ def test_a_whole_programme_at_a_phones_own_timing():
     assert len(played.written) // FRAME_BYTES == round(Level.START * RATE) + 150 * RATE + moved
 
 
+@pytest.fixture(scope="module")
+def calm():
+    return Played(slowdown(75), block=256)
+
+
+@pytest.mark.parametrize(("name", "cut"), [("speech", 0), ("piano", 1), ("held chord", 1), ("drums", 0)])
+def test_a_second_without_time_is_made_good_within_ten(name, cut, calm):
+    """The TV's own work took the player's time (loopback, 2026-12-23): a dozen gaps and more, and the
+    sound 0.2 to 0.3 s late, of which most was still there seven minutes later."""
+    busy = (30.0, 31.0, 0.0325)
+    played = Played(slowdown(75), slow=[busy], block=256, sound=programme(name))
+
+    def late(at: float) -> float:
+        """Against the same time without the disturbance."""
+        return played.mean(at, at + 1) - calm.mean(at, at + 1)
+
+    assert len(played.gaps) > 10 and played.level.gaps > 10
+    assert played.level.silent == pytest.approx(sum(length for _, length in played.gaps), abs=0.01)
+    assert not any(played.silence)  # none from the player: the sound was there
+    assert late(32) > 0.2
+    assert max(late(at) for at in range(41, 74)) < 0.1
+    after = [joint for (at, _), joint in zip(played.splices, played.joints, strict=True) if at > 31]
+    assert not any(joint.forced for joint in after if joint.longer < 0 or joint.at < 45 * RATE)
+    assert len({place for _, place in played.cuts}) == cut  # in one piece, where there are no good places
+    assert played.level.heaped is False
+
+
+def test_silence_is_where_sound_is_left_out_first():
+    pcm = programme("held chord")[: 2 * RATE * FRAME_BYTES] + bytes(6 * RATE * FRAME_BYTES)
+    played = Played(slowdown(60), slow=[(26.0, 27.0, 0.0325)], block=256, sound=pcm)
+    joints = [at for at, joined in played.splices if joined < 0 and 27 < at < 40]
+    assert len(joints) >= 8 and joints[-1] - joints[0] < 1.5 and played.left_out == 0
+
+
+@pytest.mark.parametrize("name", PROGRAMMES)
+def test_a_long_cut_does_not_stand_out_either(name):
+    """0.28 s left out at once: without the fade each such cut in a chord is a click."""
+    pcm, gone = programme(name), 14 * FADE
+    clear = plain = tried = 0
+    for at in range(PAST + 9600, len(pcm) // FRAME_BYTES - gone - 9600, 10007):
+        before, after = part(pcm, at - FADE, at), part(pcm, at + gone + FADE, at + gone + 2 * FADE)
+        rest = part(pcm, at + gone, at + gone + FADE)
+        there = rejoin(part(pcm, at, at + FADE), part(pcm, at + gone - FADE, at + gone) + rest)
+        around = max(onset(left(part(pcm, one, one + 9600))) for one in (at - 9600, at + gone))
+        tried += 1
+        clear += onset(left(before + there + after)) > 1.25 * around
+        plain += onset(left(before + rest + after)) > 1.25 * around
+    assert clear <= tried / (4 if name == "drums" else 6)  # which may resume within a hit
+    if name in ("held chord", "piano", "strings"):
+        assert plain > tried / 2
+
+
 def sound(wave, count: int = PAST + 2 * FADE) -> bytes:
     return array("h", [round(wave(i)) for i in range(count) for _ in "lr"]).tobytes()
 
@@ -246,6 +307,28 @@ def test_a_tone_is_joined_without_a_seam(hertz, longer):
     steepest = 8000 * 2 * math.pi * hertz / RATE
     assert max(abs(b - a) for a, b in pairwise(out)) < steepest * 1.05 + 2
     assert out[-1] == left(pcm)[-1]
+
+
+@pytest.mark.parametrize("packets", [1, 2, 9])
+def test_packets_left_out_of_a_tone_leave_no_seam(packets):
+    pcm = sound(lambda i: 8000 * math.sin(2 * math.pi * 440 * i / RATE), 14 * FADE)
+    splicer, at = Splicer(), 3 * FADE
+    assert splicer.rejoin(part(pcm, 0, at)) == part(pcm, 0, at)  # nothing is missing
+    for n in range(packets):
+        splicer.leave_out(part(pcm, at + n * FADE, at + (n + 1) * FADE))
+    gone = at + packets * FADE
+    there = splicer.rejoin(part(pcm, gone, gone + FADE))
+    assert FADE <= len(there) // FRAME_BYTES <= 2 * FADE
+    out = left(part(pcm, 0, at) + there + part(pcm, gone + FADE, 14 * FADE))
+    limit = 8000 * 2 * math.pi * 440 / RATE * (1.05 if packets > 1 else 2) + 2  # one: no choice of place
+    assert max(abs(b - a) for a, b in pairwise(out)) < limit
+    assert splicer.rejoin(part(pcm, 0, FADE)) == part(pcm, 0, FADE)  # once
+
+
+def test_what_is_too_short_for_a_fade_goes_on_without_one():
+    pcm = sound(lambda i: i % 100)
+    assert rejoin(part(pcm, 0, FADE - 1), part(pcm, 0, FADE)) == part(pcm, 0, FADE)
+    assert rejoin(part(pcm, 0, FADE), part(pcm, 0, FADE - 1)) == part(pcm, 0, FADE - 1)
 
 
 def test_where_no_place_is_like_another_nothing_is_done_unless_it_must_be():
