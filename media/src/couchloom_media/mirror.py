@@ -50,7 +50,14 @@ from typing import Any
 from couchloom_protocol.ports import ControlResult, MirrorState, Problem
 
 from .mirror_audio import FRAME_BYTES, AudioPlayer, LipSync, Output, SoundDelay
-from .mirror_net import LanBitrateEstimator, install_estimator, keep_to_lan, lan_address, tune_answer
+from .mirror_net import (
+    LanBitrateEstimator,
+    install_estimator,
+    keep_to_lan,
+    lan_address,
+    tell_of_the_end,
+    tune_answer,
+)
 from .mirror_stats import VideoStats
 from .mirror_video import LatestFrame, Window, WindowError
 
@@ -485,6 +492,15 @@ class WebRTCMirrorReceiver:
         workers = session.tasks - {asyncio.current_task()}
         for task in workers:
             task.cancel()
+        release = asyncio.create_task(self._release(session, workers))
+        try:
+            await asyncio.shield(release)
+        except asyncio.CancelledError:  # the TV shuts down meanwhile: no window and no sound stays behind
+            await release
+            raise
+
+    @staticmethod
+    async def _release(session: Session, workers: set[asyncio.Task]) -> None:
         # The sound and the window first: nothing is heard or seen after the end. Closing the window
         # also frees a worker that is blocked on it.
         if session.player is not None:
@@ -669,6 +685,7 @@ class WebRTCMirrorReceiver:
             transceiver.direction = "recvonly" if wanted else "inactive"
         for ice in connections.values():
             keep_to_lan(ice, refused=refused, heard=heard, **self.network)
+            tell_of_the_end(ice)
 
     def _dtls(self, mirror_id: str, state: str) -> None:
         LOG.info("Mirror %s: DTLS %s", mirror_id, state)
