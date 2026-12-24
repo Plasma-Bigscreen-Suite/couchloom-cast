@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import socket
+import sys
 
 import aiohttp
 import pytest
@@ -161,7 +162,7 @@ async def test_the_name_must_resolve_to_a_place_phones_can_reach(tv):
 
 async def test_a_closed_port_and_an_address_as_origin(tv, paths):
     with socket.socket() as probe:
-        probe.bind(("0.0.0.0", 0))
+        probe.bind((own_address(), 0))
         port = probe.getsockname()[1]
     tv.settings.allow_ip_origin = True
     await tv.settings_set("browser.origin", f"https://{own_address()}:{port}")
@@ -259,9 +260,12 @@ async def test_the_test_says_why_the_lan_upstream_refused_the_proxy(tv, proxied)
     assert (step["reason"], step["detail"]) == ("proxy_address", own_address())
 
 
+# On Linux a socket listening on loopback is enough to refuse the listener, which wants the port on every
+# interface. macOS lets the two share the port.
+@pytest.mark.skipif(sys.platform == "darwin", reason="macOS lets the two share the port")
 async def test_a_port_in_use_is_a_problem_the_owner_sees(tv):
     with socket.socket() as taken:
-        taken.bind(("0.0.0.0", 0))
+        taken.bind(("127.0.0.1", 0))
         taken.listen()
         tv.browser.lan_port = taken.getsockname()[1]
         await tv.settings_set("browser.origin", ORIGIN)
