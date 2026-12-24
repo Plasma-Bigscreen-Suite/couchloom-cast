@@ -90,8 +90,8 @@ The TV offers, answers and takes media from home addresses only (`mirror_net`).
 | The link drops to 300 kbit/s for 3 s | 1 to 2 a second for good | 23 a second 2 to 3 s after it is back; 6 to 10 s when the whole screen moves |
 | 2 % loss; 40 ms bursts with 1 % loss | 2 a second | 28 a second, largest gap 0.31 s |
 | Sound behind the picture (flash against beep, private PipeWire with a null output) | no sound | 44 to 58 ms, at most 82 ms, less about 20 ms until the picture is on the panel |
-| A tone with a phone's recorded jitter, a null output on the television | 5 minutes: 4 gaps of 20 ms, up to 0.105 % off pitch, every thread stopped for 60 ms about once a second | 11 minutes, the sound also 60 ms later within seconds as the phone's was: no gap, at most 0.039 % off pitch, 153 ms from arrival to output (94 to 192) |
-| The same on a quiet link | 160 ms at the start, 70 after five minutes | 73 ms a few seconds after the start |
+| A tone with a phone's recorded jitter, a null output on the television | 5 minutes: 4 gaps of 20 ms, up to 0.105 % off pitch, every thread stopped for 60 ms about once a second | 11 minutes, the sound also 60 ms later within seconds as the phone's was: no gap, 179 ms from arrival to output (105 to 217); a tone for 5.5 minutes at most 0.041 % off pitch |
+| The same on a quiet link | 160 ms at the start, 70 after five minutes | 79 ms eight seconds after the start, 71 later |
 | Joints that follow such a network, 40 replays of 6 minutes (simulated output, generated programme) | 14 a minute, up to 18 in 5 s | 1.6 a minute, up to 6 in 5 s; the sound waits 184 ms on average instead of 160 |
 | Of them, a stronger onset than any within 0.2 s: piano / held chord / strings / drums / speech (places without a joint: 7 to 14 %) | 67 / 67 / 34 / 6 / 5 % | 28 / 22 / 11 / 0 / 4 % |
 | The same by at least a quarter (without a joint: 0 to 3 %) | 37 / 26 / 2 / 0 / 0 % | 1 / 0 / 0 / 0 / 0 % |
