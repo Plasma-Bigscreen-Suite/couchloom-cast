@@ -124,7 +124,11 @@ install, under the TV's name. With the per-user install, install the distributio
 network, **PIN shown on the TV** (the default: once for each new device) or Password. The PIN keeps
 ordinary iPhones, iPads and Macs out until someone reads it off the TV, but UxPlay lets a purpose-made
 sender on your network past it; the password is checked before any mirroring or sound. Changing it while a phone is
-connected asks first.
+connected asks first. With Anyone on this network, a phone that would interrupt something is disconnected and the
+TV asks; allow it, then connect again.
+
+**After it**: a film that a cast with sound paused stays paused. Settings, TV preferences, **After a cast ends**
+changes that.
 
 **Is it alive**: the same place shows since when AirPlay runs and how often it had to be started again; the
 receiver restarts it when it ends or stops answering. `journalctl --user -t couchloom-uxplay` is its log.

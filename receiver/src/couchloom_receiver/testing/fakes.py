@@ -33,6 +33,7 @@ from couchloom_protocol.ports import (
     Resolution,
     RoomState,
     ServiceStatus,
+    SoundHold,
     TransferInfo,
     Volume,
 )
@@ -74,6 +75,7 @@ class FakePlayer:
     ready_only: bool = False  # Stremio: shows details, playback needs a person
     accept_only: bool = False  # accepts an open and says nothing about playback
     shown: str | None = None
+    makes_sound: bool = False  # the receiver's own player (``OwnSound``)
     show_next: bool = False  # Couchside: the music plays first, then its screen is opened
     show_problem: Problem | None = None
     shows: int = 0
@@ -253,7 +255,13 @@ def default_players() -> list[FakePlayer]:
             volume=Volume("absolute", 0.42, False, "Living Room speaker"),
             show_next=True,
         ),
-        FakePlayer("direct", "Video player", ("file", "stream", "webpage"), fail_rule=_sign_in_rule),
+        FakePlayer(
+            "direct",
+            "Video player",
+            ("file", "stream", "webpage"),
+            fail_rule=_sign_in_rule,
+            makes_sound=True,
+        ),
         FakePlayer(
             "immich_viewer",
             "Immich",
@@ -661,6 +669,47 @@ class FakeMirrorReceiver:
         self.senders.pop(mirror_id, None)
 
 
+class FakeSoundOutput:
+    """The bridge's side of ``SoundOutput``. ``films`` play although nobody cast them; ``log`` holds
+    every call, in order, with the ``resume`` it was given."""
+
+    def __init__(self) -> None:
+        self.films: list[str] = []
+        self.paused: list[str] = []
+        self.output = "free"  # what the next ``take`` finds
+        self.log: list[tuple[str, str | None, bool]] = []
+        self.bridge = True
+        self.broken = False
+        self.gate = asyncio.Event()  # cleared: ``take`` waits, as for an app that is slow to let go
+        self.gate.set()
+        self.held: list[str] = []
+
+    async def playing(self) -> Sequence[str]:
+        if self.broken:
+            raise OSError
+        return tuple(self.films)
+
+    async def take(self, *, resume: bool) -> SoundHold | None:
+        if self.broken:
+            raise OSError
+        await self.gate.wait()
+        if not self.bridge:
+            return None
+        hold = SoundHold(f"h{len(self.log)}", self.output, tuple(self.films) if self.output != "free" else ())
+        self.paused, self.films = self.paused + self.films, []
+        self.held.append(hold.hold_id)
+        self.log.append(("take", hold.hold_id, resume))
+        return hold
+
+    async def release(self, hold: SoundHold, *, resume: bool) -> None:
+        if self.broken:
+            raise OSError
+        self.held.remove(hold.hold_id)
+        self.log.append(("release", hold.hold_id, resume))
+        if not self.held:
+            self.films, self.paused = (self.films + self.paused if resume else self.films), []
+
+
 class FakeConnection:
     def __init__(self, cid: str, name: str, state: str = "not_configured"):
         self.id, self.name, self.state = cid, name, state
@@ -721,6 +770,7 @@ class Fakes:
     mirror: FakeMirrorReceiver
     connections: dict[str, FakeConnection]
     publisher: FakePublisher
+    sound: FakeSoundOutput
 
 
 def install_fakes(registry: Any, *, artwork_dir: Path | None = None) -> Fakes:
@@ -738,6 +788,8 @@ def install_fakes(registry: Any, *, artwork_dir: Path | None = None) -> Fakes:
     registry.set_room_control(room)
     mirror = FakeMirrorReceiver()
     registry.set_mirror_receiver(mirror)
+    sound = FakeSoundOutput()
+    registry.set_sound_output(sound)
     connections = {
         "immich": FakeConnection("immich", "Immich", "connected"),
         "music_assistant": FakeConnection("music_assistant", "Music Assistant", "connected"),
@@ -748,4 +800,4 @@ def install_fakes(registry: Any, *, artwork_dir: Path | None = None) -> Fakes:
         registry.add_connection(connection)
     publisher = FakePublisher()
     registry.add_publisher(publisher)
-    return Fakes(players, resolver, photos, transfers, room, mirror, connections, publisher)
+    return Fakes(players, resolver, photos, transfers, room, mirror, connections, publisher, sound)

@@ -37,7 +37,7 @@ def test_revision_only_events_move_the_revision():
 
 
 @pytest.mark.parametrize(
-    "name", ["now_playing", "queue", "photos", "mirror", "text_input", "update", "browser"]
+    "name", ["now_playing", "queue", "photos", "mirror", "text_input", "update", "browser", "sound"]
 )
 def test_replace_events_take_null_or_an_object(name):
     snap = owner_snapshot()

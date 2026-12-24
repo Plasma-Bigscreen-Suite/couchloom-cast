@@ -102,6 +102,11 @@ async def test_bridge_control_understands_focus_only_unless_apps_answer(private_
     assert (await execute({"id": "r2", "command": "focus", "app": "stremio"}))["ok"]
     assert bridge.active_app == "stremio"
 
+    # a pause for an app that has no player here is an app's own command, and holds nothing back
+    assert (await execute({"id": "r2b", "command": "pause", "app": "flimmer"}))["error"][
+        "code"
+    ] == "unsupported"
+
     answers = []
 
     async def apps(request):

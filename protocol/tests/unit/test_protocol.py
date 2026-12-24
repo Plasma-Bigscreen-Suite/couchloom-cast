@@ -414,6 +414,24 @@ def test_mirror_block_of_older_and_newer_receivers():
         schemas.validate("snapshot", {**snapshot, "mirror": {**snapshot["mirror"], "audio": "muted"}})
 
 
+def test_sound_of_older_and_newer_receivers():
+    """The owner's ``sound`` block, the setting behind it and a request that cannot wait (2026-12-23)."""
+    snapshot = fixtures.load_fixture("household-owner")
+    assert "sound" not in snapshot and snapshot["settings"]["cast.after"] == C.SETTINGS_DEFAULTS["cast.after"]
+    block = {"output": "busy", "apps": ["Stremio TV"], "message": "It did not let go."}
+    for value in (None, block, {**block, "output": "free", "apps": [], "message": None}):
+        schemas.validate("snapshot", {**snapshot, "sound": value})
+    with pytest.raises(schemas.SchemaError):
+        schemas.validate("snapshot", {**snapshot, "sound": {**block, "output": "silent"}})
+    with pytest.raises(schemas.SchemaError):
+        schemas.validate("snapshot", {**snapshot, "settings": {"cast.after": "sometimes"}})
+    (request,) = fixtures.load_fixture("guest-request")["requests"]
+    for default in C.REQUEST_DEFAULTS:
+        schemas.validate("snapshot", {**snapshot, "requests": [{**request, "default_action": default}]})
+    with pytest.raises(schemas.SchemaError):
+        schemas.validate("snapshot", {**snapshot, "requests": [{**request, "default_action": "play_now"}]})
+
+
 def test_response_fixtures_validate():
     folder = fixtures.fixture_dir() / "responses"
     names = sorted(folder.glob("*.json"))

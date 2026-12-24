@@ -67,6 +67,7 @@ from .identity import IDENTITY_HOST, Identity
 from .pairing import MAX_DEVICES, Pairing, bound_confirm_code
 from .principal import Principal, allowed_actions, device_permissions, integration, owner, publisher
 from .registry import Registry
+from .sound import Sound
 from .updates import Updates
 from .util import (
     ApiError,
@@ -115,6 +116,8 @@ RECONCILE_DELAYS = (0.0, 0.25, 0.5, 1.0, 2.0, 4.0)  # seconds between asking a p
 SUBSTITUTE_NOTE = "Found on a different service than the link; check it is the right one."
 CONFIRM_NOTE = "confirm"  # a marker, never shown: a person confirms this match (CHANGES 2026-12-23)
 RESOLVE_LOG_LINES = 30  # per minute; links arrive at a person's pace, a loop must not fill the journal
+FILM_POLL = 5.0  # seconds between looks whether the film a queued item waits for is over
+MIRROR_TITLE = "Screen mirroring with sound"
 PHOTO_DEFAULTS = {"duration": 8, "transition": "crossfade", "loop": True, "fit": "fit", "live": False}
 
 
@@ -210,6 +213,7 @@ class Receiver:
             idle_minutes=self.config.guest_idle_minutes,
         )
         self.airplay = AirPlay(self)
+        self.sound = Sound(self)
         self.sweep_interval = sweep_interval
         self.text_poll = 1.0  # seconds between "is a text field focused on the TV?" checks
         self.text_focused = False
@@ -246,6 +250,9 @@ class Receiver:
         self.launch_tv_app: Callable[[str], Awaitable[None]] | None = None
         self._play_lock = asyncio.Lock()
         self._advancing = False
+        self._opening = 0  # casts being opened now
+        self.film_poll = FILM_POLL
+        self._film_wait: asyncio.Task[Any] | None = None  # the queue waits for a film nobody cast
         self._tasks: set[asyncio.Task[Any]] = set()
         self._work: set[asyncio.Task[Any]] = set()
         self._unsubscribe: list[Callable[[], None]] = []
@@ -318,6 +325,8 @@ class Receiver:
             except Exception as error:
                 LOG.warning("Ending surface guards failed: %s", type(error).__name__)
         await self.airplay.close()
+        for request in [r for r in self.requests.values() if "answer" in r]:
+            self._resolve_request(request["request_id"], "canceled")  # somebody waits for it right now
         if self.mirror is not None:
             with contextlib.suppress(Exception):
                 await self._stop_mirror()
@@ -332,6 +341,7 @@ class Receiver:
                 await asyncio.wait_for(player.close(), CALL_TIMEOUT)
             except Exception as error:
                 LOG.warning("Closing player %s failed: %s", getattr(player, "id", "?"), type(error).__name__)
+        await self.sound.close()  # after every output of ours is closed
         for cid, connection in self.registry.connections.items():
             if connection is self.airplay.source:
                 continue  # closed above, with its sessions
@@ -514,6 +524,7 @@ class Receiver:
             "history": self._history_rows(None)[:50] if self.settings["history.enabled"] else [],
             "update": self.updates.view(),
             "browser": self.browser.view(),
+            "sound": self.sound.view(),
         }
 
     def subscribe(self, principal: Principal, kind: str) -> tuple[Subscriber, dict[str, Any]]:
@@ -532,6 +543,12 @@ class Receiver:
         ):
             LOG.info("Mirroring sender disconnected; stopping the mirror")
             self._spawn(self._stop_mirror())
+        if sub.kind == "ws" and not any(
+            s.principal.key == sub.principal.key and s.kind == "ws" for s in self.subscribers
+        ):
+            for request in [r for r in self.requests.values() if "answer" in r]:
+                if request["sender_key"] == sub.principal.key:
+                    self._resolve_request(request["request_id"], "canceled")
         if sub.tv_app and not any(s.tv_app for s in self.subscribers):
             self._release_surface_guards()
 
@@ -1624,6 +1641,9 @@ class Receiver:
     async def submit(self, p: Principal, body: Any) -> dict[str, Any]:
         p.require_role("owner", "device", "guest", "integration")
         schemas.validate("command", body)
+        elsewhere: tuple[str, ...] = ()
+        if self._idle() and (p.perm("interrupt") != "play_now" or body["action"] == "ask"):
+            elsewhere = await self.sound.playing()  # a film started with the remote counts as well
         command_id = body["command_id"]
         fingerprint = digest(canonical(body) + "|" + p.key)
         existing = self.store.command(command_id)
@@ -1655,7 +1675,8 @@ class Receiver:
                 if "queue" in allowed
                 else "This TV does not accept casts from you",
             )
-        if effective == "ask" and (p.is_owner or (p.role in ("device", "integration") and self._idle())):
+        idle = self._idle() and not elsewhere
+        if effective == "ask" and (p.is_owner or (p.role in ("device", "integration") and idle)):
             effective = "play_now"  # nothing to interrupt, or the TV itself
         index = body.get("candidate")
         candidates = preview["candidates"]
@@ -1701,6 +1722,8 @@ class Receiver:
             "detail": None,
             "wake": bool(p.perm("wake")),
             "attempt": 0,
+            # whether a film that nobody cast has to end first, when this waits in the queue
+            "asks": not p.is_owner and p.perm("interrupt") != "play_now",
         }
         if item["media"]["type"] == "file":
             entry = self.transfers.get(item["media"]["ref"]["transfer_id"])
@@ -1724,6 +1747,7 @@ class Receiver:
             "item": item,
             "candidates": candidates if effective == "match" else None,
             "expires": None,
+            "elsewhere": elsewhere[0] if elsewhere else None,
         }
         # The id was checked above with no await since, so this insert always succeeds.
         self.store.insert_command(command_id, fingerprint, p.key, cmd, now)
@@ -1773,9 +1797,6 @@ class Receiver:
         self._kick()
 
     def _request_from(self, cmd: dict[str, Any], item: dict[str, Any]) -> dict[str, Any]:
-        will_pause = None
-        if self.now is not None and self.now["status"] in ACTIVE_STATUSES:
-            will_pause = "something private" if self.now.get("private") else self.now["media"].get("title")
         return {
             "request_id": cmd["request_id"],
             "command_id": cmd["command_id"],
@@ -1783,7 +1804,7 @@ class Receiver:
             "sender_key": cmd["sender_key"],
             "media": item["media"],
             "player": item["player"],
-            "will_pause": will_pause,
+            "will_pause": self._will_pause(cmd.get("elsewhere")),
             "created_at": iso(cmd["created"]),
             "expires_at": iso(cmd["expires"]),
             "expires": cmd["expires"],
@@ -1791,16 +1812,58 @@ class Receiver:
             "item": item,
         }
 
+    def _will_pause(self, elsewhere: str | None) -> str | None:
+        if self.now is not None and self.now["status"] in ACTIVE_STATUSES:
+            return "something private" if self.now.get("private") else self.now["media"].get("title")
+        return elsewhere
+
     @staticmethod
     def _request_wire(request: dict[str, Any]) -> dict[str, Any]:
-        return {k: v for k, v in request.items() if k not in ("item", "expires")}
+        return {k: v for k, v in request.items() if k not in ("item", "expires", "answer")}
 
     def _ask(self, item: dict[str, Any], cmd: dict[str, Any]) -> None:
         cmd["request_id"] = new_id("r-")
         cmd["expires"] = self.clock.time() + self.config.ask_timeout
         request = self._request_from(cmd, item)
-        self.requests[cmd["request_id"]] = request
         self._set_status(cmd, "awaiting_approval")
+        self._open_request(request)
+
+    async def ask_person(
+        self,
+        sender: dict[str, Any],
+        key: str,
+        media: dict[str, Any],
+        *,
+        command_id: str,
+        elsewhere: tuple[str, ...],
+        timeout: float,  # noqa: ASYNC109 - the sweeper ends it, as every request
+        note: str | None = None,
+    ) -> str:
+        """Ask at the TV (T05) about something that is not a command and cannot wait in the queue.
+        The outcome, as for ``_resolve_request``: play_now, declined, expired or canceled."""
+        now = self.clock.time()
+        answer: asyncio.Future[str] = asyncio.get_running_loop().create_future()
+        self._open_request(
+            {
+                "request_id": new_id("r-"),
+                "command_id": command_id,
+                "sender": sender,
+                "sender_key": key,
+                "media": media,
+                "player": None,
+                "will_pause": self._will_pause(elsewhere[0] if elsewhere else None),
+                "created_at": iso(now),
+                "expires_at": iso(now + timeout),
+                "expires": now + timeout,
+                "default_action": "decline",
+                "note": note,
+                "answer": answer,
+            }
+        )
+        return await answer
+
+    def _open_request(self, request: dict[str, Any]) -> None:
+        self.requests[request["request_id"]] = request
         wire = self._request_wire(request)
         self._emit(
             "request",
@@ -1816,11 +1879,13 @@ class Receiver:
         self, request_id: str, outcome: str, *, detail: dict[str, Any] | None = None
     ) -> dict[str, Any]:
         """Exactly one of play_now, queue, decline, cancel, expire, to-queue wins (no await inside)."""
-        request = self.requests.pop(request_id, None)
+        request = self.requests.get(request_id)
         if request is None:
             raise ApiError("conflict", "This request was already answered")
-        cmd = self._cmd(request["command_id"])
-        item = request["item"]
+        answer = request.get("answer")
+        if answer is not None and outcome == "queue":
+            raise ApiError("invalid_request", "This cannot wait in the queue")
+        del self.requests[request_id]
         state = {
             "play_now": "opening",
             "queue": "queued",
@@ -1829,14 +1894,26 @@ class Receiver:
             "expired": "expired",
         }[outcome]
         LOG.info("Request %s resolved: %s", request_id, outcome)
-        if outcome == "play_now":
-            self._progress(cmd, item, "resolving")
-            self.paused_reason = None
-            self._spawn(self._play(item, approved=True))
-        elif outcome == "queue":
-            self._enqueue(item, cmd)
+        if answer is not None:
+            if not answer.done():  # else whoever asked is gone
+                answer.set_result(outcome)
+            result = {
+                "command_id": request["command_id"],
+                "status": state,
+                "item_id": None,
+                "request_id": request_id,
+                "revision": self.revision,
+            }
         else:
-            self._set_status(cmd, state, detail)
+            cmd, item = self._cmd(request["command_id"]), request["item"]
+            if outcome == "play_now":
+                self._progress(cmd, item, "resolving")
+                self.paused_reason = None
+                self._spawn(self._play(item, approved=True))
+            elif outcome == "queue":
+                self._enqueue(item, cmd)
+            else:
+                self._set_status(cmd, state, detail)
         key = request["sender_key"]
         self._emit(
             "request",
@@ -1847,7 +1924,7 @@ class Receiver:
             ),
         )
         self._close_surface("incoming_cast", request_id, restore_focus=outcome != "play_now")
-        return self._result(cmd)
+        return self._result(cmd) if answer is None else result
 
     def decide_request(self, p: Principal, request_id: str, decision: str) -> dict[str, Any]:
         if not p.is_owner:
@@ -2037,8 +2114,28 @@ class Receiver:
         entry = self.transfers.get(item["media"]["ref"]["transfer_id"])
         return entry and entry.get("path")
 
+    def _takes_sound(self, item: dict[str, Any]) -> bool:
+        """AirPlay, or a player of ours. The TV's other apps free the sound output by themselves:
+        the bridge brings them to the front, and the app before them lets go when it loses it."""
+        player = self.registry.players.get(item["player"]["id"])
+        return item["player"]["id"] == self.airplay.id or bool(getattr(player, "makes_sound", False))
+
+    def _sound_settled(self) -> None:
+        """Give the sound output back once no cast plays, none is being opened and none follows."""
+        waiting = any(self._takes_sound(i) for i in self.uncertain.values())
+        if self._idle() and not (self._opening or self._advancing or waiting):
+            self.sound.release("cast")
+
     async def _play(self, item: dict[str, Any], *, approved: bool = False) -> bool | None:
         """Open ``item``; True on success, None when uncertain, False on failure. Never opens twice."""
+        self._opening += 1
+        try:
+            return await self._open_item(item, approved)
+        finally:
+            self._opening -= 1
+            self._sound_settled()
+
+    async def _open_item(self, item: dict[str, Any], approved: bool) -> bool | None:
         async with self._play_lock:
             cmd = self._cmd(item["command_id"])
             if cmd["status"] in TERMINAL_STATUSES or cmd.get("opened"):
@@ -2083,6 +2180,8 @@ class Receiver:
                 None,
                 self._local_path(item),
             )
+            if self._takes_sound(item):
+                await self.sound.take("cast")
             try:
                 result = await asyncio.wait_for(player.open(request), OPEN_TIMEOUT)
             except TimeoutError:
@@ -2286,6 +2385,7 @@ class Receiver:
         )
         self._set_status(cmd, "failed", {"code": "timeout", "message": message, **_player_of(item)})
         self._kick()
+        self._sound_settled()
 
     def _confirmed(self, item: dict[str, Any], state: PlaybackState) -> None:
         """The player shows an item whose open it had not answered."""
@@ -2366,11 +2466,21 @@ class Receiver:
         self._release(current)
         if self.photos is not None and current["media"]["type"] in PHOTO_TYPES:
             self._end_photos()
+        if paused_reason is None and (detail or {}).get("code") != "skipped" and self._stays_paused(current):
+            paused_reason = "stopped"
         self.paused_reason = paused_reason
         self._persist()
         self.emit_now_playing()
         self.emit_queue(changed=False)
-        self._kick()
+        self._kick(after_cast=True)
+        self._sound_settled()
+
+    def _stays_paused(self, ended: dict[str, Any]) -> bool:
+        """What ``ended`` interrupted is next, and the TV's setting keeps it paused until a person
+        starts it. The bridge does the same for a film that nobody cast."""
+        following = next((q for q in self.queue if q["status"] == "queued"), None)
+        interrupted = ((following or {}).get("detail") or {}).get("code") == "interrupted"
+        return interrupted and self._takes_sound(ended) and not self.sound.resume
 
     def _release(self, item: dict[str, Any]) -> None:
         if item["media"]["type"] == "file" and self.registry.transfer_store is not None:
@@ -2381,16 +2491,21 @@ class Receiver:
             ):
                 self._spawn(self._quiet(self.registry.transfer_store.release(transfer_id)))
 
-    def _kick(self) -> None:
+    def _kick(self, *, after_cast: bool = False) -> None:
         if self._advancing or not self._idle() or self.paused_reason == "stopped":
             return
         if any(q["status"] == "queued" for q in self.queue):
-            self._spawn(self._advance())
+            self._advancing = True  # from now on, so nothing takes the TV for idle in between
+            self._spawn(self._advance(after_cast))
 
-    async def _advance(self) -> None:
-        if self._advancing:
-            return
-        self._advancing = True
+    async def _wait_for_film(self) -> None:
+        await asyncio.sleep(self.film_poll)
+        self._film_wait = None
+        self._kick()
+
+    async def _advance(self, after_cast: bool) -> None:
+        """``after_cast``: the queue goes on after a cast, so what the TV's apps report as playing
+        now is that cast, or what its app went on with, and nobody is asked about it."""
         try:
             while self._idle() and self.paused_reason != "stopped":
                 item = next((q for q in self.queue if q["status"] == "queued"), None)
@@ -2406,12 +2521,22 @@ class Receiver:
                     self.queue.remove(item)
                     self.emit_queue()
                     continue
+                if item.get("asks") and not after_cast and await self.sound.playing():
+                    # Its sender may not interrupt without asking, and "Add to queue" asks nobody.
+                    if self.paused_reason != "tv_in_use":
+                        self.paused_reason = "tv_in_use"
+                        self.emit_queue(changed=False)
+                    self._film_wait = self._film_wait or self._spawn(self._wait_for_film(), loop=True)
+                    return
+                if self.paused_reason == "tv_in_use":
+                    self.paused_reason = None
                 self._progress(cmd, item, "resolving")
                 outcome = await self._play(item)
                 if outcome is not False or self.paused_reason == "player_unavailable":
                     return
         finally:
             self._advancing = False
+            self._sound_settled()
 
     # ================================================================================================
     # queue routes
@@ -2490,6 +2615,8 @@ class Receiver:
                 self._finish_current("ended", {"code": "skipped", "message": "Skipped"})
         else:
             self.paused_reason = None
+            for item in [q for q in self.queue if q["status"] == "queued"][:1]:
+                item["asks"] = False  # someone who may interrupt starts it
             self._kick()
         return self._view_queue(p)
 
@@ -3059,6 +3186,10 @@ class Receiver:
         receiver = self.registry.mirror_receiver
         if receiver is None:
             raise ApiError("unavailable", "Screen mirroring is not available on this TV")
+        wanted = body.get("audio", False)
+        capable = bool((self._capabilities()["mirror"] or {}).get("audio"))
+        if self.mirror is None and wanted and capable:
+            await self._ask_to_mirror(p, body["command_id"])
         if self.mirror is not None:
             raise ApiError("conflict", "Someone is already mirroring to this TV")
         mirror_id = new_id("m-")
@@ -3094,15 +3225,24 @@ class Receiver:
                         }
                     )
 
-        wanted = body.get("audio", False)
-        capable = bool((self._capabilities()["mirror"] or {}).get("audio"))
         if wanted and not capable:
             self.mirror["audio"] = "unavailable"
-        result = await asyncio.wait_for(
-            receiver.start(mirror_id, send_signal, audio=wanted, profile=body.get("profile")), 15.0
-        )
+        if wanted and capable:
+            await self.sound.take("mirror")
+            if self.mirror is None or self.mirror["mirror_id"] != mirror_id:
+                self.sound.release("mirror")
+                raise ApiError("conflict", "Mirroring was stopped")
+        try:
+            result = await asyncio.wait_for(
+                receiver.start(mirror_id, send_signal, audio=wanted, profile=body.get("profile")), 15.0
+            )
+        except Exception:
+            self.mirror = None
+            self.sound.release("mirror")
+            raise
         if not result.ok:
             self.mirror = None
+            self.sound.release("mirror")
             raise ApiError(
                 "unavailable", result.problem.message if result.problem else "Mirroring could not start"
             )
@@ -3112,6 +3252,39 @@ class Receiver:
         self._open_surface("mirror", mirror_id)
         LOG.info("Mirroring %s started", mirror_id)
         return out
+
+    async def _ask_to_mirror(self, p: Principal, command_id: str) -> None:
+        """A phone that has to ask before it interrupts asks before it takes the sound as well. It
+        waits for the answer to its ``POST /mirror``; the reason of a refusal is in the error."""
+        if p.perm("interrupt") == "play_now":
+            return
+        elsewhere = await self.sound.playing() if self._idle() else ()
+        if self._idle() and not elsewhere:
+            return
+        if any("answer" in r and r["sender_key"] == p.key for r in self.requests.values()):
+            raise ApiError("conflict", "The TV is already asking about this phone")
+        media = {
+            "type": "mirror",
+            "ref": {"mirror_id": command_id},
+            "title": MIRROR_TITLE,
+            "subtitle": None,
+            "source": None,
+            "artwork": None,
+            "duration": None,
+            "live": True,
+        }
+        outcome = await self.ask_person(
+            p.sender(),
+            p.key,
+            media,
+            command_id=command_id,
+            elsewhere=elsewhere,
+            timeout=self.config.mirror_ask_timeout,
+        )
+        if outcome == "expired":
+            raise ApiError("expired", "Nobody allowed this at the TV in time")
+        if outcome != "play_now":
+            raise ApiError("forbidden", "Mirroring was not allowed at the TV")
 
     async def mirror_signal(self, p: Principal, message: Any) -> None:
         schemas.validate("mirror_signal", message)
@@ -3193,6 +3366,7 @@ class Receiver:
         receiver = self.registry.mirror_receiver
         if receiver is not None:
             await self._quiet(receiver.stop(mirror["mirror_id"]))
+        self.sound.release("mirror")
         LOG.info("Mirroring %s stopped", mirror["mirror_id"])
         self._emit("mirror", lambda v: None)
         self._close_surface("mirror", mirror["mirror_id"], restore_focus=restore_focus)

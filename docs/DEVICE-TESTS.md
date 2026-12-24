@@ -80,6 +80,26 @@ All wait for audio.
 | S11 | Stop mirroring while music plays | the TV is silent at once and the phone plays by itself again | manual, needs hardware |
 | S12 | The per-user install on a TV without `libpulse-simple`, or with the sound server stopped | the picture is mirrored; the phone and the doctor say there is no sound | manual, needs hardware |
 
+## Taking the sound from a film
+
+With a soundbar on HDMI eARC, and a film with Dolby Atmos in Stremio TV with direct output, so that nothing else can
+play (`cat /proc/asound/card*/pcm*p/sub0/status` shows it running). Needs the bridge and the Stremio TV that release the
+sound; T10 needs older ones.
+
+| # | Do | Expect | Status |
+|---|---|---|---|
+| T01 | A trusted phone mirrors with sound over the film | the film pauses, the soundbar leaves Atmos, and the phone is heard from its first seconds; the log says `Sound output for a mirror: free` | manual, needs hardware |
+| T02 | Mirror without sound over the film | as before this change: the film's sound is not asked to let go, and the log has no such line | manual, needs hardware |
+| T03 | AirPlay from a music app over the film, with a PIN | the film pauses and the music is heard; note how much of its start is missing | manual, needs hardware |
+| T04 | Cast a video file to the TV's own player over the film | the film pauses, then the video starts with sound | manual, needs hardware |
+| T05 | End T01, T03 and T04 with After a cast ends on Keep paused, then on Resume | the film stays paused; then it goes on, in Atmos, from where it was | manual, needs hardware |
+| T06 | A phone whose rule is Ask mirrors with sound; decline, let it expire, then allow | the film plays on without a gap in its sound; only after Allow it pauses | manual, needs hardware |
+| T07 | A guest casts from Safari over the film; decline, then allow | as T06 | manual, needs hardware |
+| T08 | AirPlay with Anyone on this network over the film; decline; two minutes later allow, and connect again | the phone is disconnected at once and nothing of it is seen or heard; the TV asks; the second time it plays | manual, needs hardware |
+| T09 | `kill -9` the receiver during T01 | the film stays paused with Keep paused, and goes on with Resume | manual, needs hardware |
+| T10 | T01 with the bridge from before, then with the Stremio TV from before | the cast plays; the doctor says whether the output is known to be free; the film stays paused | manual, needs hardware |
+| T11 | AirPlay music, then a second phone mirrors with sound; end one, then the other | the film goes on (Resume) only after both | manual, needs hardware |
+
 ## Mirroring: remote and focus
 
 | # | Do | Expect | Status |

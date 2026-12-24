@@ -5,6 +5,13 @@ import { roomSelector, connectionBanner, nowCard, sheet, confirmDialog, control,
 import { errorMessage } from '../core/api.js';
 import { clock, livePosition, safeArt, mediaKind, spokenDuration, firstName } from '../core/format.js';
 
+// Why the queue does not go on (CONTRACT section 6). Any other reason: the player.
+const PAUSED = {
+  awaiting_person: 'The queue waits until someone picks a source on the TV.',
+  stopped: 'The queue is paused. Skip to the next item to go on.',
+  tv_in_use: 'The queue waits: something else is playing on the TV.',
+};
+
 const np = (ctx) => (ctx.state.snap && ctx.state.snap.now_playing) || null;
 const caps = (ctx) => new Set((np(ctx) && np(ctx).capabilities) || []);
 
@@ -330,7 +337,7 @@ export function queueScreen(ctx) {
     const n = q.contributors || 0;
     sub.textContent = `${ctx.tvName()}${n ? ` · ${n} ${n === 1 ? 'person' : 'people'}` : ''}`;
     notice.textContent = '';
-    if (q.paused_reason) notice.append(h('div', { class: 'banner', role: 'status' }, icon('info'), h('span', { class: 'grow', text: q.paused_reason === 'awaiting_person' ? 'The queue waits until someone picks a source on the TV.' : 'The queue is paused: the player for the next item is not available.' })));
+    if (q.paused_reason) notice.append(h('div', { class: 'banner', role: 'status' }, icon('info'), h('span', { class: 'grow', text: PAUSED[q.paused_reason] || 'The queue is paused: the player for the next item is not available.' })));
     if (!pendingMoves.size) draw();
   });
 

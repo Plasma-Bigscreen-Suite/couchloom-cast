@@ -7,6 +7,8 @@ import org.kde.bigscreen.ui as BigscreenUI
 // T05 Incoming cast: someone (a guest, or a phone whose rule is "ask") wants to play something
 // over what is on. Focus starts on the receiver's default for this request (Add to queue unless it
 // says play now); Back declines. The receiver applies the default itself if nobody answers.
+// A phone that wants to show its screen or play over AirPlay cannot wait in the queue: its default
+// is to decline, and the choice is to allow it or not.
 FocusScope {
     id: view
     objectName: "incomingCast"
@@ -15,9 +17,10 @@ FocusScope {
     property Item surface
     readonly property var media: request.media || {}
     readonly property var sender: request.sender || {}
+    readonly property bool cannotWait: request.default_action === "decline"
 
     function resetFocus(): void {
-        (request.default_action === "play_now" ? playButton : queueButton).forceActiveFocus()
+        (cannotWait ? declineButton : request.default_action === "play_now" ? playButton : queueButton).forceActiveFocus()
     }
     function decide(decision: string): void {
         surface.decide("request.decide", { request_id: request.request_id, decision: decision })
@@ -65,7 +68,8 @@ FocusScope {
                     objectName: "incomingTitle"
                     Layout.fillWidth: true
                     Layout.topMargin: 6
-                    text: i18n("Play %1?", view.media.title || i18n("this"))
+                    text: view.cannotWait ? i18n("Allow %1?", view.media.title || i18n("this"))
+                                          : i18n("Play %1?", view.media.title || i18n("this"))
                     color: Theme.text
                     font.pixelSize: Theme.heading
                     font.weight: Font.Bold
@@ -82,6 +86,15 @@ FocusScope {
                     font.pixelSize: 18
                     elide: Text.ElideRight
                 }
+                BigscreenUI.Label {
+                    objectName: "incomingNote"
+                    Layout.fillWidth: true
+                    visible: text !== ""
+                    text: view.request.note || ""
+                    color: Theme.secondary
+                    font.pixelSize: 18
+                    wrapMode: Text.Wrap
+                }
             }
         }
         RowLayout {
@@ -91,6 +104,7 @@ FocusScope {
             CastButton {
                 id: queueButton
                 objectName: "queueButton"
+                visible: !view.cannotWait
                 primary: true
                 iconName: "media-playlist-append-symbolic"
                 text: i18n("Add to queue")
@@ -100,10 +114,11 @@ FocusScope {
                 id: playButton
                 objectName: "playNowButton"
                 iconName: "media-playback-start-symbolic"
-                text: i18n("Play now")
+                text: view.cannotWait ? i18n("Allow") : i18n("Play now")
                 onClicked: view.decide("play_now")
             }
             CastButton {
+                id: declineButton
                 objectName: "declineButton"
                 flat: true
                 text: i18n("Decline")

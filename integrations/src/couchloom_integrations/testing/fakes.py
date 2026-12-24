@@ -187,7 +187,9 @@ class _Interruptions(ServiceInterface):
         super().__init__("org.bigscreen.Bridge.Interruptions")
         self.bridge = bridge
 
-    async def _start(self, owner: str, reason: str, pause: bool) -> str:
+    async def _start(
+        self, owner: str, reason: str, pause: bool, options: dict[str, bool] | None = None
+    ) -> str:
         if owner not in self.bridge.owners:
             raise DBusError(
                 "org.bigscreen.Bridge.Error.InvalidOwner", "The owner must be glance, ambient or assist"
@@ -198,25 +200,54 @@ class _Interruptions(ServiceInterface):
         self.bridge.counter += 1
         interruption = f"i{self.bridge.counter}"
         self.bridge.interruptions[interruption] = {"owner": owner, "reason": reason, "pause": pause}
-        self.bridge.log.append(("Guard" if not pause else "Begin", owner, reason))
+        entry = ("Guard" if not pause else "Begin", owner, reason)
+        self.bridge.log.append(entry if options is None else (*entry, options))
+        self.bridge.hold(interruption, pause, options or {})
         return interruption
 
-    @method()
-    async def Begin(self, owner: "s", reason: "s") -> "s":
+    def _options(self, text: str, known: set[str] | None) -> dict[str, bool]:
+        if self.bridge.begin_options is None or known is None:
+            raise DBusError("org.freedesktop.DBus.Error.UnknownMethod", "This bridge has no options")
+        options = json.loads(text)
+        if options.keys() - known:
+            raise DBusError("org.freedesktop.DBus.Error.InvalidArgs", f"Only {sorted(known)} are known")
+        return options
+
+    # As on the real bridge, `Begin` and `End` exist twice and the signature of the call chooses.
+    @method(name="Begin")
+    async def BeginOptions(self, owner: "s", reason: "s", options: "s") -> "s":
+        chosen = self._options(options, self.bridge.begin_options)
+        if self.bridge.answer is not None:
+            return self.bridge.answer
+        interruption = await self._start(owner, reason, True, chosen)
+        return json.dumps(
+            {"interruption_id": interruption, "players": self.bridge.interruptions[interruption]["sound"]}
+        )
+
+    @method(name="Begin")
+    async def Begin_(self, owner: "s", reason: "s") -> "s":
         return await self._start(owner, reason, True)
 
     @method()
     async def Guard(self, owner: "s", reason: "s") -> "s":
         return await self._start(owner, reason, False)
 
-    @method()
-    def End(self, interruption_id: "s"):
-        self.bridge.interruptions.pop(interruption_id, None)
+    @method(name="End")
+    def EndOptions(self, interruption_id: "s", options: "s"):
+        chosen = self._options(options, {"resume"})
+        self.bridge.log.append(("End", interruption_id, chosen))
+        self.bridge.end(interruption_id, chosen.get("resume"))
+
+    @method(name="End")
+    def End_(self, interruption_id: "s"):
         self.bridge.log.append(("End", interruption_id))
+        self.bridge.end(interruption_id)
 
     @method()
     def List(self) -> "s":
-        return json.dumps([{"id": k, **v, "players": []} for k, v in self.bridge.interruptions.items()])
+        shown = ("owner", "reason", "pause", "players")
+        rows = self.bridge.interruptions.items()
+        return json.dumps([{"id": k, **{name: v[name] for name in shown}} for k, v in rows])
 
 
 class _Control(ServiceInterface):
@@ -228,6 +259,8 @@ class _Control(ServiceInterface):
     async def Execute(self, request: "s") -> "s":
         data = json.loads(request)
         self.bridge.log.append(("Control", data.get("command"), data.get("app")))
+        if data.get("command") == "pause" and self.bridge.take_back(data.get("app")):
+            return json.dumps({"id": data.get("id", ""), "ok": True, "result": {}})
         if self.bridge.apps is not None:
             # End-to-end: the app models of the adapters' fake bridge answer (play, seek, focus ...).
             reply = await self.bridge.apps(request)
@@ -262,7 +295,13 @@ class _Status(ServiceInterface):
                     "device_id": "00000000-0000-4000-8000-000000000b1d",
                     "name": "Living Room TV",
                     "active_app": self.bridge.active_app,
-                    "apps": [],
+                    "apps": [
+                        {"id": p["app"], "name": p["name"]} for p in self.bridge.players.values() if p["app"]
+                    ],
+                    "sessions": [
+                        {"id": key, "available": True, "role": "video", **player}
+                        for key, player in self.bridge.players.items()
+                    ],
                     "components": dict(self.bridge.components),
                     "features": ["components", "events", "interruptions", "overlay_lifecycle"]
                     + (["cast"] if "cast" in self.bridge.owners else []),
@@ -276,6 +315,12 @@ class _Status(ServiceInterface):
 class FakeBridge:
     """``patched``: whether ``cast`` is a known component (the bridge patch); an unpatched bridge
     refuses a ``cast`` guard with InvalidOwner and does not watch ``org.bigscreen.Cast``.
+
+    ``players`` are what else plays on the TV (``film``): ``Begin`` pauses those that play and, asked
+    for the sound, has them close their output; ``End`` resumes them by the real bridge's rules, and so
+    does ``org.bigscreen.Cast`` leaving the bus. ``begin_options`` are the options ``Begin`` knows:
+    without ``resume`` it is bridge v0.14.0, and None is v0.13.1 or older, without the forms with
+    options. ``answer`` replaces what ``Begin`` with options says.
 
     Like the real bridge's ``ComponentHook`` it re-reads ``get_state`` after each ``StateChanged``
     and counts reads, so a test can see a feedback loop as a growing count.
@@ -291,6 +336,9 @@ class FakeBridge:
         self.apps: Callable[[str], Awaitable[str]] | None = None
         self.counter = 0
         self.interruptions: dict[str, dict[str, Any]] = {}
+        self.players: dict[str, dict[str, Any]] = {}
+        self.begin_options: set[str] | None = {"release_audio", "resume"}
+        self.answer: str | None = None
         self.log: list[tuple] = []
         self.components: dict[str, Any] = {}
         self.state_changed = 0
@@ -306,6 +354,53 @@ class FakeBridge:
         if "cast" in self.owners:
             await self._watch_cast()
         return self
+
+    def film(
+        self, app: str | None = "stremio", name: str = "Stremio TV", *, closes: bool | None = True
+    ) -> dict[str, Any]:
+        """A film that nobody cast plays. ``closes``: whether its app closes the sound output when it
+        is asked to; None: an app that cannot tell. ``app`` None: one known through MPRIS only."""
+        player = {"app": app, "name": name, "state": "playing", "closes": closes}
+        player["audio_open"] = None if closes is None else True
+        self.players[f"app:{app}" if app else f"mpris:{name}"] = player
+        return player
+
+    def hold(self, interruption: str, pause: bool, options: dict[str, bool]) -> None:
+        record = self.interruptions[interruption]
+        held = {key for key, player in self.players.items() if player["state"] == "playing"}
+        for other in self.interruptions.values():
+            held |= set(other.get("players", ())) if pause else set()
+        sound = [k for k, p in self.players.items() if k in held or p["audio_open"]]
+        record.update(players=sorted(held), resume=options.get("resume"), sound=[])
+        for key in held if pause else ():
+            self.players[key]["state"] = "paused"
+        for key in sound if options.get("release_audio") else ():
+            player = self.players[key]
+            if player["closes"]:
+                player["audio_open"] = False
+            record["sound"].append({"player": key, "app": player["app"], "released": player["closes"]})
+
+    def take_back(self, app: str | None) -> bool:
+        """Somebody commands the player: no interruption resumes it any more."""
+        key = f"app:{app}"
+        if key not in self.players:
+            return False
+        self.players[key]["state"] = "paused"
+        for record in self.interruptions.values():
+            record["players"] = [k for k in record["players"] if k != key]
+        return True
+
+    def end(self, interruption: str, resume: bool | None = None) -> None:
+        record = self.interruptions.pop(interruption, None)
+        if record is None:
+            return
+        if (record["resume"] if resume is None else resume) is False:
+            for other in self.interruptions.values():  # one that says false is enough
+                other["players"] = [k for k in other["players"] if k not in record["players"]]
+            return
+        for key in record["players"]:
+            if not any(key in other["players"] for other in self.interruptions.values()):
+                self.players[key]["state"] = "playing"
 
     async def name_owned(self, name: str) -> bool:
         assert self.bus is not None
@@ -360,6 +455,8 @@ class FakeBridge:
                     task.add_done_callback(self._tasks.discard)
                 else:
                     self.components.pop("cast", None)
+                    for key in [k for k, v in self.interruptions.items() if v["owner"] == "cast"]:
+                        self.end(key)
                 return
             if is_signal and message.member == "StateChanged" and message.interface == CAST[0]:
                 self.state_changed += 1

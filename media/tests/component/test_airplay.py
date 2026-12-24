@@ -506,7 +506,11 @@ async def test_mirroring_a_video_and_the_end(make, caplog):
     await ready(conn)
     say(conn, CONNECT[0], '*** CLIENT MUST NOW ENTER PIN = "0420" AS AIRPLAY PASSWORD')
     await until(lambda: conn.airplay_state().pin == "0420")
-    say(conn, CONNECT[1], MIRROR)
+    assert conn.airplay_state().device is None  # it has not been let in yet
+    say(conn, CONNECT[1])
+    await until(lambda: conn.airplay_state().device == "Sample iPhone")
+    assert conn.airplay_state().session is None  # let in, and nothing shown or heard so far
+    say(conn, MIRROR)
     session = await until(lambda: conn.airplay_state().session)
     assert (session.kind, session.device, session.paused) == ("screen", "Sample iPhone", False)
     assert conn.airplay_state().pin is None

@@ -3,6 +3,19 @@
 Additive changes to `CONTRACT.md` and `ports.py`, newest first. One line each: date, who, what, why.
 Read this before relying on anything not in the base contract.
 
+### 2026-12-23: casts take the TV's sound output
+
+All additive; the protocol stays 1. CONTRACT section 15. Why: a film that passes Dolby sound to a soundbar
+holds the output, and casts were silent.
+
+- Setting `cast.after` `keep_paused|resume` (default `keep_paused`). **Behaviour:** an earlier cast that a cast with sound interrupted used to go on by itself; it now waits at the front of the queue with `paused_reason` `stopped`, unless the setting is `resume`.
+- Owner snapshot key and owner-only event `sound` `{output, apps, message}`; fixture `responses/event-sound.json`.
+- `queue.paused_reason` gains `tv_in_use`. Show an unknown reason as "paused".
+- `requests[]`: `default_action` may be `decline`, and optional `note`; `request.decide` with `queue` is then `invalid_request`. Fixture `responses/event-request-allow.json`. A client that only knows Add to queue should hide it.
+- `POST /mirror` with sound from a device that has to ask is held for up to 25 s and may answer `forbidden` or `expired`. Its `message` is written for the person; a phone should show it. Give the call a read timeout above 25 s.
+- Senders that have to ask are now asked about when something plays that nobody cast (`will_pause` names the app), not only over an earlier cast. The same for AirPlay with access `anyone`.
+- `ports.py`: `SoundOutput`, `SoundHold`, optional `Registry.set_sound_output`, optional `OwnSound.makes_sound` of a player, `AirPlayState.device`.
+
 ### 2026-12-23: mirroring with sound, and casts that open in the right app
 
 All additive; the protocol stays 1. An absent field or key means an older receiver, and a 404 from a

@@ -175,10 +175,12 @@ BigscreenUI.Page {
         x: 619 - page.leftPadding
         y: 262
         width: 590
+        objectName: "queuePaused"
         visible: !!page.queue.paused_reason
-        text: page.queue.paused_reason === "awaiting_person"
-              ? i18n("Paused: the current item is waiting for someone to pick a source in Stremio TV.")
-              : i18n("Paused: the player for the next item isn’t available.")
+        text: ({ awaiting_person: i18n("Paused: the current item is waiting for someone to pick a source in Stremio TV."),
+                 stopped: i18n("Paused: open the first item and choose Play now to go on."),
+                 tv_in_use: i18n("Waiting: something else is playing on this TV.")
+              })[page.queue.paused_reason] || i18n("Paused: the player for the next item isn’t available.")
         color: Theme.warning
         font.pixelSize: Theme.meta
         wrapMode: Text.Wrap
@@ -336,6 +338,15 @@ BigscreenUI.Page {
             onActiveFocusChanged: if (activeFocus) page.focusFirst(actions)
             readonly property var can: page.menuItem ? (page.menuItem.can || []) : []
             readonly property int at: page.menuItem ? page.itemIndex(page.menuItem) : -1
+            CastRow {
+                objectName: "startQueue"
+                Layout.fillWidth: true
+                visible: actions.at === 0 && ["stopped", "tv_in_use"].indexOf(page.queue.paused_reason) >= 0
+                iconName: "media-playback-start-symbolic"
+                text: i18n("Play now")
+                chevron: false
+                onClicked: { cast.send("queue.skip", {}); menu.close() }
+            }
             CastRow {
                 id: firstAction
                 objectName: "moveUp"
