@@ -196,6 +196,16 @@ def sites_app(recorder: Recorder) -> web.Application:
                 return web.json_response({"meta": m})
         return web.json_response({})  # the live one answers 200 with nothing in it
 
+    async def sparql(req: web.Request) -> web.Response:
+        rows = [
+            {k: {"type": "literal", "value": v} for k, v in row.items()}
+            for item, row in fx.OPEN_DATA.items()
+            if f'"{item}"' in req.query["query"]
+        ]
+        return web.json_response(
+            {"results": {"bindings": rows}}, content_type="application/sparql-results+json"
+        )
+
     async def oembed(req: web.Request) -> web.Response:
         url = req.query.get("url", "")
         if fx.ALPINE_ID in url:
@@ -264,6 +274,7 @@ def sites_app(recorder: Recorder) -> web.Application:
     )  # www.twitch.tv
     r.add_get(r"/catalog/{kind}/top/search={query}.json", catalog)
     r.add_get(r"/meta/{kind}/{id}.json", meta)
+    r.add_get("/sparql", sparql)
     r.add_get("/oembed", oembed)
     r.add_get("/us/album/afterglow/1440000000", apple)
     return app
@@ -290,6 +301,7 @@ class Sites:
         address = self.network.serve("media.example", self.media_port)
         for host in (
             "v3-cinemeta.strem.io",
+            "query.wikidata.org",
             "www.youtube.com",
             "music.apple.com",
             "open.spotify.com",
