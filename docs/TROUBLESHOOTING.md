@@ -253,6 +253,33 @@ The TV then searches Couchside for the title and artist the link's public page n
 itself. The phone shows the reason, and the same recording from a service that does work as another choice.
 To play such links directly, set the service up in Music Assistant.
 
+### An update did not install
+
+TV preferences shows the last result under **Update now**. On the TV's host, the same with its details,
+and every run:
+
+```sh
+cat ~/.var/app/io.github.plasmabigscreensuite.CouchloomCast/data/couchloom-cast/update/state.json   # the Flatpak
+cat ~/.local/share/couchloom-cast/update/state.json                                                 # the per-user install
+journalctl --user -u couchloom-cast-update -n 50
+```
+
+`last` is the last result: `outcome` is `updated`, `up_to_date`, `skipped` or `failed`, and `reason` says why.
+After `skipped` or `failed` it is tried again by itself about a minute after the next start-up (the TV
+starting, waking from sleep, or the receiver restarting), at the earliest 15 minutes after the last try, and at
+night. The receiver's log then says `The last update did not finish: asked for another try after start-up`.
+
+To try at once, with **Automatic updates** on or off:
+
+```sh
+couchloom-cast-update --now                     # does not wait for playback to end
+systemctl --user start couchloom-cast-update    # as at night: waits for playback, needs Automatic updates on
+```
+
+If nothing is tried after a start-up, check that **Automatic updates** is on and that both units are:
+`systemctl --user status couchloom-cast-update.timer couchloom-cast-update.path`. What each result means:
+[DIAGNOSTICS.md](../packaging/docs/DIAGNOSTICS.md#updates).
+
 ## Reporting a problem
 
 Send the doctor's output, the `Mirror …` or `Command …` lines and both versions. The log has no addresses,
