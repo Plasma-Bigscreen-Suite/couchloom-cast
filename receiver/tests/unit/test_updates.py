@@ -3,12 +3,19 @@ leaving a request, in a private folder with a clock that moves only when told.""
 
 from __future__ import annotations
 
+import fcntl
 import json
 
 import pytest
 from couchloom_protocol import schemas
 
-from couchloom_receiver.updates import STALE_SECONDS, START_SECONDS, Updates
+from couchloom_receiver.updates import (
+    RETRY_SECONDS,
+    STALE_SECONDS,
+    START_SECONDS,
+    STARTUP_SECONDS,
+    Updates,
+)
 from couchloom_receiver.util import iso
 
 from ..conftest import FakeClock
@@ -129,3 +136,125 @@ def test_an_impossible_instant_counts_as_unknown(folder, clock):
     # a phase whose time cannot be read is not trusted to be under way
     write(folder, state(phase="checking", phase_at="2026-13-45T00:00:00Z"))
     assert Updates(folder, "0.1.0", clock).view()["last"]["reason"] == "interrupted"
+
+
+# -- trying again after a start-up -------------------------------------------------------------------
+
+
+def last(outcome, reason=None):
+    return {"outcome": outcome, "reason": reason, "trigger": "timer", "at": iso(NOW - 3600)}
+
+
+def taken(folder):
+    """The request, removed as the updater does."""
+    path = folder / "request"
+    if not path.exists():
+        return None
+    body = json.loads(path.read_text())
+    path.unlink()
+    schemas.validate("update_request", body)
+    return body
+
+
+@pytest.mark.parametrize(
+    "result, asks",
+    [
+        (last("failed", "offline"), True),
+        (last("failed", "install_failed"), True),
+        (last("skipped", "busy"), True),
+        (last("up_to_date"), False),
+        (last("updated"), False),
+        (None, False),  # never ran: the timer's business
+    ],
+)
+def test_an_unfinished_run_is_asked_for_again_once_after_a_start(folder, clock, result, asks):
+    write(folder, state(last=result, started_at=iso(NOW - 3700)))
+    updates = Updates(folder, "0.1.0", clock)
+    clock.advance(STARTUP_SECONDS - 1)
+    assert updates.after_startup(True) is False and taken(folder) is None  # the network comes up first
+    clock.advance(1)
+    assert updates.after_startup(True) is asks
+    assert taken(folder) == ({"force": False, "auto": True, "at": iso(clock.now)} if asks else None)
+    assert updates.view()["phase"] == "idle"  # nobody pressed anything
+    for _ in range(10):  # once for each start-up
+        clock.advance(3600)
+        assert updates.after_startup(True) is False
+    # the TV sleeps (the monotonic clock stands still) and wakes
+    clock.now += 8 * 3600
+    assert updates.after_startup(True) is False
+    clock.advance(STARTUP_SECONDS)
+    assert updates.after_startup(True) is asks
+
+
+def test_without_an_updater_or_with_automatic_updates_off_a_start_asks_for_nothing(folder, clock):
+    updates = Updates(folder, "0.1.0", clock)
+    clock.advance(STARTUP_SECONDS)
+    assert updates.after_startup(True) is False and not folder.exists()
+    write(folder, state(last=last("failed", "offline")))
+    updates = Updates(folder, "0.1.0", clock)
+    clock.advance(STARTUP_SECONDS)
+    assert updates.after_startup(False) is False
+    clock.advance(3600)
+    assert updates.after_startup(True) is False and taken(folder) is None
+
+
+def test_waking_often_does_not_ask_more_than_every_quarter_of_an_hour(folder, clock):
+    write(folder, state(last=last("failed", "rate_limited"), started_at=iso(NOW)))
+    updates = Updates(folder, "0.1.0", clock)
+    clock.advance(STARTUP_SECONDS)
+    assert updates.after_startup(True) is False
+    clock.now += 120  # a short sleep
+    assert updates.after_startup(True) is False
+    clock.advance(RETRY_SECONDS - 181)
+    assert updates.after_startup(True) is False and taken(folder) is None
+    clock.advance(1)  # put off, not dropped
+    assert updates.after_startup(True) is True and taken(folder)
+    # a run that finished in the meantime needs no other
+    write(folder, state(last=last("failed", "offline"), started_at=iso(clock.now)))
+    updates = Updates(folder, "0.1.0", clock)
+    clock.advance(STARTUP_SECONDS)
+    assert updates.after_startup(True) is False
+    write(folder, state(last=last("up_to_date"), started_at=iso(clock.now)))
+    updates.refresh()
+    clock.advance(RETRY_SECONDS)
+    assert updates.after_startup(True) is False and taken(folder) is None
+
+
+def test_a_run_the_power_cut_off_is_shown_and_asked_for_again(folder, clock):
+    write(folder, state(phase="downloading", phase_at=iso(NOW - 1800), started_at=iso(NOW - 1800)))
+    updates = Updates(folder, "0.1.0", clock)
+    assert updates.running
+    with open(folder / "lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        clock.advance(STARTUP_SECONDS)
+        assert updates.after_startup(True) is False and updates.running  # an updater is at work
+    # after the power cut nobody holds the lock (or there is no such file yet)
+    for missing in (False, True):
+        if missing:
+            (folder / "lock").unlink()
+        updates = Updates(folder, "0.1.0", clock)
+        clock.advance(STARTUP_SECONDS)
+        assert updates.after_startup(True) is True and taken(folder)
+        view = updates.view()
+        assert view["phase"] == "idle" and view["last"]["reason"] == "interrupted" and not updates.running
+        schemas.validate("update", view)
+    # the new run shows its own steps
+    write(folder, state(phase="checking", phase_at=iso(clock.now), started_at=iso(clock.now)))
+    updates.refresh()
+    assert updates.view()["phase"] == "checking"
+
+
+def test_a_waiting_request_is_left_alone_and_a_full_disk_ends_nothing(folder, clock, monkeypatch):
+    write(folder, state(last=last("failed", "offline")))
+    updates = Updates(folder, "0.1.0", clock)
+    (folder / "request").write_text('{"force": true, "at": "2027-01-15T08:00:00Z"}')
+    clock.advance(STARTUP_SECONDS)
+    assert updates.after_startup(True) is False and taken(folder)["force"] is True
+
+    def full(path, data):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr("couchloom_receiver.updates.write_private", full)
+    updates = Updates(folder, "0.1.0", clock)
+    clock.advance(STARTUP_SECONDS)
+    assert updates.after_startup(True) is False

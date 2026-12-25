@@ -362,13 +362,14 @@ and when the TV asks (`couchloom-cast-update.path`). The receiver never installs
 
 - **The shared folder.** `<state dir>/update/` (`~/.local/share/couchloom-cast/update/`; inside the
   Flatpak the app's own data folder, `~/.var/app/<app id>/data/couchloom-cast/update/` on the host).
-  The receiver writes `request` [`update_request`] `{"force": bool, "at"}`; the host's path unit
-  starts the updater, which removes it. The updater writes `state.json` [`update_state`]
+  The receiver writes `request` [`update_request`] `{"force": bool, "at", "auto"?: bool}`; the
+  host's path unit starts the updater, which removes it. The updater writes `state.json` [`update_state`]
   `{"phase", "phase_at", "version", "install": "flatpak"|"user", "latest", "checked_at",
   "started_at", "last"}` whole (renamed into place); the receiver only reads it.
 - **Phases** (`UPDATE_PHASES`): `idle`, `requested` (the receiver's own: asked, not started yet),
   `checking`, `waiting` (something plays), `downloading`, `installing`, `restarting`. A phase
-  older than 6 hours is shown as `idle` with the result `interrupted`; a request the updater has
+  older than 6 hours, or one that no running updater (it holds a lock on `update/lock`) stands behind a
+  minute after a start-up, is shown as `idle` with the result `interrupted`; a request the updater has
   not started on within a minute ends as `not_started`.
 - **Results** (`last`, part of [`update`] and [`update_state`]): `{"outcome": "updated"|"up_to_date"|"skipped"|"failed",
   "reason": UPDATE_REASONS|null, "detail": English text|null, "from", "to", "trigger":
@@ -387,6 +388,11 @@ and when the TV asks (`couchloom-cast-update.path`). The receiver never installs
   "update"}`: the updater asks this before it installs. `busy`: `playing` while `now_playing` is
   `opening`, `ready`, `playing` or `paused` or a slideshow plays; `mirroring` while a mirror is
   open; `transfer` while a file is `receiving` or `validating`.
+- **After a start-up (2026-12-25).** 60 s after the receiver starts or the TV wakes from sleep, when
+  the last result is `failed` or `skipped` or the run was interrupted, `update.auto` is true and no
+  updater runs, the receiver writes `request` with `"auto": true` by itself: once for each start-up, at
+  least 15 minutes after `started_at`. The updater runs it as a night run (`trigger` `timer`) and
+  ignores it when the host's timer is off.
 - **Setting.** `update.auto` (true): the nightly run is skipped (`auto_off`) when false. Update now
   works either way.
 

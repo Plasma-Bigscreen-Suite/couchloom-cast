@@ -918,7 +918,8 @@ UPDATE_STATE = Obj(
     extra=True,
 )
 # The receiver's file <state dir>/update/request: run now; `force` skips the wait for playback.
-UPDATE_REQUEST = Obj({"force": Bool(), "at": INSTANT})
+# `auto` (added 2026-12-25): nobody pressed, the receiver asks after a start-up.
+UPDATE_REQUEST = Obj({"force": Bool(), "at": INSTANT}, {"auto": Bool()})
 # `update.status` on the UI socket: what the updater asks before it installs.
 UPDATE_STATUS = Obj({"busy": Maybe(Str(enum=C.UPDATE_BUSY)), "update": UPDATE}, extra=True)
 
