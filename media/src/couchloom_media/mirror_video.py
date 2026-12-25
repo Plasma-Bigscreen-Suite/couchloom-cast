@@ -2,7 +2,8 @@
 
 Receiving never waits for showing. Decoded frames go into a ``LatestFrame`` slot that holds one; a
 newer frame replaces one not shown yet, so a slow or stalled window costs pictures, never delay or
-memory. Compressed frames are never dropped: the decoder needs all of them.
+memory. Compressed frames are never dropped: the decoder needs all of them. With sound, a picture first
+waits in ``PictureQueue`` until it is time for it.
 
 ``MpvWindow`` is one mpv for the whole session, fed over a pipe with ``pgmyuv`` images: raw planar
 YUV behind a tiny header that carries each picture's own size, so turning the phone or a sender that
@@ -24,6 +25,8 @@ import asyncio
 import contextlib
 import os
 import subprocess
+import time
+from collections import deque
 from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Protocol
@@ -95,6 +98,52 @@ class LatestFrame:
         frame, self._frame = self._frame, None
         self._ready.clear()
         return frame
+
+
+class PictureQueue:
+    """Pictures that wait until their sound is heard (``LipSync`` says when), in front of ``LatestFrame``.
+
+    Only what is not due yet waits here: a picture that is goes on at once, and if the window is slow the
+    newest of them wins, as without this queue. It never holds more than ``LONGEST``."""
+
+    LONGEST = 10  # 0.15 s at 60 a second; 4 or 5 at 30
+
+    def __init__(self, slot: LatestFrame) -> None:
+        self._slot = slot
+        self._pictures: deque[tuple[Any, float, float]] = deque()  # each with when it came and is due
+        self._filled = asyncio.Event()
+        self.waited = 0.0  # seconds, on average, lately
+
+    def __len__(self) -> int:
+        return len(self._pictures)
+
+    def put(self, frame: Any, came: float, due: float) -> None:
+        if not self._pictures and due <= came:
+            self._pass(frame, 0.0)
+            return
+        if len(self._pictures) == self.LONGEST:
+            self._next(came)
+        self._pictures.append((frame, came, due))
+        self._filled.set()
+
+    def _next(self, now: float) -> None:
+        frame, came, _due = self._pictures.popleft()
+        self._pass(frame, now - came)
+
+    def _pass(self, frame: Any, waited: float) -> None:
+        self.waited += 0.1 * (waited - self.waited)
+        self._slot.put(frame)
+
+    async def run(self) -> None:
+        while True:
+            await self._filled.wait()
+            now = time.monotonic()
+            while self._pictures and self._pictures[0][2] <= now:
+                self._next(now)
+            if self._pictures:
+                await asyncio.sleep(self._pictures[0][2] - now)
+            else:
+                self._filled.clear()
 
 
 class WindowError(Exception):

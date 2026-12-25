@@ -33,16 +33,22 @@ still while the sound plays, whatever the buffer does, and steps by the length o
 a time that do not belong together (the process stood still between reading them) look the same, so
 ``AudioPlayer`` never uses such a pair. A gap can be as short as a block of the server, 5 ms on the TV, which
 is hardly more than that figure swings by: after the server was nearly empty several readings decide.
+**The floor:** libpulse does not pass on what the server says but runs a clock of its own, which stops in a
+gap and starts again from a place known to one block. So a gap of one block may read as none and is then not
+counted, two and more are, and ``silent`` is too low by up to a block for each. Only libpulse's asynchronous
+interface tells of every underrun. ``silent`` is also without the ``REFILL`` that follows a longer gap.
 
 **In step.** Sound sets the pace: it cannot be held or skipped without being heard. Both streams'
 RTCP sender reports map their timestamps to the phone's clock, so the delay from capture to the
 speaker and from capture to the screen can be compared (``LipSync``). The picture is normally
-earlier; it is held for at most ``MAX_HOLD``, and never so long that the next picture would be
-dropped (27 ms at 30 a second), to bring the sound to ``TOLERANCE`` behind. So this evens out little:
-sound that waits longer in its buffer than that stays behind, by the time stamps. Holding pictures until
-they match the stamps would delay all of them, and put a Pixel 10's sound ahead of its picture: what it
-sends has the sound some 55 ms earlier than its stamps say (flash and beep, 2026-12-23).
-Without sound, or before both reports arrived, pictures are never held.
+earlier, by as much as the sound's buffer, so each picture waits (``mirror_video.PictureQueue``) until
+the sound that was captured with it is ``BEHIND`` from being heard: by its own time stamp, which also
+evens out what the network did to it. For at most ``MAX_HOLD``: a person who uses the phone while
+looking at the TV sees every touch that much later, and sound that is later still stays behind. How long
+pictures wait changes by a tenth of the time that passes, so motion never stops or skips for it. What a
+phone says of its own stamps (``ahead``) is taken into account: a Pixel 10 stamps sound some 55 ms before
+the picture of the same moment (flash and beep, 2026-12-23 and 25). Without sound, or before both reports
+arrived, pictures are never held.
 
 **Measured.** ``LipSync.offset`` compares when the sound left the sound server's output with when the
 window took the picture, each since the phone's time stamp on it: neither the panel nor the speaker is
@@ -238,7 +244,8 @@ class Level:
     AFTER = 2  # seconds to look at before anything is left out
     JUMP = 0.01  # the playout offset is this far from where it was: the sound ran out, or moved
     SLIP = 0.0035  # and this far, for the ``LOOK`` readings after the server was nearly empty: it ran out
-    LOOK = 5  # for less than ``JUMP``. The TV's server fills 5 ms with silence when a block is not whole
+    LOOK = 5  # for less than ``JUMP``. The TV's server fills 5 ms with silence when a block is not whole;
+    # of a gap that short the clock may show nothing, and no limit here can change that
     BLOCK = 0.025  # with less than this the server may already play silence
     SURE = 3  # packets in a row that say the sound moved to another output
     LIMIT = 0.0004  # the most the rate is changed: 0.7 cents
@@ -247,8 +254,8 @@ class Level:
 
     def __init__(self) -> None:
         # all on every output of the session
-        self.gaps = 0  # how often the sound ran out
-        self.silent = 0.0  # for how many seconds in all
+        self.gaps = 0  # how often the sound ran out, at least
+        self.silent = 0.0  # for how many seconds in all, at least
         self.removed = self.repeated = 0  # joints that left something out, or said it twice
         self.forced = 0  # those of the latter that had to be made where they may be heard
         self.restart()
@@ -652,7 +659,7 @@ class AudioPlayer:
             output.close()
             LOG.info(
                 "Mirrored sound ended: ran out %d time(s), %d packet(s) left out; splices: %d removed, "
-                "%d repeated, %d of them forced; %.0f ms of silence where it ran out",
+                "%d repeated, %d of them forced; at least %.0f ms of silence where it ran out",
                 self.level.gaps,
                 self.skipped,
                 self.level.removed,
@@ -686,28 +693,40 @@ def _smooth(average: float | None, value: float) -> float:
 
 
 class LipSync:
-    """How far the sound is behind the picture, and how long to hold pictures for it."""
+    """How far the sound is behind the picture, and when to show each picture for it."""
 
-    TOLERANCE = 0.04  # sound this much later than its picture goes unnoticed
-    MAX_HOLD = 0.06
-    MAX_PICTURES = 0.9  # one picture waits at a time: holding it for longer would drop the next
-    DISPLAY = 0.02  # from handing a picture to the window to seeing it: assumed, about one refresh
+    BEHIND = 0.035  # the sound after its picture: the panel takes 20 ms more, and later is noticed less
+    MAX_HOLD = 0.15  # the most a picture waits: more would be felt in using the phone
+    LEAST = 0.01  # less than this is not worth waiting for on the way back to no wait
+    SLEW = 0.1  # seconds the wait changes by per second
 
     def __init__(self) -> None:
+        self.ahead = 0.0  # what the phone says: its sound's stamps are so many seconds early
         self.video = SenderClock(90000)
         self.audio = SenderClock(RATE)
         self._picture: float | None = None  # capture to ready to show, on our clock
         self._shown: float | None = None  # capture to taken by the window
         self._sound: float | None = None  # capture to heard, on our clock
-        self._ready: float | None = None  # when the last picture was
-        self._interval = 1 / 30
+        self._delay: float | None = None  # capture to when a picture is to be shown
+        self._holding = False
+        self._ready = 0.0  # when the last picture was
 
-    def picture_ready(self, timestamp: int | None, at: float) -> None:
-        if self._ready is not None and at - self._ready < 0.1:  # a still screen has no rate
-            self._interval += 0.1 * (at - self._ready - self._interval)
+    def picture_ready(self, timestamp: int | None, at: float) -> float:
+        """When to show this picture, which was ready ``at``."""
+        if (captured := self.video.captured(timestamp)) is None:
+            return at
+        self._picture = _smooth(self._picture, at - captured)
+        wanted = self._picture + self.hold
+        if self._delay is None or abs(wanted - self._delay) > 1:  # the phone's clock was set
+            self._delay, self._ready = self._picture, at
+        step = self.SLEW * (at - self._ready)
         self._ready = at
-        if (captured := self.video.captured(timestamp)) is not None:
-            self._picture = _smooth(self._picture, at - captured)
+        self._delay += min(max(wanted - self._delay, -step), step)
+        self._holding = self.hold > 0 or (self._holding and self._delay > self._picture + self.LEAST)
+        if not self._holding or self._delay <= self._picture:
+            self._delay = self._picture
+            return at
+        return min(max(captured + self._delay, at), at + self.MAX_HOLD)
 
     def picture_shown(self, timestamp: int | None, at: float) -> None:
         if (captured := self.video.captured(timestamp)) is not None:
@@ -715,7 +734,7 @@ class LipSync:
 
     def sound_heard(self, timestamp: int | None, at: float) -> None:
         if (captured := self.audio.captured(timestamp)) is not None:
-            self._sound = _smooth(self._sound, at - captured)
+            self._sound = _smooth(self._sound, at - captured - self.ahead)
 
     def sound_ended(self) -> None:
         self._sound = None
@@ -723,22 +742,23 @@ class LipSync:
     @property
     def lag(self) -> float | None:
         """Seconds the sound would be behind if no picture were held."""
-        if self._sound is None or self._picture is None:
+        if (sound := self._sound) is None or self._picture is None:
             return None
-        return self._sound - self._picture - self.DISPLAY
+        return sound - self._picture
 
     @property
     def hold(self) -> float:
+        """Seconds pictures should wait now."""
         lag = self.lag
-        if lag is None:
-            return 0.0
-        return min(max(lag - self.TOLERANCE, 0.0), self.MAX_HOLD, self.MAX_PICTURES * self._interval)
+        return 0.0 if lag is None else min(max(lag - self.BEHIND, 0.0), self.MAX_HOLD)
 
     @property
     def offset(self) -> float | None:
         """Seconds the sound left the output after the window took its picture (negative: before).
-        Measured, holding and all; what is seen is about ``DISPLAY`` later."""
-        return None if self._sound is None or self._shown is None else self._sound - self._shown
+        Measured, holding and all; the panel shows it about 20 ms later."""
+        if (sound := self._sound) is None or self._shown is None:
+            return None
+        return sound - self._shown
 
 
 class SoundDelay:

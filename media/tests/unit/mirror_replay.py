@@ -52,6 +52,7 @@ class Played:
         block=1024,
         noise=0.0,
         takes=TAKES,
+        astray=0.0,
     ):
         """``held``: when the player's thread did not run. ``device``: the output's own latency, and
         ``moved`` (when, new latency) another one's. ``ppm``: how much faster the TV's clock is.
@@ -61,6 +62,8 @@ class Played:
         ``slow``: (start, stop, seconds) while each packet takes the player so long, on a TV without time.
         ``block``: samples the sound server takes at a time, or plays silence for. ``noise``: what the
         latency it says swings by. ``takes``: seconds it takes before a write has to wait.
+        ``astray``: what the latency is short by after a gap. libpulse's clock stops in one and starts
+        again from a place that is only known to a block.
         ``sound``: what is played, over and over; without it a joint is good wherever one is wanted."""
         self.level = level = Level()
         self.gaps: list[tuple[float, float]] = []  # when, how long
@@ -97,6 +100,7 @@ class Played:
                     end += self.block
                 pull += self.block
             latency = device + max((end or now) - max(now, began), 0.0) + swings.uniform(-noise, noise)
+            latency -= astray if self.gaps else 0.0
             if n in stale:
                 now, latency = now + stale[n], None
             kept = len(splicer.kept) // FRAME_BYTES

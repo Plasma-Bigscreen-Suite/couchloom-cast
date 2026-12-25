@@ -59,7 +59,7 @@ from .mirror_net import (
     tune_answer,
 )
 from .mirror_stats import VideoStats
-from .mirror_video import LatestFrame, Window, WindowError
+from .mirror_video import LatestFrame, PictureQueue, Window, WindowError
 
 LOG = logging.getLogger(__name__)
 
@@ -198,6 +198,7 @@ class Session:
     progress: dict[str, bool] = field(
         default_factory=lambda: {"answered": False, "ice": False, "dtls": False}
     )
+    queue: PictureQueue = field(init=False)
     candidates: dict[str, int] = field(default_factory=lambda: {"used": 0, "dropped": 0, "refused": 0})
     tasks: set[asyncio.Task] = field(default_factory=set)
     video: Any = None  # the RTCRtpReceivers
@@ -208,6 +209,9 @@ class Session:
     estimator: LanBitrateEstimator | None = None  # how fast the phone may send
     counted: Window | None = None  # the window last counted in ``state.window``
     stall_logged: float | None = None
+
+    def __post_init__(self) -> None:
+        self.queue = PictureQueue(self.slot)
 
 
 class WebRTCMirrorReceiver:
@@ -262,6 +266,7 @@ class WebRTCMirrorReceiver:
             "audio": self.output is not None and self.sound(),
             "video_codecs": [name for name in dict.fromkeys(codecs) if name.lower() not in _NOT_VIDEO_CODECS],
             "stats": True,
+            "sound_ahead": True,
         }
 
     def state(self, mirror_id: str) -> MirrorState | None:
@@ -292,6 +297,7 @@ class WebRTCMirrorReceiver:
                 height=state.height,
                 dropped=session.slot.dropped,
                 pending=session.slot.pending + queued,
+                hold={"delay": round(session.queue.waited, 3), "queued": len(session.queue)},
                 **inbound,
             ),
             "audio": {
@@ -329,6 +335,7 @@ class WebRTCMirrorReceiver:
         *,
         audio: bool = False,
         profile: str | None = None,
+        sound_ahead: float = 0.0,
     ) -> ControlResult:
         problem = self.refusal()
         if problem is None and self.sessions:
@@ -347,6 +354,7 @@ class WebRTCMirrorReceiver:
             MirrorState(mirror_id, "connecting", audio="unavailable" if audio and not capable else "off"),
             wants_sound=audio and capable,
         )
+        session.sync.ahead = sound_ahead
         self.sessions[mirror_id] = session
         gc.collect()
         gc.freeze()
@@ -358,6 +366,7 @@ class WebRTCMirrorReceiver:
                 self._work(session, self._present(mirror_id, session))
             elif track.kind == "audio" and session.wants_sound and session.player is None:
                 self._work(session, self._sound(mirror_id, session, track))
+                self._work(session, session.queue.run())
 
         @pc.on("iceconnectionstatechange")
         def on_ice() -> None:
@@ -436,8 +445,8 @@ class WebRTCMirrorReceiver:
         LOG.info(
             "Mirror %s: %s %sx%s, pictures per second %s received, %s decoded, %s shown; %.1f Mbit/s, "
             "%s packet(s) lost; %d picture(s) skipped, longest stall %.1f s, window %s; sound %s, "
-            "%s behind the picture, %s in the receiver, ran out %d time(s), %d packet(s) left out, "
-            "spliced %d time(s), %d of them forced",
+            "%s behind the picture, pictures held %.0f ms for it, %s in the receiver, "
+            "ran out %d time(s), %d packet(s) left out, spliced %d time(s), %d of them forced",
             mirror_id,
             video["codec"],
             video["width"],
@@ -452,6 +461,7 @@ class WebRTCMirrorReceiver:
             "slow" if video["renderer"]["backpressure"] else "keeping up",
             audio["state"],
             "not measured how far" if audio["drift"] is None else f"{audio['drift'] * 1000:.0f} ms",
+            video["hold"]["delay"] * 1000,
             "not measured how long" if audio["latency"] is None else f"{audio['latency'] * 1000:.0f} ms",
             audio["ran_out"] or 0,
             audio["left_out"] or 0,
@@ -523,15 +533,15 @@ class WebRTCMirrorReceiver:
                 frame = await track.recv()
                 now = time.monotonic()
                 session.stats.picture_decoded()
-                session.sync.picture_ready(_timestamp(session.video, frame), now)
-                session.slot.put((frame, now))
+                due = session.sync.picture_ready(_timestamp(session.video, frame), now)
+                if session.player is None:  # no sound: nothing to wait for
+                    session.slot.put(frame)
+                else:
+                    session.queue.put(frame, now, due)
 
     async def _present(self, mirror_id: str, session: Session) -> None:
         while True:
-            frame, ready = await session.slot.get()
-            hold = ready + session.sync.hold - time.monotonic()
-            if hold > 0:
-                await asyncio.sleep(hold)
+            frame = await session.slot.get()
             session.stats.handed_over()
             try:
                 async with asyncio.timeout(self.window_timeout):

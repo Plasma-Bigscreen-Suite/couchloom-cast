@@ -375,17 +375,22 @@ def fixture(name):
 
 def test_request_fixtures_validate():
     names = {path.stem for path in (fixtures.fixture_dir() / "requests").glob("*.json")}
-    assert names == {"mirror-start", "mirror-start-sound"}
+    assert names == {"mirror-start", "mirror-start-sound", "mirror-start-sound-ahead"}
     assert set(fixture("requests/mirror-start")) == {"command_id"}  # all an older receiver takes
     sound = fixture("requests/mirror-start-sound")
     assert sound["audio"] is True
     schemas.validate("mirror_start", {**sound, "profile": "a profile of a later phone"})
+    ahead = fixture("requests/mirror-start-sound-ahead")
+    assert ahead == {**sound, "sound_ahead": 0.054}
+    for wrong in (0.6, -0.6, None, "0.05"):
+        with pytest.raises(schemas.SchemaError):
+            schemas.validate("mirror_start", {**ahead, "sound_ahead": wrong})
 
 
 def test_capabilities_say_what_this_receiver_can_do():
     info = fixture("responses/info")
     assert info["capabilities"]["command_progress"] and info["capabilities"]["player_availability"]
-    assert info["capabilities"]["mirror"]["audio"] is True
+    assert info["capabilities"]["mirror"]["audio"] is info["capabilities"]["mirror"]["sound_ahead"] is True
     older = {key: value for key, value in info.items() if key != "capabilities"}
     schemas.validate("info", older)
     schemas.validate("info", {**older, "capabilities": {"mirror": None, "later": {"x": 1}}})
@@ -398,6 +403,8 @@ def test_mirror_stats_may_be_mostly_null_but_never_partly_missing():
     assert before["silent"] is None and before["video"]["width"] is None
     measured = ("received_fps", "decoded_fps", "presented_fps", "bitrate", "dropped", "pending")
     video = {**before["video"], **dict.fromkeys((*measured, "longest_stall"))}
+    schemas.validate("mirror_stats", {**before, "video": video})
+    del video["hold"]  # of receivers since 2026-12-25
     schemas.validate("mirror_stats", {**before, "video": video})
     del video["bitrate"]
     with pytest.raises(schemas.SchemaError):
