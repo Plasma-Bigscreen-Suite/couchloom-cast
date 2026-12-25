@@ -12,9 +12,10 @@ import pytest
 from couchloom_protocol import schemas
 
 from couchloom_receiver.ui import UiServer
+from couchloom_receiver.updates import STARTUP_SECONDS, Updates
 from couchloom_receiver.util import iso
 
-from ..conftest import UiClient, cast, make_receiver, pair, settle, short_socket_dir, trust
+from ..conftest import FakeClock, UiClient, cast, make_receiver, pair, settle, short_socket_dir, trust
 
 
 @pytest.fixture
@@ -143,3 +144,28 @@ async def test_mirroring_photos_and_transfers_count_as_busy(rx):
     rx.mirror = {"mirror_id": "m-1"}
     assert rx.busy_reason() == "mirroring"
     rx.mirror = None
+
+
+async def test_after_waking_the_receiver_asks_for_the_update_that_failed(rx, ui):
+    failed = {"outcome": "failed", "reason": "offline", "trigger": "timer", "at": iso(rx.clock.time())}
+    write_state(rx, last=failed)
+    clock = FakeClock(rx.clock.time())
+    rx.updates = Updates(rx.paths.state_dir / "update", "0.3.2", clock)
+    request = rx.paths.state_dir / "update" / "request"
+    assert (await asyncio.wait_for(next_update_event(ui), 5))["last"]["outcome"] == "failed"
+
+    async def wake():
+        clock.now += 8 * 3600  # asleep: only the wall clock went on
+        await asyncio.sleep(5 * rx.update_poll)
+        clock.advance(STARTUP_SECONDS)
+        await asyncio.sleep(5 * rx.update_poll)
+
+    # automatic updates are off: nothing happens by itself
+    await ui.ok("settings.set", key="update.auto", value=False)
+    await wake()
+    assert not request.exists()
+    await ui.ok("settings.set", key="update.auto", value=True)
+    await wake()
+    body = json.loads(request.read_text())
+    schemas.validate("update_request", body)
+    assert body["auto"] is True and body["force"] is False

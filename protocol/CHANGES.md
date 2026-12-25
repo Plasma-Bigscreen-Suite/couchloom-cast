@@ -3,6 +3,10 @@
 Additive changes to `CONTRACT.md` and `ports.py`, newest first. One line each: date, who, what, why.
 Read this before relying on anything not in the base contract.
 
+### 2026-12-25: an unfinished update is tried again after a start-up
+
+- 2026-12-25 receiver, packaging, tv: **updates tried again after a start-up** (CONTRACT section 12): `update/request` gains optional `auto` (nobody pressed: the receiver asks after its start or the TV's waking because the last run did not finish); a run no updater stands behind is shown as `interrupted` a minute after a start-up. No new result, reason or trigger, so an older receiver still reads `state.json`. Why: systemd's timer catches up on a missed night, not on a run that failed.
+
 ### 2026-12-23: how long mirrored sound waits (`fix/mirror-sound-gaps`)
 
 Additive; the protocol stays 1.

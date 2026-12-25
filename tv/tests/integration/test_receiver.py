@@ -466,3 +466,25 @@ def test_how_airplay_does_reaches_the_connections_menu(qapp, castd, tmp_path, mo
     assert pump(5, lambda: "Restarts: 2, last " in header.property("subtitle"))
     assert header.property("subtitle").endswith("UxPlay 1.73.7")
     engine.deleteLater()
+
+
+def test_a_failed_update_and_the_setting_reach_the_update_rows(qapp, castd, tmp_path):
+    """The updater's state.json through the real receiver to the words on T16's update rows."""
+    from PySide6.QtCore import QObject
+
+    folder = tmp_path / "data/couchloom-cast/update"
+    folder.mkdir(parents=True)
+    at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    last = {"outcome": "failed", "reason": "offline", "trigger": "timer", "at": at}
+    state = {"phase": "idle", "phase_at": at, "version": "0.1.0", "install": "user", "last": last}
+    (folder / "state.json").write_text(json.dumps(state))
+    receiver = castd("household-owner")
+    engine, model, _finished, _press = start_app(receiver, "T16")
+    window = engine.rootObjects()[0].property("window")
+    assert pump(5, lambda: window.findChild(QObject, "autoUpdate") is not None)
+    auto, now = (window.findChild(QObject, name) for name in ("autoUpdate", "updateNow"))
+    assert pump(5, lambda: "Failed: GitHub could not be reached" in now.property("description"))
+    assert auto.property("description").startswith("Tries again at start-up, never")
+    model.send("settings.set", {"key": "update.auto", "value": False})
+    assert pump(5, lambda: auto.property("description") == "Every night, never while something plays")
+    engine.deleteLater()

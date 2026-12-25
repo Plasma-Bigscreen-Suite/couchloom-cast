@@ -36,7 +36,7 @@ Fixtures named without a folder are looked up in `tests/fixtures/` first, then i
 | T13 | Connections | `ConnectionsPane.qml` | `household-owner` + `responses.json` (also `airplay-ready`, `airplay-problem`) | D-pad walk; real receiver list shapes; who can use AirPlay, its password, the question while a phone uses it, every reason it does not work; since when it runs, its restarts and version |
 | T14 | Default players | `PlayersPane.qml` | `household-owner` + `responses.json` | D-pad walk; real receiver list shapes |
 | T15 | Phone permissions | `PermissionsPane.qml` | `household-owner` | D-pad walk |
-| T16 | TV preferences | `PreferencesPane.qml` | `household-owner` (also `update-idle`, `update-running`, `update-unavailable`) | D-pad walk to Update now, long strings, Update now (asks while something plays), the 1080p picture |
+| T16 | TV preferences | `PreferencesPane.qml` | `household-owner` (also `update-idle`, `update-running`, `update-off`, `update-unavailable`) | D-pad walk to Update now, long strings, Update now (asks while something plays), the 1080p picture |
 | T17 | Pairing request | `PairingRequestView.qml` | `pairing-pending` | allow, Back declines; real receiver `pairing.decide` |
 | T18 | Couchside hand-off | `CouchsidePage.qml` | `music` | D-pad walk |
 | T19 | AirPlay guide | `AirPlayPage.qml` | `airplay-ready` (also `household-owner`, `airplay-problem`) | D-pad walk; what it carries, state and access |
@@ -104,7 +104,8 @@ States with a way forward:
 - **T15, T16.** The rows sit a few units lower in the panel, to leave room for the focus ring.
 - **T16 updates (not in the reference).** Two rows after Cast history: **Automatic updates** (the
   `update.auto` setting) and **Update now**, whose second line is the version and the last check
-  ("Version 0.1.0 · Up to date · 3:31 AM") and whose value is the step under way. Update now while
+  ("Version 0.1.0 · Up to date · 3:31 AM") and whose value is the step under way. After a run that did
+  not finish, Automatic updates says "Tries again at start-up, never while something plays". Update now while
   something plays asks first (the same question dialog as removing a phone). Both rows are
   dimmed when the TV has no updater (a development install).
 - **T23–T26 Browser access (not in the reference).** The fifth Settings category, built from the

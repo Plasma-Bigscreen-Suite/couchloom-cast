@@ -91,6 +91,10 @@ update to GitHub's latest release of this repository, checked against its checks
 timer does every night anyway. The same files, under `~/.local/share/couchloom-cast/update/`,
 serve the per-user install, so both share one updater and one set of units.
 
+**After a start-up.** When the last run did not end with the TV up to date, the receiver leaves the
+same request by itself, with `"auto": true`, a minute after it starts or the TV wakes. The updater
+treats it as a night run: not with automatic updates or the host's timer off, never while something plays.
+
 **Busy.** Before installing, the updater asks the receiver over its socket
 (`$XDG_RUNTIME_DIR/app/<app id>/couchloom-cast/ui.sock`, `update.status`) whether something is
 playing, mirroring or receiving a file. A night run waits; Update now while something plays

@@ -352,6 +352,7 @@ def check_updates(kind: str = NATIVE, places: Places | None = None) -> list[Find
             Finding(
                 "warn",
                 f"The last update failed: {last.get('detail') or last.get('reason')}",
+                "With automatic updates on it is tried again at the next start-up. "
                 "journalctl --user -u couchloom-cast-update -n 50; update now: couchloom-cast-update --now",
             )
         )

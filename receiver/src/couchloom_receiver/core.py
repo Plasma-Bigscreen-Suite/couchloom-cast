@@ -3536,6 +3536,8 @@ class Receiver:
     async def _watch_updates(self) -> None:
         while True:
             await asyncio.sleep(self.update_poll)
+            if self.updates.after_startup(self.settings["update.auto"]):
+                LOG.info("The last update did not finish: asked for another try after start-up")
             if self.updates.refresh():
                 self._emit_update()
 

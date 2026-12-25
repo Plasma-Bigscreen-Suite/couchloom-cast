@@ -1,5 +1,5 @@
-# Starts the updater when the TV app's Update now leaves a request in the folder the receiver
-# shares with the host: the per-user install's data folder, or the Flatpak's own (the receiver
+# Starts the updater when the TV app's Update now, or the receiver after a start-up (the last run
+# did not end with the TV up to date), leaves a request in the folder the receiver shares with the host: the per-user install's data folder, or the Flatpak's own (the receiver
 # inside the sandbox writes there without any permission to reach the host). The updater removes
 # the request when it starts, so it runs once for each press.
 [Unit]

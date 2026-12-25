@@ -648,6 +648,23 @@ def test_turning_automatic_updates_off_is_a_setting(run):
     }
 
 
+def test_after_a_failed_update_automatic_updates_says_it_tries_again(run):
+    app = run("update-idle", "T16")  # the last night's update failed
+    auto, _ = update_rows(app)
+    again = "Tries again at start-up, never while something plays"
+    assert auto.property("description") == again
+    # as high as with its usual words: no second line
+    usual, _ = update_rows(run("update-off", "T16"))
+    assert auto.property("implicitHeight") == usual.property("implicitHeight")
+
+
+@pytest.mark.parametrize("fixture", ["household-owner", "update-off", "update-running"])
+def test_an_update_is_not_said_to_be_tried_again_when_it_is_not(run, fixture):
+    """It ended well, automatic updates are off, or one is running."""
+    auto, _ = update_rows(run(fixture, "T16"))
+    assert auto.property("description") == "Every night, never while something plays"
+
+
 def test_the_last_result_is_worded_for_every_outcome(run):
     app = run("update-idle", "T16")
     pane = app.find("preferencesPane")
