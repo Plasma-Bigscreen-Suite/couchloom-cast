@@ -24,6 +24,13 @@ SettingsPane {
     readonly property var update: cast.snapshot.update || {}
     readonly property bool updateAvailable: !!update.available
     readonly property bool updating: !!update.phase && update.phase !== "idle"
+    // The last run did not finish, so the receiver asks for another after the next start-up (not for
+    // a request nobody took).
+    readonly property bool triesAgain: {
+        const last = update.last
+        return !!last && !updating && settings["update.auto"] !== false && last.reason !== "not_started"
+            && (last.outcome === "failed" || last.outcome === "skipped")
+    }
     // What an update now would stop (the receiver refuses without `force` too).
     readonly property bool busy: {
         const s = cast.snapshot
@@ -188,7 +195,8 @@ SettingsPane {
         enabled: pane.updateAvailable
         iconName: "update-none-symbolic"
         text: i18n("Automatic updates")
-        description: i18n("Every night, never while something plays")
+        description: pane.triesAgain ? i18n("Tries again at start-up and every night, never while something plays")
+                                     : i18n("Every night, never while something plays")
         checked: pane.updateAvailable && pane.settings["update.auto"] !== false
         onToggled: pane.set("update.auto", checked)
     }
