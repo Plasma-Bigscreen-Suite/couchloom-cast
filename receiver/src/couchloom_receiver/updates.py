@@ -184,6 +184,7 @@ class Updates:
         self._ahead = now - monotonic
         if self._startup_at is None or monotonic - self._startup_at < STARTUP_SECONDS:
             return False
+        self._read()  # the updater may have finished since the last look
         if not self._unfinished() or not auto or (self.folder / REQUEST).exists():
             self._startup_at = None
             return False

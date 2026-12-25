@@ -220,6 +220,14 @@ def test_waking_often_does_not_ask_more_than_every_quarter_of_an_hour(folder, cl
     assert updates.after_startup(True) is False and taken(folder) is None
 
 
+def test_the_latest_result_counts_not_the_one_read_before(folder, clock):
+    write(folder, state(last=last("failed", "offline"), started_at=iso(NOW - 3600)))
+    updates = Updates(folder, "0.1.0", clock)
+    clock.advance(STARTUP_SECONDS)
+    write(folder, state(last=last("up_to_date"), started_at=iso(clock.now)))  # since the last refresh
+    assert updates.after_startup(True) is False and taken(folder) is None
+
+
 def test_a_run_the_power_cut_off_is_shown_and_asked_for_again(folder, clock):
     write(folder, state(phase="downloading", phase_at=iso(NOW - 1800), started_at=iso(NOW - 1800)))
     updates = Updates(folder, "0.1.0", clock)
