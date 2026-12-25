@@ -36,7 +36,7 @@ Fixtures named without a folder are looked up in `tests/fixtures/` first, then i
 | T13 | Connections | `ConnectionsPane.qml` | `household-owner` + `responses.json` (also `airplay-ready`, `airplay-problem`) | D-pad walk; real receiver list shapes; who can use AirPlay, its password, the question while a phone uses it, every reason it does not work; since when it runs, its restarts and version |
 | T14 | Default players | `PlayersPane.qml` | `household-owner` + `responses.json` | D-pad walk; real receiver list shapes |
 | T15 | Phone permissions | `PermissionsPane.qml` | `household-owner` | D-pad walk |
-| T16 | TV preferences | `PreferencesPane.qml` | `household-owner` (also `update-idle`, `update-running`, `update-unavailable`) | D-pad walk to Update now, long strings, Update now (asks while something plays), the 1080p picture |
+| T16 | TV preferences | `PreferencesPane.qml` | `household-owner` (also `update-idle`, `update-running`, `update-off`, `update-unavailable`) | D-pad walk to Update now, long strings, Update now (asks while something plays), the 1080p picture |
 | T17 | Pairing request | `PairingRequestView.qml` | `pairing-pending` | allow, Back declines; real receiver `pairing.decide` |
 | T18 | Couchside hand-off | `CouchsidePage.qml` | `music` | D-pad walk |
 | T19 | AirPlay guide | `AirPlayPage.qml` | `airplay-ready` (also `household-owner`, `airplay-problem`) | D-pad walk; what it carries, state and access |

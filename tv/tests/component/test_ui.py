@@ -653,17 +653,14 @@ def test_after_a_failed_update_automatic_updates_says_it_tries_again(run):
     auto, _ = update_rows(app)
     again = "Tries again at start-up and every night, never while something plays"
     assert auto.property("description") == again
-    # turned off, nothing is tried by itself
-    auto.forceActiveFocus()
-    pump(0.3)
-    app.press("ok", settle=0.4)
-    assert app.find("preferencesPane").property("triesAgain") is False
+    assert auto.property("implicitHeight") <= auto.height()  # the row keeps its size: no second line
+
+
+@pytest.mark.parametrize("fixture", ["household-owner", "update-off", "update-running"])
+def test_an_update_is_not_said_to_be_tried_again_when_it_is_not(run, fixture):
+    """It ended well, automatic updates are off, or one is running."""
+    auto, _ = update_rows(run(fixture, "T16"))
     assert auto.property("description") == "Every night, never while something plays"
-
-
-def test_an_update_that_ended_well_is_not_tried_again(run):
-    app = run("household-owner", "T16")
-    assert update_rows(app)[0].property("description") == "Every night, never while something plays"
 
 
 def test_the_last_result_is_worded_for_every_outcome(run):

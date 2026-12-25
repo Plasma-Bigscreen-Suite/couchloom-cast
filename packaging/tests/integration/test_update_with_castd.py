@@ -15,8 +15,6 @@ from pathlib import Path
 
 import couchloom_cast_update as up
 from conftest import PACKAGING
-from couchloom_receiver.updates import STARTUP_SECONDS, Updates
-from couchloom_receiver.util import Clock
 from test_doctor_with_castd import castd  # noqa: F401 - the real receiver, as the doctor's tests start it
 
 # The release's install.sh: what the real one does to the per-user install, without Python.
@@ -135,21 +133,24 @@ def test_update_now_from_the_tv_to_the_host_and_back(home, tmp_path, castd):  # 
     assert all(url == up.LATEST or url.startswith(f"{up.DOWNLOADS}v0.4.0/") for url in asked)
 
 
-class SteppedClock(Clock):
+class SteppedClock:
     """The receiver's clock, moved on by the test instead of a minute's wait."""
 
     ahead = 0.0
 
     def time(self):
-        return super().time() + self.ahead
+        return time.time() + self.ahead
 
     def monotonic(self):
-        return super().monotonic() + self.ahead
+        return time.monotonic() + self.ahead
 
 
 def test_a_failed_night_is_made_good_after_the_next_start(home, monkeypatch):
     """The receiver's own request, as its code writes it, taken by the real updater: no network at
     night, then the TV is started and the release goes in without anyone pressing anything."""
+    # here, not above: the flatpak job collects this file without the receiver installed
+    from couchloom_receiver.updates import STARTUP_SECONDS, Updates
+
     data = home / ".local/share/couchloom-cast"
     (data / "releases/0.3.2-20261221030000").mkdir(parents=True)
     os.symlink("releases/0.3.2-20261221030000", data / "current")
