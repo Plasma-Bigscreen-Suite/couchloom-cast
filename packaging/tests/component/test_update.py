@@ -85,6 +85,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_header("Location", f"{scheme}://localhost:{self.server.server_port}/ok")
             self.end_headers()
             return
+        if self.path == "/cut":  # the TV fell asleep, or the network went, half way through
+            self.send_response(200)
+            self.send_header("Content-Length", "1000")
+            self.end_headers()
+            self.wfile.write(b"half")
+            return
         code = {"/ok": 200, "/missing": 404, "/limited": 403, "/broken": 500}[self.path]
         body = json.dumps({"agent": self.headers["User-Agent"], "accept": self.headers["Accept"]}).encode()
         self.send_response(code)
@@ -121,6 +127,7 @@ def test_github_answers_and_refusals(github):
         ("/missing", "no_release"),
         ("/limited", "rate_limited"),
         ("/broken", "offline"),
+        ("/cut", "offline"),
         ("/plain", "no_release"),  # a redirect away from HTTPS is refused
     ):
         with pytest.raises(up.UpdateError) as error:

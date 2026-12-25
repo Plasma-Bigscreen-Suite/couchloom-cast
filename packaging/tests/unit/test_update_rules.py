@@ -1,6 +1,7 @@
 """The updater's rules without the machine: versions, checksums, the release on GitHub, the state
 file the TV reads, and whole runs with stand-ins for GitHub, the receiver, flatpak and systemctl."""
 
+import configparser
 import hashlib
 import io
 import json
@@ -407,7 +408,7 @@ def test_automatic_updates_off_skips_the_night_run_but_not_update_now(tmp_path):
 def test_the_night_run_waits_while_something_plays(tmp_path, monkeypatch):
     monkeypatch.setattr(up, "MAX_WAITS", 2)
     places = flatpak_places(tmp_path)
-    answers = iter(["playing", "mirroring", None])
+    answers = iter(["playing", "mirroring", None, None])  # the last: asked again before installing
     slept = []
     w = world(flatpak_release(), flatpak_runner(), busy=lambda sock: next(answers))
     w.sleep = slept.append
@@ -484,3 +485,153 @@ def test_a_second_run_while_one_is_at_work_ends_at_once(tmp_path):
         assert up.run(places, world=w) == 0
     assert w.said == ["Another update is already running"]
     assert not (places.folder / "state.json").exists()
+
+
+# -- trying again (README "Updates") -----------------------------------------------------------------
+
+
+def ask(places, **request):
+    places.folder.mkdir(parents=True, exist_ok=True)
+    (places.folder / "request").write_text(json.dumps({"force": False, "at": "x", **request}))
+
+
+def unreachable(times: int, then=None):
+    """GitHub before the network is up: the first ``times`` requests get no answer."""
+    asked = []
+
+    def get(url, accept=None):
+        asked.append(url)
+        if len(asked) <= times:
+            raise up.Unreachable("offline", "GitHub unreachable (URLError)")
+        return then(url)
+
+    get.asked = asked
+    return get
+
+
+def test_a_run_as_the_tv_wakes_gives_the_network_a_minute(tmp_path):
+    places, slept = flatpak_places(tmp_path), []
+    w = world(unreachable(3, flatpak_release()), flatpak_runner())
+    w.sleep = slept.append
+    assert up.run(places, world=w) == 0
+    assert slept == [5, 10, 15] and state_of(places)["last"]["outcome"] == "updated"
+    # still nothing after a minute: the unit tries again (exit 1)
+    slept.clear()
+    get = unreachable(99)
+    w = world(get, flatpak_runner())
+    w.sleep = slept.append
+    assert up.run(places, world=w) == 1
+    assert slept == list(up.NETWORK_WAITS) and len(get.asked) == len(slept) + 1
+    assert state_of(places)["last"]["reason"] == "offline"
+
+
+def test_a_person_who_pressed_update_now_is_told_at_once(tmp_path):
+    places, get = flatpak_places(tmp_path), unreachable(99)
+    ask(places)
+    w = world(get, flatpak_runner())
+    w.sleep = lambda seconds: pytest.fail("waited")
+    assert up.run(places, world=w) == 1 and len(get.asked) == 1
+    assert state_of(places)["last"]["trigger"] == "request"
+
+
+def test_a_failed_update_now_is_not_repeated_by_itself_with_automatic_updates_off(tmp_path):
+    places = flatpak_places(tmp_path)
+    places.config.mkdir(parents=True)
+    (places.config / "settings.json").write_text('{"update.auto": false}')
+    ask(places)
+    assert up.run(places, world=world(unreachable(99), flatpak_runner())) == 0
+    # someone at a terminal still gets the failure as the exit code
+    assert up.run(places, now=True, world=world(unreachable(99), flatpak_runner())) == 1
+
+
+def test_the_receivers_request_after_a_start_up_is_an_automatic_run(tmp_path):
+    places = flatpak_places(tmp_path)
+    ask(places, auto=True)
+    runner = flatpak_runner()
+    assert up.run(places, world=world(unreachable(1, flatpak_release()), runner)) == 0
+    assert ["systemctl", "--user", "is-enabled", "couchloom-cast-update.timer"] in runner.calls
+    assert state_of(places)["last"]["outcome"] == "updated" and state_of(places)["last"]["trigger"] == "timer"
+    assert not (places.folder / "request").exists()
+
+
+def test_a_start_up_never_updates_with_automatic_updates_off(tmp_path):
+    places, github = flatpak_places(tmp_path), flatpak_release()
+    # the nightly timer was turned off on the host: the last result stays as it is
+    up.State(places.folder / "state.json").finish("failed", "request", reason="offline")
+    before = state_of(places)
+    ask(places, auto=True)
+    runner = flatpak_runner()
+    runner.answers["systemctl --user is-enabled"] = (1, "disabled\n")
+    assert up.run(places, world=world(github, runner)) == 0
+    assert state_of(places) == before and not (places.folder / "request").exists()
+    # the TV's own setting
+    places.config.mkdir(parents=True)
+    (places.config / "settings.json").write_text('{"update.auto": false}')
+    ask(places, auto=True)
+    assert up.run(places, world=world(github, flatpak_runner())) == 0
+    assert state_of(places)["last"]["reason"] == "auto_off" and github.asked == []
+
+
+def test_something_started_during_the_download_is_not_interrupted(tmp_path, monkeypatch):
+    monkeypatch.setattr(up, "MAX_WAITS", 1)
+    places, runner = flatpak_places(tmp_path), flatpak_runner()
+    answers = iter([None, "playing", "playing"])
+    w = world(flatpak_release(), runner, busy=lambda sock: next(answers))
+    assert up.run(places, world=w) == 0
+    assert state_of(places)["last"]["reason"] == "busy"
+    assert not any(c[:2] == ["flatpak", "install"] or "restart" in c for c in runner.calls)
+    assert any("trying again at the next start-up or tonight" in line for line in w.said)
+    # it ends in time: the file is not downloaded again
+    answers = iter([None, "playing", None])
+    github = flatpak_release()
+    assert up.run(places, world=world(github, runner, busy=lambda sock: next(answers))) == 0
+    assert state_of(places)["last"]["outcome"] == "updated"
+    assert len(github.asked) == len(set(github.asked))
+
+
+def test_a_hanging_flatpak_or_a_full_disk_is_a_recorded_failure(tmp_path):
+    places = flatpak_places(tmp_path)
+    good = flatpak_runner()
+
+    def hangs(command, **options):
+        if command[:2] == ["flatpak", "install"]:
+            raise subprocess.TimeoutExpired(command, 1800)
+        return good(command, **options)
+
+    assert up.run(places, world=world(flatpak_release(), hangs)) == 0
+    last = state_of(places)["last"]
+    assert (last["outcome"], last["reason"], last["detail"]) == ("failed", "install_failed", "TimeoutExpired")
+    assert state_of(places)["phase"] == "idle"
+
+
+def test_a_request_during_another_run_waits_for_it_instead_of_starting_over_and_over(tmp_path):
+    import fcntl
+
+    places = flatpak_places(tmp_path)
+    ask(places)
+    slept = []
+    with open(places.folder / "lock", "w") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+
+        def sleep(seconds):
+            slept.append(seconds)
+            fcntl.flock(held, fcntl.LOCK_UN)  # the other run ends
+
+        w = world(flatpak_release(), flatpak_runner())
+        w.sleep = sleep
+        assert up.run(places, world=w) == 0
+    assert slept == [up.STEP_SECONDS] and state_of(places)["last"]["outcome"] == "updated"
+
+
+def test_the_units_leave_room_for_an_hour_without_a_network():
+    """A start limit that is hit takes the path unit, and so Update now, down with the service
+    (systemd.path(5)): the tries of Restart=on-failure alone must never reach it."""
+    systemd = Path(up.__file__).parents[1] / "systemd"
+    service = configparser.ConfigParser(strict=False, interpolation=None)
+    service.optionxform = str
+    service.read_string((systemd / "couchloom-cast-update.service").read_text())
+    unit = service["Unit"]
+    assert (unit["StartLimitIntervalSec"], service["Service"]["RestartSec"]) == ("1h", "5min")
+    assert int(unit["StartLimitBurst"]) >= 2 * 60 // 5
+    assert unit["Wants"] == "couchloom-cast-update.path" and service["Service"]["Restart"] == "on-failure"
+    assert not any("install" in key.lower() for key in service)  # started by its timer and path only

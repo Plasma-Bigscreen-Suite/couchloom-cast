@@ -5,7 +5,8 @@ Documentation=https://github.com/Plasma-Bigscreen-Suite/couchloom-cast#updates
 [Timer]
 OnCalendar=*-*-* 03:00:00
 RandomizedDelaySec=1h
-# A TV that was off or asleep at that hour looks when it is next on.
+# A TV that was off or asleep at that hour looks when it is next on. This catches up on a missed
+# hour, not on a run that failed: the receiver asks for that one (couchloom-cast-update.path).
 Persistent=true
 
 [Install]

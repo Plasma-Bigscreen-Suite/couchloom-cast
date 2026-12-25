@@ -2,9 +2,11 @@
 """couchloom-cast-update: install a newer Couchloom Cast release, never while something plays.
 
 Run by the host's systemd user units (packaging/systemd): ``couchloom-cast-update.timer`` every
-night, and ``couchloom-cast-update.path`` when the TV app's Update now leaves a ``request`` file
-in the folder the receiver shares with the host. Standard library only, so the host's python3
-runs it for the Flatpak as well as for the per-user install.
+night, and ``couchloom-cast-update.path`` when a ``request`` file appears in the folder the
+receiver shares with the host: the TV app's Update now, or the receiver itself, which asks once
+after a start-up or waking when the last run did not end with the TV up to date (``"auto": true``;
+receiver/src/couchloom_receiver/updates.py). Standard library only, so the host's python3 runs it
+for the Flatpak as well as for the per-user install.
 
 It asks GitHub for this repository's latest release and nothing else (no telemetry), compares it
 with the installed version and never goes back to an older one. It downloads over HTTPS, checks
@@ -29,6 +31,7 @@ import contextlib
 import datetime as dt
 import fcntl
 import hashlib
+import http.client
 import json
 import os
 import platform
@@ -41,7 +44,7 @@ import tarfile
 import time
 import urllib.error
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -52,6 +55,7 @@ REPO = "Plasma-Bigscreen-Suite/couchloom-cast"
 LATEST = f"https://api.github.com/repos/{REPO}/releases/latest"
 DOWNLOADS = f"https://github.com/{REPO}/releases/download/"
 RECEIVER = "couchloom-castd.service"
+TIMER = "couchloom-cast-update.timer"
 # Host files the Flatpak carries for itself (packaging/flatpak/README.md), refreshed after an update.
 FLATPAK_FILES = {
     "couchloom-castd.service": "units",
@@ -67,6 +71,8 @@ FLATPAK_INSTALL = ["flatpak", "install", "--user", "--bundle", "--noninteractive
 WAIT_SECONDS = 600
 MAX_WAITS = 24  # 24 x 10 minutes = 4 hours
 STEP_SECONDS = 5  # while waiting, how often a new request is looked for
+# A run nobody pressed for often starts as the TV wakes, before its network is back.
+NETWORK_WAITS = (5, 10, 15, 30)
 VERSION = re.compile(r"v?(\d+)\.(\d+)\.(\d+)")
 
 
@@ -77,6 +83,10 @@ class UpdateError(Exception):
         super().__init__(detail)
         self.reason = reason
         self.detail = detail
+
+
+class Unreachable(UpdateError):
+    """No answer from GitHub at all, as before the network is up."""
 
 
 def now_iso(clock: Callable[[], float] = time.time) -> str:
@@ -182,15 +192,20 @@ class State:
         )
 
 
+def request_files(places: Places) -> dict[str, Path]:
+    """Where the path unit looks for a request: this install's folder and the other one's."""
+    return {
+        kind: (places if kind == places.kind else Places.for_kind(kind, {"HOME": str(places.home)})).folder
+        / "request"
+        for kind in (FLATPAK, USER)
+    }
+
+
 def take_request(places: Places) -> dict | None:
-    """The TV app's request, removed so the path unit does not start the updater again for it. A
+    """The receiver's request, removed so the path unit does not start the updater again for it. A
     request left in the other install's folder is removed too: nothing else would ever take it."""
     found = None
-    for kind in (FLATPAK, USER):
-        folder = (
-            places.folder if kind == places.kind else Places.for_kind(kind, {"HOME": str(places.home)}).folder
-        )
-        path = folder / "request"
+    for kind, path in request_files(places).items():
         if not path.exists():
             continue
         try:
@@ -210,6 +225,12 @@ def auto_enabled(places: Places) -> bool:
     except (OSError, ValueError):
         return True
     return not (isinstance(settings, dict) and settings.get("update.auto") is False)
+
+
+def timer_enabled(runner: Runner) -> bool:
+    """False when the nightly timer was turned off on the host (install.sh --no-auto-update, or
+    systemctl): the receiver cannot see that, so its start-up request is checked here."""
+    return runner(["systemctl", "--user", "is-enabled", TIMER]).returncode == 0
 
 
 # -- asking the receiver whether something plays ---------------------------------------------------
@@ -262,8 +283,8 @@ def fetch(url: str, accept: str = "application/vnd.github+json") -> bytes:
                 "no_release", f"GitHub answered HTTP 404 for {url.rsplit('/', 1)[-1]}"
             ) from error
         raise UpdateError("offline", f"GitHub answered HTTP {error.code}") from error
-    except (urllib.error.URLError, TimeoutError, OSError) as error:
-        raise UpdateError("offline", f"GitHub unreachable ({type(error).__name__})") from error
+    except (OSError, http.client.HTTPException) as error:  # URLError, a timeout, a download cut short
+        raise Unreachable("offline", f"GitHub unreachable ({type(error).__name__})") from error
 
 
 def latest_release(get: Callable[[str], bytes]) -> tuple[str, dict[str, str]]:
@@ -281,6 +302,17 @@ def latest_release(get: Callable[[str], bytes]) -> tuple[str, dict[str, str]]:
         if url.startswith(f"{DOWNLOADS}{tag}/"):
             files[str(asset.get("name"))] = url
     return tag.removeprefix("v"), files
+
+
+def ask_github(world: World, patient: bool) -> tuple[str, dict[str, str]]:
+    """``latest_release``; a ``patient`` run gives the network a minute to come up first."""
+    for seconds in NETWORK_WAITS if patient else ():
+        try:
+            return latest_release(world.get)
+        except Unreachable:
+            world.say(f"GitHub is not reachable yet; trying again in {seconds} seconds")
+            world.sleep(seconds)
+    return latest_release(world.get)
 
 
 def checked(data: bytes, sums: str, name: str) -> bytes:
@@ -407,14 +439,15 @@ class World:
     say: Callable[[str], None] = lambda line: print(line, flush=True)
 
 
-def wait_until_free(places: Places, state: State, force: bool, world: World) -> str | None:
-    """None once nothing plays (or a person asked to go ahead), else what kept on playing."""
-    attempt = 0
+def wait_until_free(
+    places: Places, state: State, force: bool, world: World, waits: Iterator[int]
+) -> tuple[str | None, bool]:
+    """None once nothing plays (or a person asked to go ahead), else what kept on playing after the
+    last of the run's ``waits``; and whether a person has asked to go ahead."""
     while True:
         busy = None if force else world.busy(places.runtime / "ui.sock")
-        if busy is None or attempt == MAX_WAITS:
-            return busy
-        attempt += 1
+        if busy is None or next(waits, None) is None:
+            return busy, force
         state.write(phase="waiting")
         world.say(f"Something is {busy}; looking again in {WAIT_SECONDS // 60} minutes")
         for _ in range(WAIT_SECONDS // STEP_SECONDS):
@@ -432,30 +465,42 @@ def run(places: Places, *, now: bool = False, check: bool = False, world: World 
     world = world or World()
     places.folder.mkdir(parents=True, exist_ok=True)
     with open(places.folder / "lock", "w") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            world.say("Another update is already running")
-            return 0
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                # The path unit would start this again at once, and again, for a request that is
+                # still there, until systemd gives up on both units: wait for the other run instead.
+                if not any(path.exists() for path in request_files(places).values()):
+                    world.say("Another update is already running")
+                    return 0
+                world.sleep(STEP_SECONDS)
         return _run(places, now=now, check=check, world=world)
 
 
 def _run(places: Places, *, now: bool, check: bool, world: World) -> int:
     state = State(places.folder / "state.json", world.clock)
     request = take_request(places)
-    trigger = "request" if request is not None else ("manual" if now or check else "timer")
+    startup = request is not None and request.get("auto") is True
+    if startup and not timer_enabled(world.runner):
+        world.say(f"Automatic updates are off ({TIMER})")
+        return 0
+    trigger = "manual" if now or check else "timer"
+    if request is not None and not startup:  # one after a start-up is an automatic run, as the timer's
+        trigger = "request"
     force = now or bool(request and request.get("force") is True)
     state.write(phase="checking", started_at=now_iso(world.clock), install=places.kind)
-    installed = installed_version(places, world.runner)
-    state.write(version=installed)
     try:
+        installed = installed_version(places, world.runner)
+        state.write(version=installed)
         if trigger == "timer" and not auto_enabled(places):
             world.say("Automatic updates are off (TV preferences)")
             state.finish("skipped", trigger, reason="auto_off")
             return 0
         if installed is None:
             raise UpdateError("unknown_version", "Cannot tell which version is installed")
-        latest, files = latest_release(world.get)
+        latest, files = ask_github(world, patient=trigger == "timer")
         state.write(latest=latest, checked_at=now_iso(world.clock))
         if parse_version(latest) <= parse_version(installed):
             world.say(f"Couchloom Cast {installed} is up to date (latest release: {latest})")
@@ -465,13 +510,21 @@ def _run(places: Places, *, now: bool, check: bool, world: World) -> int:
             world.say(f"Couchloom Cast {latest} is out ({installed} is installed)")
             state.write(phase="idle")
             return 0
-        busy = wait_until_free(places, state, force, world)
-        if busy is not None:
-            world.say(f"Couchloom Cast {latest} is out, but something is still {busy}; trying again tomorrow")
-            state.finish("skipped", trigger, reason="busy", to=latest)
-            return 0
-        state.write(phase="downloading")
-        path = download(places, latest, files, world.get, world.arch())
+        waits, path = iter(range(MAX_WAITS)), None
+        while True:
+            busy, force = wait_until_free(places, state, force, world, waits)
+            if busy is not None:
+                world.say(
+                    f"Couchloom Cast {latest} is out, but something is still {busy}; "
+                    "trying again at the next start-up or tonight"
+                )
+                state.finish("skipped", trigger, reason="busy", to=latest)
+                return 0
+            if path is not None:
+                break
+            state.write(phase="downloading")
+            path = download(places, latest, files, world.get, world.arch())
+            # Looked at again before installing: something may have started during the download.
         state.write(phase="installing")
         world.say(f"Installing Couchloom Cast {latest} ({installed} is installed)")
         install(places, latest, path, world.runner)
@@ -484,8 +537,13 @@ def _run(places: Places, *, now: bool, check: bool, world: World) -> int:
     except UpdateError as error:
         world.say(f"Update failed: {error.detail}")
         state.finish("failed", trigger, reason=error.reason, detail=error.detail[:300])
-        # A network failure right after start-up is tried again by the unit (Restart=on-failure).
-        return 1 if error.reason == "offline" else 0
+        # The unit tries a network failure again in 5 minutes (Restart=on-failure), as an automatic
+        # run: not when those are off. Everything else waits for the next start-up or night.
+        return 1 if error.reason == "offline" and (trigger == "manual" or auto_enabled(places)) else 0
+    except (OSError, subprocess.SubprocessError) as error:  # a full disk, a flatpak that hangs
+        world.say(f"Update failed: {type(error).__name__}: {error}")
+        state.finish("failed", trigger, reason="install_failed", detail=type(error).__name__)
+        return 0
     finally:
         shutil.rmtree(places.folder / "work", ignore_errors=True)
 

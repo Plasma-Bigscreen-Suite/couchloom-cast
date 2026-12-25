@@ -15,6 +15,8 @@ from pathlib import Path
 
 import couchloom_cast_update as up
 from conftest import PACKAGING
+from couchloom_receiver.updates import STARTUP_SECONDS, Updates
+from couchloom_receiver.util import Clock
 from test_doctor_with_castd import castd  # noqa: F401 - the real receiver, as the doctor's tests start it
 
 # The release's install.sh: what the real one does to the per-user install, without Python.
@@ -131,3 +133,51 @@ def test_update_now_from_the_tv_to_the_host_and_back(home, tmp_path, castd):  # 
     assert done["last"]["outcome"] == "updated" and done["last"]["trigger"] == "request"
     assert (done["last"]["from"], done["last"]["to"]) == ("0.3.2", "0.4.0")
     assert all(url == up.LATEST or url.startswith(f"{up.DOWNLOADS}v0.4.0/") for url in asked)
+
+
+class SteppedClock(Clock):
+    """The receiver's clock, moved on by the test instead of a minute's wait."""
+
+    ahead = 0.0
+
+    def time(self):
+        return super().time() + self.ahead
+
+    def monotonic(self):
+        return super().monotonic() + self.ahead
+
+
+def test_a_failed_night_is_made_good_after_the_next_start(home, monkeypatch):
+    """The receiver's own request, as its code writes it, taken by the real updater: no network at
+    night, then the TV is started and the release goes in without anyone pressing anything."""
+    data = home / ".local/share/couchloom-cast"
+    (data / "releases/0.3.2-20261221030000").mkdir(parents=True)
+    os.symlink("releases/0.3.2-20261221030000", data / "current")
+    unit = home / ".config/systemd/user/couchloom-castd.service"
+    unit.parent.mkdir(parents=True)
+    unit.write_text("[Service]\nExecStart=%h/.local/share/couchloom-cast/current/bin/couchloom-castd\n")
+    files = release_files()
+
+    def no_network(url, accept=None):
+        raise up.Unreachable("offline", "GitHub unreachable (URLError)")
+
+    def github(url, accept=None):
+        if url == up.LATEST:
+            assets = [{"name": n, "browser_download_url": f"{up.DOWNLOADS}v0.4.0/{n}"} for n in files]
+            return json.dumps({"tag_name": "v0.4.0", "assets": assets}).encode()
+        return files[url.rsplit("/", 1)[1]]
+
+    quiet = {"sleep": lambda seconds: None, "say": lambda line: None, "busy": lambda sock: None}
+    long_ago = time.time() - 8 * 3600
+    assert up.main([], world=up.World(get=no_network, clock=lambda: long_ago, **quiet)) == 1
+
+    clock = SteppedClock()
+    updates = Updates(data / "update", "0.3.2", clock)  # the receiver starts
+    assert updates.view()["last"]["reason"] == "offline" and not updates.after_startup(True)
+    clock.ahead = STARTUP_SECONDS
+    assert updates.after_startup(True) and (data / "update/request").exists()
+    monkeypatch.setenv("STUB_ENABLED", "enabled")  # the host's nightly timer is on
+    assert up.main([], world=up.World(get=github, **quiet)) == 0
+    assert os.readlink(data / "current") == "releases/0.4.0-20270101000000"
+    updates.refresh()
+    assert updates.view()["last"]["outcome"] == "updated" and updates.view()["last"]["trigger"] == "timer"

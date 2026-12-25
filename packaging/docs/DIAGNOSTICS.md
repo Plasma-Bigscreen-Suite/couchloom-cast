@@ -310,9 +310,10 @@ couchloom-cast-update --now                              # try again, without wa
 
 | On the TV | What it means | What to do |
 |---|---|---|
-| Skipped: something was playing | It waited 4 hours for playback to end. | Nothing: it tries the next night, or press Update now. |
-| Failed: GitHub could not be reached | No network, or GitHub was down. | It tries again later; check the TV's network. |
+| Skipped: something was playing | It waited 4 hours for playback to end. | Nothing: it tries again at the next start-up or night, or press Update now. |
+| Failed: GitHub could not be reached | No network, or GitHub was down. | It tries again every 5 minutes and after the next start-up; check the TV's network. |
 | Failed: the download did not match its checksum | A damaged or changed file; nothing was installed. | Try again later; if it stays, report it. |
 | Failed: the release has nothing for this TV | No Flatpak for this TV's architecture in the release. | Install from a newer release when there is one. |
 | Failed: the updater did not start | `couchloom-cast-update.path` is off or missing. | `systemctl --user enable --now couchloom-cast-update.path`, or install again. |
+| Failed: it was interrupted | The TV was switched off, or the updater stopped, half way. The installed version stayed. | Nothing: it tries again a minute after start-up. |
 | Updates are not set up on this TV | A development install, or one from before updates existed. | Install again with `get.sh`. |
