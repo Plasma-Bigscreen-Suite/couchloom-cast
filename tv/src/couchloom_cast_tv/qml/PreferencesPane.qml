@@ -195,7 +195,7 @@ SettingsPane {
         enabled: pane.updateAvailable
         iconName: "update-none-symbolic"
         text: i18n("Automatic updates")
-        description: pane.triesAgain ? i18n("Tries again at start-up and every night, never while something plays")
+        description: pane.triesAgain ? i18n("Tries again at start-up, never while something plays")
                                      : i18n("Every night, never while something plays")
         checked: pane.updateAvailable && pane.settings["update.auto"] !== false
         onToggled: pane.set("update.auto", checked)

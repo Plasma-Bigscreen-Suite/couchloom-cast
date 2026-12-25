@@ -651,9 +651,11 @@ def test_turning_automatic_updates_off_is_a_setting(run):
 def test_after_a_failed_update_automatic_updates_says_it_tries_again(run):
     app = run("update-idle", "T16")  # the last night's update failed
     auto, _ = update_rows(app)
-    again = "Tries again at start-up and every night, never while something plays"
+    again = "Tries again at start-up, never while something plays"
     assert auto.property("description") == again
-    assert auto.property("implicitHeight") <= auto.height()  # the row keeps its size: no second line
+    # as high as with its usual words: no second line
+    usual, _ = update_rows(run("update-off", "T16"))
+    assert auto.property("implicitHeight") == usual.property("implicitHeight")
 
 
 @pytest.mark.parametrize("fixture", ["household-owner", "update-off", "update-running"])

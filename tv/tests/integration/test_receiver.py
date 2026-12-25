@@ -484,7 +484,7 @@ def test_a_failed_update_and_the_setting_reach_the_update_rows(qapp, castd, tmp_
     assert pump(5, lambda: window.findChild(QObject, "autoUpdate") is not None)
     auto, now = (window.findChild(QObject, name) for name in ("autoUpdate", "updateNow"))
     assert pump(5, lambda: "Failed: GitHub could not be reached" in now.property("description"))
-    assert auto.property("description").startswith("Tries again at start-up and every night")
+    assert auto.property("description").startswith("Tries again at start-up, never")
     model.send("settings.set", {"key": "update.auto", "value": False})
     assert pump(5, lambda: auto.property("description") == "Every night, never while something plays")
     engine.deleteLater()
