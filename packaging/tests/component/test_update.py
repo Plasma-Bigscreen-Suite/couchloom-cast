@@ -74,6 +74,16 @@ def test_a_receiver_that_is_not_running_is_not_busy(tmp_path):
     assert up.receiver_busy(tmp_path / "none.sock") is None
 
 
+def test_a_receiver_that_hangs_is_not_taken_for_an_idle_one():
+    folder = Path(tempfile.mkdtemp(prefix="clup-", dir="/tmp"))
+    with socket.socket(socket.AF_UNIX) as server:
+        server.bind(str(folder / "ui.sock"))
+        server.listen(1)  # it takes the connection and never answers
+        assert up.receiver_busy(folder / "ui.sock", timeout=0.2) == up.UNKNOWN
+    (folder / "ui.sock").unlink()
+    folder.rmdir()
+
+
 # -- GitHub, as a loopback HTTPS site ----------------------------------------------------------------
 
 
@@ -188,12 +198,13 @@ def test_init_records_the_flatpaks_version(home, tmp_path):
     assert again["phase"] == "checking" and again["last"] == {"outcome": "up_to_date"}
 
 
-def test_a_run_from_the_command_line(home, tmp_path):
+def test_a_run_from_the_command_line(home, tmp_path, monkeypatch):
     """main() as the timer runs it, with GitHub, the receiver and the machine as stand-ins."""
     receiver_unit(home, "%h/.local/share/couchloom-cast/current/bin/couchloom-castd")
     data = home / ".local/share/couchloom-cast"
     (data / "releases/0.4.0-20261221030000").mkdir(parents=True)
     os.symlink("releases/0.4.0-20261221030000", data / "current")
+    monkeypatch.setenv("STUB_ENABLED", "enabled")  # the nightly timer
     release = {"tag_name": "v0.4.0", "assets": []}
     said = []
     world = up.World(

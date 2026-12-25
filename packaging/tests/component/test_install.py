@@ -2,9 +2,11 @@
 
 import json
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
+import pytest
 from conftest import PACKAGING, stub
 
 SOURCE = PACKAGING.parent
@@ -378,3 +380,20 @@ def test_a_flatpak_without_an_updater_installs_without_one(home, tmp_path):
     assert not (home / ".local/bin/couchloom-cast-update").exists()
     assert "couchloom-cast-update" not in home.log.read_text()
     assert not list((home / ".config/systemd/user").glob("couchloom-cast-update.*"))
+
+
+@pytest.mark.skipif(not shutil.which("systemd-analyze"), reason="systemd only (Linux)")
+def test_systemd_accepts_the_updaters_units(home):
+    done = run(str(PACKAGING / "install.sh"), "--source", str(SOURCE), "--skip-python", "--no-start")
+    assert done.returncode == 0, done.stderr
+    units = [
+        str(home / f".config/systemd/user/couchloom-cast-update.{n}") for n in ("service", "timer", "path")
+    ]
+    done = subprocess.run(
+        ["systemd-analyze", "--user", "verify", *units],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert (done.returncode, done.stderr) == (0, "")

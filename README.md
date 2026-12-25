@@ -72,14 +72,14 @@ SHA-256 before installing (the tarball against `SHA256SUMS`, the Flatpak bundle 
 `.sha256`). It installs the per-user release with its own `install.sh`, or the Flatpak with
 `flatpak install --user --bundle --or-update`, and restarts the receiver only when it installed
 something. While something is playing, mirroring or receiving a file it waits (every 10 minutes,
-for up to 4 hours; it looks again after the download) and otherwise tries again at the next start-up
+for up to 4 hours; it looks again before it installs and before it restarts the receiver) and otherwise tries again at the next start-up
 or night. Update now while something plays
 asks on the TV first. T16 shows the version, the last check and its result, and the step under
 way. Why it works this way inside the Flatpak: [packaging/flatpak/README.md](packaging/flatpak/README.md#updates).
 
 **An update that did not finish is tried again at the next start-up**, without anyone pressing
 anything: no network, still playing after 4 hours, a failed download or install, or the TV switched
-off half way. A minute after the receiver starts (so also after the TV or its session starts) or the
+off half way (also after the new version was installed: the rest is then finished). A minute after the receiver starts (so also after the TV or its session starts) or the
 TV wakes from sleep, the receiver looks at the last result and, unless it was "up to date" or
 "updated", asks the updater to run as at night. It asks once for each start-up and never within 15
 minutes of the last try. With no answer from GitHub the updater also tries for about a minute by itself

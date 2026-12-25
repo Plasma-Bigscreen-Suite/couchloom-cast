@@ -15,8 +15,8 @@ whether something is playing, mirroring or receiving a file (and waits, every 10
 to 4 hours, as Bigscreen Bridge's updater does), installs, and restarts the receiver only when it
 installed something. A second run while one is at work ends at once; a run cut off half way
 leaves the installed version as it was (``flatpak install`` and install.sh switch over only at
-the end). Each step is written to ``state.json`` next to the request, which the receiver shows on
-the TV.
+the end), and one cut off after that is finished by the next run (the ``installing`` file). Each
+step is written to ``state.json`` next to the request, which the receiver shows on the TV.
 
     couchloom-cast-update            what the timer and the path unit run
     couchloom-cast-update --now      a person asked: do not wait for playback to end
@@ -73,6 +73,9 @@ MAX_WAITS = 24  # 24 x 10 minutes = 4 hours
 STEP_SECONDS = 5  # while waiting, how often a new request is looked for
 # A run nobody pressed for often starts as the TV wakes, before its network is back.
 NETWORK_WAITS = (5, 10, 15, 30)
+# "Stop what plays" is meant for what plays now: systemd can hold a request back for 5 minutes.
+FORCE_SECONDS = 120
+UNKNOWN = "unknown"  # the receiver is there but does not say whether something plays
 VERSION = re.compile(r"v?(\d+)\.(\d+)\.(\d+)")
 
 
@@ -87,6 +90,15 @@ class UpdateError(Exception):
 
 class Unreachable(UpdateError):
     """No answer from GitHub at all, as before the network is up."""
+
+
+class Skipped(Exception):
+    """A run that stops because it should not go on now: ``reason`` is ``busy`` or ``auto_off``."""
+
+    def __init__(self, reason: str, detail: str):
+        super().__init__(detail)
+        self.reason = reason
+        self.detail = detail
 
 
 def now_iso(clock: Callable[[], float] = time.time) -> str:
@@ -174,8 +186,12 @@ class State:
         self.values.update(changes)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         temporary = self.path.with_name(f".{self.path.name}.{os.getpid()}")
-        temporary.write_text(json.dumps(self.values, indent=1, sort_keys=True) + "\n")
-        os.replace(temporary, self.path)
+        try:
+            temporary.write_text(json.dumps(self.values, indent=1, sort_keys=True) + "\n")
+            os.replace(temporary, self.path)
+        except OSError:  # a full disk
+            temporary.unlink(missing_ok=True)
+            raise
 
     def finish(self, outcome: str, trigger: str, *, reason=None, detail=None, to=None) -> None:
         self.write(
@@ -219,6 +235,17 @@ def take_request(places: Places) -> dict | None:
     return found
 
 
+def forced(request: dict | None, clock: Callable[[], float]) -> bool:
+    """Whether a person has just confirmed that the update may stop what plays."""
+    if not request or request.get("force") is not True:
+        return False
+    try:
+        at = dt.datetime.fromisoformat(str(request.get("at"))).timestamp()
+    except ValueError:
+        return False
+    return abs(clock() - at) <= FORCE_SECONDS
+
+
 def auto_enabled(places: Places) -> bool:
     try:
         settings = json.loads((places.config / "settings.json").read_text())
@@ -229,16 +256,21 @@ def auto_enabled(places: Places) -> bool:
 
 def timer_enabled(runner: Runner) -> bool:
     """False when the nightly timer was turned off on the host (install.sh --no-auto-update, or
-    systemctl): the receiver cannot see that, so its start-up request is checked here."""
+    systemctl). Only a run a person asked for goes on then: neither the receiver's request after a
+    start-up, which cannot see the timer, nor systemd's retry of an Update now that failed."""
     return runner(["systemctl", "--user", "is-enabled", TIMER]).returncode == 0
+
+
+def automatic(places: Places, runner: Runner) -> bool:
+    return auto_enabled(places) and timer_enabled(runner)
 
 
 # -- asking the receiver whether something plays ---------------------------------------------------
 
 
 def receiver_busy(sock: Path, timeout: float = 5.0) -> str | None:
-    """``update.status`` over ui.sock: what an update would interrupt, or None. A receiver that does
-    not answer is not running, so nothing can be interrupted."""
+    """``update.status`` over ui.sock: what an update would interrupt, or None. Without a receiver
+    nothing can be interrupted; one that is there and does not answer in time is ``UNKNOWN``."""
     try:
         with socket.socket(socket.AF_UNIX) as client:
             client.settimeout(timeout)
@@ -250,6 +282,8 @@ def receiver_busy(sock: Path, timeout: float = 5.0) -> str | None:
                 if message.get("id") == "updater":
                     busy = (message.get("result") or {}).get("busy") if message.get("ok") else None
                     return busy if isinstance(busy, str) else None
+    except TimeoutError:
+        return UNKNOWN
     except (OSError, ValueError):
         return None
     return None
@@ -439,17 +473,30 @@ class World:
     say: Callable[[str], None] = lambda line: print(line, flush=True)
 
 
-def wait_until_free(
-    places: Places, state: State, force: bool, world: World, waits: Iterator[int]
-) -> tuple[str | None, bool]:
-    """None once nothing plays (or a person asked to go ahead), else what kept on playing after the
-    last of the run's ``waits``; and whether a person has asked to go ahead."""
+@dataclass
+class Leave:
+    """What a run may do: whether a person asked for it, whether it may stop what plays, and how
+    often it still waits (4 hours in all)."""
+
+    asked: bool
+    force: bool
+    waits: Iterator[int]
+
+
+def wait_until_free(places: Places, state: State, leave: Leave, world: World) -> None:
+    """Return once nothing plays (or a person asked to go ahead); ``Skipped`` when something still
+    plays after the last wait. A receiver that never says is updated then: it hangs."""
     while True:
-        busy = None if force else world.busy(places.runtime / "ui.sock")
-        if busy is None or next(waits, None) is None:
-            return busy, force
+        busy = None if leave.force else world.busy(places.runtime / "ui.sock")
+        if busy is None:
+            return
+        if next(leave.waits, None) is None:
+            if busy == UNKNOWN:
+                return
+            raise Skipped("busy", f"Something is still {busy}; trying again at the next start-up or tonight")
         state.write(phase="waiting")
-        world.say(f"Something is {busy}; looking again in {WAIT_SECONDS // 60} minutes")
+        what = "The receiver does not answer" if busy == UNKNOWN else f"Something is {busy}"
+        world.say(f"{what}; looking again in {WAIT_SECONDS // 60} minutes")
         for _ in range(WAIT_SECONDS // STEP_SECONDS):
             world.sleep(STEP_SECONDS)
             request = take_request(places)
@@ -457,7 +504,8 @@ def wait_until_free(
                 # Update now, pressed while this run waits: go ahead when the person said so,
                 # else look again now (the TV app only asks without `force` when nothing plays).
                 state.write(started_at=now_iso(world.clock))
-                force = request.get("force") is True
+                leave.force = forced(request, world.clock)
+                leave.asked = leave.asked or request.get("auto") is not True
                 break
 
 
@@ -482,70 +530,110 @@ def run(places: Places, *, now: bool = False, check: bool = False, world: World 
 def _run(places: Places, *, now: bool, check: bool, world: World) -> int:
     state = State(places.folder / "state.json", world.clock)
     request = take_request(places)
-    startup = request is not None and request.get("auto") is True
-    if startup and not timer_enabled(world.runner):
+    trigger = "manual" if now or check else "timer"
+    if request is not None and request.get("auto") is not True:
+        trigger = "request"  # one after a start-up is an automatic run, as the timer's
+    if trigger == "timer" and not timer_enabled(world.runner):
         world.say(f"Automatic updates are off ({TIMER})")
         return 0
-    trigger = "manual" if now or check else "timer"
-    if request is not None and not startup:  # one after a start-up is an automatic run, as the timer's
-        trigger = "request"
-    force = now or bool(request and request.get("force") is True)
-    state.write(phase="checking", started_at=now_iso(world.clock), install=places.kind)
+    leave = Leave(trigger != "timer", now or forced(request, world.clock), iter(range(MAX_WAITS)))
+    result: dict[str, Any]
+    code = 0
     try:
-        installed = installed_version(places, world.runner)
-        state.write(version=installed)
-        if trigger == "timer" and not auto_enabled(places):
-            world.say("Automatic updates are off (TV preferences)")
-            state.finish("skipped", trigger, reason="auto_off")
-            return 0
-        if installed is None:
-            raise UpdateError("unknown_version", "Cannot tell which version is installed")
-        latest, files = ask_github(world, patient=trigger == "timer")
-        state.write(latest=latest, checked_at=now_iso(world.clock))
-        if parse_version(latest) <= parse_version(installed):
-            world.say(f"Couchloom Cast {installed} is up to date (latest release: {latest})")
-            state.finish("up_to_date", trigger)
-            return 0
-        if check:
-            world.say(f"Couchloom Cast {latest} is out ({installed} is installed)")
-            state.write(phase="idle")
-            return 0
-        waits, path = iter(range(MAX_WAITS)), None
-        while True:
-            busy, force = wait_until_free(places, state, force, world, waits)
-            if busy is not None:
-                world.say(
-                    f"Couchloom Cast {latest} is out, but something is still {busy}; "
-                    "trying again at the next start-up or tonight"
-                )
-                state.finish("skipped", trigger, reason="busy", to=latest)
-                return 0
-            if path is not None:
-                break
-            state.write(phase="downloading")
-            path = download(places, latest, files, world.get, world.arch())
-            # Looked at again before installing: something may have started during the download.
-        state.write(phase="installing")
-        world.say(f"Installing Couchloom Cast {latest} ({installed} is installed)")
-        install(places, latest, path, world.runner)
-        state.write(phase="restarting")
-        world.runner(["systemctl", "--user", "restart", RECEIVER])
-        state.finish("updated", trigger, to=latest)  # from: the version that was installed
-        state.write(version=latest)
-        world.say(f"Couchloom Cast {latest} is installed")
-        return 0
+        state.write(phase="checking", started_at=now_iso(world.clock), install=places.kind)
+        result = _update(places, state, trigger, leave, check, world)
+    except Skipped as skipped:
+        world.say(skipped.detail)
+        result = {"outcome": "skipped", "reason": skipped.reason}
+        if skipped.reason == "busy":
+            result["to"] = state.values.get("latest")
     except UpdateError as error:
         world.say(f"Update failed: {error.detail}")
-        state.finish("failed", trigger, reason=error.reason, detail=error.detail[:300])
+        result = {"outcome": "failed", "reason": error.reason, "detail": error.detail[:300]}
         # The unit tries a network failure again in 5 minutes (Restart=on-failure), as an automatic
         # run: not when those are off. Everything else waits for the next start-up or night.
-        return 1 if error.reason == "offline" and (trigger == "manual" or auto_enabled(places)) else 0
+        if error.reason == "offline":
+            code = int(trigger == "manual" or automatic(places, world.runner))
     except (OSError, subprocess.SubprocessError) as error:  # a full disk, a flatpak that hangs
-        world.say(f"Update failed: {type(error).__name__}: {error}")
-        state.finish("failed", trigger, reason="install_failed", detail=type(error).__name__)
-        return 0
-    finally:
+        # Never the error's own text: it names files and whole command lines.
+        what = type(error).__name__
+        if isinstance(error, OSError) and error.errno is not None:
+            what += f" (errno {error.errno})"
+        world.say(f"Update failed: {what}")
+        result = {"outcome": "failed", "reason": "install_failed", "detail": what}
+    # The download goes first: on a full disk it is what leaves room to write the result.
+    shutil.rmtree(places.folder / "work", ignore_errors=True)
+    try:
+        if result:
+            state.finish(trigger=trigger, **result)
+            if result["outcome"] == "updated":  # after the result, whose "from" is the old version
+                state.write(version=result["to"])
+        else:
+            state.write(phase="idle")
+    except OSError as error:
+        # The receiver sees a run that stopped half way, and asks for another after a start-up.
+        world.say(f"The result could not be written (errno {error.errno})")
+    return code
+
+
+def _update(
+    places: Places, state: State, trigger: str, leave: Leave, check: bool, world: World
+) -> dict[str, Any]:
+    """The run itself. Returns what ``State.finish`` records; nothing for ``--check``."""
+    installed = installed_version(places, world.runner)
+    state.write(version=installed)
+    if not leave.asked and not auto_enabled(places):
+        raise Skipped("auto_off", "Automatic updates are off (TV preferences)")
+    if installed is None:
+        raise UpdateError("unknown_version", "Cannot tell which version is installed")
+    latest, files = ask_github(world, patient=trigger == "timer")
+    state.write(latest=latest, checked_at=now_iso(world.clock))
+    # There from before an install until the receiver has been restarted on it. install.sh is run
+    # again for the per-user install, so that needs the same release; the Flatpak has all it needs.
+    marker = places.folder / "installing"
+    newer = parse_version(latest) > parse_version(installed)
+    cut_off = not newer and marker.exists() and (places.kind == FLATPAK or latest == installed)
+    if not newer and not cut_off:
+        world.say(f"Couchloom Cast {installed} is up to date (latest release: {latest})")
+        return {"outcome": "up_to_date"}
+    if check:
+        world.say(
+            f"Couchloom Cast {latest} is out ({installed} is installed)"
+            if newer
+            else f"The update to Couchloom Cast {installed} was cut off; the next run finishes it"
+        )
+        return {}
+    wait_until_free(places, state, leave, world)
+    if cut_off and places.kind == FLATPAK:
+        world.say(f"Finishing the update to Couchloom Cast {installed}, which was cut off")
+        state.write(phase="installing")
+        latest = installed
+        refresh_host_files(places, world.runner)
+        world.runner(["systemctl", "--user", "daemon-reload"])
+    else:
+        state.write(phase="downloading")
+        path = download(places, latest, files, world.get, world.arch())
+        # Looked at again: something may have started during the download, and the owner may have
+        # turned automatic updates off while this run waited.
+        wait_until_free(places, state, leave, world)
+        if not leave.asked and not automatic(places, world.runner):
+            raise Skipped("auto_off", "Automatic updates were turned off meanwhile")
+        state.write(phase="installing")
+        world.say(f"Installing Couchloom Cast {latest} ({installed} is installed)")
+        with open(marker, "w") as file:
+            file.write(latest + "\n")
+            file.flush()
+            os.fsync(file.fileno())  # it is for a power cut
+        install(places, latest, path, world.runner)
         shutil.rmtree(places.folder / "work", ignore_errors=True)
+    # Something may have started during the install too. The old receiver goes on meanwhile; if it
+    # still plays after the last wait, the next run finishes this one.
+    wait_until_free(places, state, leave, world)
+    state.write(phase="restarting")
+    world.runner(["systemctl", "--user", "restart", RECEIVER])
+    marker.unlink(missing_ok=True)
+    world.say(f"Couchloom Cast {latest} is installed")
+    return {"outcome": "updated", "to": latest}
 
 
 def main(argv: list[str] | None = None, env: dict[str, str] | None = None, world: World | None = None) -> int:

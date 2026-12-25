@@ -273,7 +273,7 @@ To try at once, with **Automatic updates** on or off:
 
 ```sh
 couchloom-cast-update --now                     # does not wait for playback to end
-systemctl --user start couchloom-cast-update    # as at night: waits for playback, needs Automatic updates on
+systemctl --user start couchloom-cast-update    # as at night: waits for playback, needs Automatic updates and the timer on
 ```
 
 If nothing is tried after a start-up, check that **Automatic updates** is on and that both units are:

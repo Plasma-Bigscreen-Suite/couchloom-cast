@@ -168,6 +168,7 @@ def test_a_failed_night_is_made_good_after_the_next_start(home, monkeypatch):
             return json.dumps({"tag_name": "v0.4.0", "assets": assets}).encode()
         return files[url.rsplit("/", 1)[1]]
 
+    monkeypatch.setenv("STUB_ENABLED", "enabled")  # the host's nightly timer is on
     quiet = {"sleep": lambda seconds: None, "say": lambda line: None, "busy": lambda sock: None}
     long_ago = time.time() - 8 * 3600
     assert up.main([], world=up.World(get=no_network, clock=lambda: long_ago, **quiet)) == 1
@@ -177,7 +178,6 @@ def test_a_failed_night_is_made_good_after_the_next_start(home, monkeypatch):
     assert updates.view()["last"]["reason"] == "offline" and not updates.after_startup(True)
     clock.ahead = STARTUP_SECONDS
     assert updates.after_startup(True) and (data / "update/request").exists()
-    monkeypatch.setenv("STUB_ENABLED", "enabled")  # the host's nightly timer is on
     assert up.main([], world=up.World(get=github, **quiet)) == 0
     assert os.readlink(data / "current") == "releases/0.4.0-20270101000000"
     updates.refresh()
