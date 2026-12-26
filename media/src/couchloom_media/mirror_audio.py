@@ -26,7 +26,15 @@ after a long pause of the network is cut out once, not played late.
 show. So what a packet found is also counted with what it had to wait for the packets before it. More than
 ``HEAP`` over all that is ever wanted, for ``SOON``, is a *heap*: it is brought down to ``FAR`` by joints in
 quick succession at good places, in silence by every other packet, and after ``PATIENCE`` what is still too
-much is left out in one piece, with a fade over the cut. Ten seconds after the disturbance it is gone.
+much is left out in one piece, with a fade over the cut. Ten seconds after the disturbance it is gone. What
+piled up behind a gap of ``STALL`` and more is left out at once: there is no better place than after silence.
+
+**After a stop.** When this process gets no time for longer than the server has sound, libpulse's clock runs
+on as if there had been some, and it never goes back: until as much was really played it says that less is
+left than there is, or nothing. Taken for another output with less latency, and then for one with more, that
+made ``floor`` 0.1 s too high for good: the server seemed nearly empty while it was full, and pieces were
+said twice without end (a Pixel's session, 2026-12-26). So a gap is also seen by this process's own clock,
+and until the server's can have caught up (``CATCH``) it is not believed when it says less.
 
 What tells that the sound ran out is the *playout offset*: now + latency - what was written. It stands
 still while the sound plays, whatever the buffer does, and steps by the length of a gap. A latency and
@@ -247,6 +255,8 @@ class Level:
     LOOK = 5  # for less than ``JUMP``. The TV's server fills 5 ms with silence when a block is not whole;
     # of a gap that short the clock may show nothing, and no limit here can change that
     BLOCK = 0.025  # with less than this the server may already play silence
+    STALL = 0.1  # a gap as long as this: what piled up behind it is left out at once, but for ``KEEP``
+    CATCH = 1.0  # seconds after a gap, and its own length: until then the server's clock may be ahead
     SURE = 3  # packets in a row that say the sound moved to another output
     LIMIT = 0.0004  # the most the rate is changed: 0.7 cents
     PULL = 40.0  # seconds a deviation is corrected in, where ``LIMIT`` allows it
@@ -271,6 +281,9 @@ class Level:
         self._odd = 0
         self._least = math.inf  # what the server had, by the clock, since a latency was last understood
         self._steps: list[float] = []  # of the offset, since the server was nearly empty
+        self._same = False  # the last gap was seen by our clock: what the readings add to it is no other
+        self._ahead_until = 0.0  # the server's clock may say that more was played than was
+        self._stalled_until = 0.0  # what piled up during a long gap may still arrive
         self._moved = 0.0  # what the corrections added since the start
         # the least and the most a packet found, per second, less ``_moved`` of then
         self._lows: deque[tuple[int, float, float]] = deque()
@@ -312,6 +325,8 @@ class Level:
         if self.floor is None:
             return self._write(seconds, self._settle(offset, now), 0)
         silence = self._follow(offset, now, kept)
+        if now < self._stalled_until and waiting >= self.KEEP + seconds:
+            self._cut = max(self._cut, int((waiting - self.KEEP) / seconds))
         if held:  # there is sound, it was only not handed on: silence would make it later still
             silence = 0.0
         fill = self._offset + self._written - now - self.floor
@@ -376,10 +391,15 @@ class Level:
     def _follow(self, offset: float | None, now: float, kept: float) -> float:
         """Keep up with the playout offset. The silence to add when it says that the sound ran out."""
         assert self.floor is not None
-        self._least = min(self._least, self._offset + self._written - now - self.floor - kept)
-        if offset is None:
+        left = self._offset + self._written - now - self.floor - kept
+        self._least = min(self._least, left)
+        if left < self.BLOCK:
+            self._ahead_until = max(self._ahead_until, now + self.CATCH)
+        step = None if offset is None else offset - self._offset
+        if left < -self.JUMP:  # nothing can be left, whatever the server's clock says
+            return self._dried_up(max(step or 0.0, -left), now)
+        if step is None or (step < -self.JUMP and now < self._ahead_until):
             return 0.0
-        step = offset - self._offset
         if abs(step) <= self.JUMP:
             self._odd = 0
             if self._steps or self._least < self.BLOCK:
@@ -389,19 +409,30 @@ class Level:
                 self._least = math.inf
             return 0.0
         if step > 0 and self._least < self.BLOCK:
-            self._ran_out(step)
-            self._lows.clear()
-            self._ahead.clear()
-            self._fresh = now
-            return self.REFILL
+            return self._dried_up(step, now)
         self._odd += 1
         if self._odd == self.SURE:  # another output, with another latency
             self._odd = 0
+            if step <= self.BLOCK and now < self._ahead_until:  # no: what is left of a gap
+                self.gaps -= self._same
+                self._ran_out(step)
+                return 0.0
             self._offset = offset
             self.floor = max(self.floor + step, 0.0)
             self._steps.clear()
             self._least = math.inf
         return 0.0
+
+    def _dried_up(self, step: float, now: float) -> float:
+        self._ran_out(step)
+        self._same = True
+        self._lows.clear()
+        self._ahead.clear()
+        self._fresh = now
+        self._ahead_until = max(self._ahead_until, now + step + self.CATCH)
+        if step >= self.STALL:
+            self._stalled_until = now + self.CATCH
+        return self.REFILL
 
     def _ran_out(self, step: float) -> None:
         self._odd = 0
@@ -417,11 +448,13 @@ class Level:
         if len(self._steps) == self.LOOK:
             step = median(self._steps)
             if step > self.SLIP:
+                self.gaps -= self._same
                 self._ran_out(step)
             else:
                 self._offset += step / 2
                 self._steps.clear()
                 self._least = math.inf
+            self._same = self._same and step < -self.SLIP
 
     def _note(self, fill: float, now: float) -> None:
         second, low = int(now), fill - self._moved

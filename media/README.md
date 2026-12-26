@@ -100,6 +100,7 @@ The TV offers, answers and takes media from home addresses only (`mirror_net`).
 | That cut, a stronger onset by a quarter than any near it: piano / held chord / strings / drums / speech | 86 / 100 / 100 / 9 / 22 % (packets left out as they are) | 13 / 0 / 1 / 12 / 10 % |
 | Sound behind the picture at the window, a Pixel's recorded sound delays of 11 minutes (simulated; flash and beep on the phone before: 44 ms, −8 to 107) | 46 ms, 36 % within 40 | 25 ms ahead, all within 40; 29 behind if the phone sends `sound_ahead`; pictures wait 101 ms, 47 with it |
 | The same, sound 200 / 250 / 300 ms in the receiver, stamps that agree | 149 / 199 / 249 ms | 29 / 79 / 129 ms: pictures wait 150 ms at most |
+| The receiver stopped for 0.14 to 5 s, on a quiet / busy TV (simulated sound server whose clock runs on as libpulse's does) | 18 / 44 of 72 replays still over 0.1 s late after ten seconds, up to 0.5 s, with up to 694 forced joints | 0 / 0 of 144; within 0.1 s of before after 4 s at most, up to 6 forced joints |
 | `drift` against the flash and beep of a sender with exact time stamps | | 54 ms said, 63 ms measured; 54 and 76 from a sender that stamps sound when a packet is complete |
 
 Below about 2 Mbit/s the picture still stutters. After a dip the phone's own congestion control sets the
