@@ -265,6 +265,45 @@ def test_a_second_without_time_is_made_good_within_ten(name, cut, calm):
     assert played.level.heaped is False
 
 
+@pytest.mark.parametrize("busy", [False, True])
+@pytest.mark.parametrize("stop", [0.5, 1.0, 2.0, 3.0])
+def test_after_a_stop_the_sound_is_soon_as_early_as_before(stop, busy):
+    """The receiver stood still for 1 and 2 s: 0.1 to 0.5 s later for the whole minute after, and 89 and 254
+    forced joints (Pixel, 2026-12-26). libpulse's clock had run on, and the server seemed nearly empty."""
+    rng = random.Random(5)
+    freezes = [(at + rng.random(), rng.uniform(0.02, 0.09)) for at in range(20, 70)] if busy else []
+    load = {
+        "block": 256,
+        "device": 0.04,
+        "noise": 0.002,
+        "sound": programme("speech"),
+        "held": [(at, at + seconds) for at, seconds in freezes],
+        "slow": [(20, 70, 0.008)] if busy else [],
+    }
+    usual, played = (Played(slowdown(70), stopped=s, **load) for s in ([], [(30.0, 30.0 + stop)]))
+    after = 30 + int(stop) + 1
+    late = [played.mean(at, at + 1) - usual.mean(at, at + 1) for at in range(after, 69)]
+    assert max(late[5:]) < 0.1 and max(late) < 0.2
+    forced = [at for (at, _), joint in zip(played.splices, played.joints, strict=True) if joint.forced]
+    assert sum(at > 30 for at in forced) <= 4
+    assert played.level.floor == pytest.approx(0.04, abs=0.005)  # it is the same output
+    assert 1 <= played.level.gaps <= len(played.gaps) + 1
+    assert played.level.silent == pytest.approx(sum(length for _, length in played.gaps), abs=0.015)
+
+
+def test_a_stop_hardly_longer_than_the_buffer_is_a_gap_and_not_another_output():
+    for stop in (0.14, 0.144, 0.148, 0.155, 0.17):
+        played = Played(slowdown(45), block=256, device=0.04, noise=0.002, stopped=[(30.0, 30.0 + stop)])
+        assert len(played.gaps) >= played.level.gaps and played.level.floor == pytest.approx(0.04, abs=0.005)
+        assert played.level.silent <= sum(length for _, length in played.gaps) + 0.01
+
+
+def test_what_piled_up_during_a_stop_is_left_out_in_one_piece():
+    played = Played(slowdown(60), block=256, device=0.04, sound=programme("drums"), stopped=[(30.0, 32.0)])
+    assert played.skipped > 70  # what the player has no room for
+    assert len({place for _, place in played.cuts}) == 1 and played.cuts[-1][0] < 32.2
+
+
 def test_silence_is_where_sound_is_left_out_first():
     pcm = programme("held chord")[: 2 * RATE * FRAME_BYTES] + bytes(6 * RATE * FRAME_BYTES)
     played = Played(slowdown(60), slow=[(26.0, 27.0, 0.0325)], block=256, sound=pcm)
