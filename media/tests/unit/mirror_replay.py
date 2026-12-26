@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import random
 from itertools import accumulate
 from pathlib import Path
@@ -11,7 +12,7 @@ from typing import NamedTuple
 
 import pytest
 
-from couchloom_media.mirror_audio import FRAME_BYTES, RATE, Level, stretch
+from couchloom_media.mirror_audio import FRAME_BYTES, MAX_WAITING, RATE, Level, stretch
 from couchloom_media.mirror_splice import Splicer, quiet
 
 DATA = Path(__file__).parents[1] / "data"
@@ -52,6 +53,7 @@ class Played:
         block=1024,
         noise=0.0,
         takes=TAKES,
+        stopped=(),
     ):
         """``held``: when the player's thread did not run. ``device``: the output's own latency, and
         ``moved`` (when, new latency) another one's. ``ppm``: how much faster the TV's clock is.
@@ -61,13 +63,16 @@ class Played:
         ``slow``: (start, stop, seconds) while each packet takes the player so long, on a TV without time.
         ``block``: samples the sound server takes at a time, or plays silence for. ``noise``: what the
         latency it says swings by. ``takes``: seconds it takes before a write has to wait.
+        ``stopped``: (start, stop) while the whole process stood still, as SIGSTOP does it. What came
+        meanwhile is there at once, of which the player keeps the newest. libpulse's clock ran on without
+        the server, and never goes back: until as much was really played it says that less is left, or none.
         ``sound``: what is played, over and over; without it a joint is good wherever one is wanted."""
         self.level = level = Level()
         self.gaps: list[tuple[float, float]] = []  # when, how long
         self.silence: list[float] = []  # what the player itself put in, after the start
         self.changes: list[int] = []
         self.levels: list[tuple[float, float]] = []  # when, and what a packet that comes then waits for
-        self.left_out = 0
+        self.left_out = self.skipped = 0
         self.cuts: list[tuple[float, int]] = []  # packets left out: when, and where in what was played
         self.splices: list[tuple[float, int]] = []
         self.joints: list[Joint] = []
@@ -77,6 +82,11 @@ class Played:
         splicer = Splicer() if sound else AnyPlace()
         kept_from = source = 0
         stale = dict(stale)
+        arrivals = [next((stop for start, stop in stopped if start <= at < stop), at) for at in arrivals]
+        held = [*held, *stopped]
+        total = heard = read = 0.0  # seconds: written, and played when the latency was last read
+        said = -math.inf  # and what libpulse says was played
+        ahead = False
         now, end, pull, began, held, waiting = 0.0, None, 0.0, 0.0, list(held), 0
         for n, arrival in enumerate(arrivals):
             wait = max(now - arrival, 0.0)  # for the packets before it
@@ -84,8 +94,12 @@ class Played:
             for start, stop in held:
                 if start <= now < stop:
                     now = stop
+                    ahead = (start, stop) in stopped
             while waiting < len(arrivals) and arrivals[waiting] <= now:
                 waiting += 1
+            if stopped and waiting - n > MAX_WAITING:
+                self.skipped += 1
+                continue
             if moved and now >= moved[0]:
                 device = moved[1]
             while end is not None and pull <= now:  # a block of sound, or of silence when it is not whole
@@ -96,7 +110,11 @@ class Played:
                         self.gaps.append((pull, self.block))
                     end += self.block
                 pull += self.block
-            latency = device + max((end or now) - max(now, began), 0.0) + swings.uniform(-noise, noise)
+            latency = device + max((end or now) - max(now, began), 0.0)
+            if ahead:
+                said, ahead = heard + now - read, False
+            heard, read = total - latency, now
+            latency = max(total - max(heard, said) + swings.uniform(-noise, noise), 0.0)
             if n in stale:
                 now, latency = now + stale[n], None
             kept = len(splicer.kept) // FRAME_BYTES
@@ -137,6 +155,7 @@ class Played:
             if end is None:
                 end = pull = began = now + wakes
             end += len(out) / FRAME_BYTES / RATE / (1 + ppm / 1e6)
+            total += len(out) / FRAME_BYTES / RATE
             self.changes.append(change)
             self.levels.append((now, end + len(splicer.kept) / FRAME_BYTES / RATE - now + wait))
             if end - began > takes:  # the write blocks while the server is full

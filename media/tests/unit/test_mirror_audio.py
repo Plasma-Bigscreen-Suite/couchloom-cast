@@ -92,6 +92,19 @@ def test_a_pause_of_the_network_is_not_played_late():
     assert played.mean(31) < 0.1  # and back to normal ten seconds later
 
 
+def test_more_than_half_a_second_too_much_is_left_out_at_once():
+    arrivals = [at if n < 1500 else at - 0.6 if n > 1530 else 30.0 for n, at in enumerate(steady(60))]
+    played = Played(arrivals)
+    assert played.gaps == [] and played.level.gaps == 0 and played.left_out > 20
+    assert max(at for at, _ in played.cuts) < 32.5 and played.mean(33) < 0.15
+
+
+def test_another_output_right_after_a_gap_is_known_as_one():
+    arrivals = [at + (0.2 if 1500 <= n < 1510 else 0) for n, at in enumerate(steady(60))]
+    played = Played(sorted(arrivals), moved=(30.7, 0.08))
+    assert played.level.floor == pytest.approx(0.08, abs=0.01) and played.level.gaps == 1
+
+
 def test_a_network_that_gets_worse_gets_more():
     arrivals = [at + (0.13 if at > 30 and n % 100 == 0 else 0) for n, at in enumerate(steady(120))]
     played = Played(sorted(arrivals))
