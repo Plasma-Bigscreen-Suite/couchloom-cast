@@ -25,7 +25,7 @@ from functools import partial
 from typing import Any
 from urllib.parse import urlsplit
 
-from aiohttp import WSMsgType, web
+from aiohttp import WSCloseCode, WSMsgType, web
 from couchloom_protocol import schemas
 from couchloom_protocol.constants import CSRF_HEADER, SESSION_COOKIE
 from couchloom_protocol.schemas import SchemaError
@@ -415,7 +415,10 @@ class Gateway:
                 except (ValueError, SchemaError) as error:
                     sub.push({"type": "error", **ApiError("invalid_request", str(error)[:200]).body()})
         finally:
-            self.receiver.unsubscribe(sub)
+            lost = None
+            if ws.close_code == WSCloseCode.ABNORMAL_CLOSURE:  # no goodbye, or no answer to our heartbeat
+                lost = type(ws.exception()).__name__ if ws.exception() else "no goodbye"
+            self.receiver.unsubscribe(sub, lost)
             with contextlib.suppress(Exception):
                 await asyncio.wait_for(sender, 2.0)
             sender.cancel()
