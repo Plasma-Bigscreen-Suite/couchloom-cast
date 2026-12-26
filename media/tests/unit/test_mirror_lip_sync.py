@@ -12,7 +12,7 @@ from itertools import pairwise
 from statistics import median
 
 import pytest
-from mirror_replay import DATA
+from mirror_replay import DATA, Played, slowdown
 
 from couchloom_media.mirror_audio import LipSync
 from couchloom_media.mirror_video import LatestFrame, PictureQueue
@@ -133,6 +133,29 @@ def test_pictures_that_waited_for_a_sound_that_ended_catch_up():
     ]
     assert waits[0] > 0.05 and max(b - a for a, b in pairwise(waits)) < 0.001
     assert waits[60:] == pytest.approx([0.0] * 30)
+
+
+@pytest.mark.parametrize("stop", [0.5, 1.0, 2.0, 3.0])
+def test_after_a_stop_pictures_wait_for_the_sound_that_is_really_there(stop):
+    """libpulse then says for as long as the stop was that less sound is left than there is, or none."""
+    played = Played(slowdown(50), block=256, device=0.04, noise=0.002, stopped=[(30.0, 30.0 + stop)])
+
+    def holds(which: str) -> list[float]:
+        sync = LipSync()
+        sync.video.report(1000 << 32, 0)
+        sync.audio.report(1000 << 32, 0)
+        held = []
+        for heard in played.heard:
+            at = heard.packet / 50
+            sync.picture_ready(round(at * 90000), at + 0.03)  # the network's part, always the same here
+            sync.sound_heard(heard.packet * 960, getattr(heard, which))
+            if at > 30:
+                held.append(sync.hold)
+        return held
+
+    really, said, told = holds("really"), holds("said"), holds("told")
+    assert max(abs(a - b) for a, b in zip(really, said, strict=True)) > 0.05  # what it was before
+    assert max(abs(a - b) for a, b in zip(really, told, strict=True)) < 0.015
 
 
 # -- the queue ---------------------------------------------------------------------------------------

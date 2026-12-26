@@ -27,6 +27,15 @@ class Joint(NamedTuple):
     forced: bool
 
 
+class Heard(NamedTuple):
+    """A packet written: its number, and the time its first sample plays: really, by libpulse, as told on."""
+
+    packet: int
+    really: float
+    said: float
+    told: float
+
+
 class AnyPlace(Splicer):
     """A sound that matches itself everywhere."""
 
@@ -79,6 +88,7 @@ class Played:
         self.cuts: list[tuple[float, int]] = []  # packets left out: when, and where in what was played
         self.splices: list[tuple[float, int]] = []
         self.joints: list[Joint] = []
+        self.heard: list[Heard] = []
         self.written = bytearray()
         self.block = block / RATE
         swings = random.Random(7)
@@ -164,6 +174,12 @@ class Played:
             self.levels.append((now, end + len(splicer.kept) / FRAME_BYTES / RATE - now + wait))
             if end - began > takes:  # the write blocks while the server is full
                 now = max(now, end - takes)
+            left = device + max(end - max(now, began), 0.0)
+            says = max(total - max(total - left, said), 0.0)
+            kept = len(splicer.kept) / FRAME_BYTES / RATE
+            after = now + kept - len(whole) / FRAME_BYTES / RATE
+            told = level.believed(says, now, kept)
+            self.heard.append(Heard(n, after + left, after + says, after + told))
             for start, stop, seconds in slow:
                 if start <= now < stop:
                     now += seconds

@@ -34,7 +34,8 @@ on as if there had been some, and it never goes back: until as much was really p
 left than there is, or nothing. Taken for another output with less latency, and then for one with more, that
 made ``floor`` 0.1 s too high for good: the server seemed nearly empty while it was full, and pieces were
 said twice without end (a Pixel's session, 2026-12-26). So a gap is also seen by this process's own clock,
-and until the server's can have caught up (``CATCH``) it is not believed when it says less.
+and until the server's can have caught up (``CATCH``) it is not believed when it says less. Nor is it for
+``LipSync`` (``Level.believed``): pictures would be shown too early for as long.
 
 What tells that the sound ran out is the *playout offset*: now + latency - what was written. It stands
 still while the sound plays, whatever the buffer does, and steps by the length of a gap. A latency and
@@ -340,6 +341,12 @@ class Level:
             return None
         self._splices()
         return self._write(seconds, silence, self._correction(waiting, seconds))
+
+    def believed(self, latency: float, now: float, kept: float = 0.0) -> float:
+        """The latency read ``now``, after a packet was written; or what it must be, while the server's clock
+        may be ahead and says less. ``kept`` as in ``plan``."""
+        left = self._offset + self._written - now - kept
+        return left if now < self._ahead_until and latency < left - self.JUMP else latency
 
     @property
     def heaped(self) -> bool:
@@ -677,8 +684,9 @@ class AudioPlayer:
                     output.write(sound)
                 latency, now = self._latency(output)
                 if latency is not None:
-                    self.queued = latency
-                    after = (len(splicer.kept) - len(pcm)) / FRAME_BYTES / RATE
+                    kept = len(splicer.kept) / FRAME_BYTES / RATE
+                    self.queued = latency = level.believed(latency, now, kept)
+                    after = kept - len(pcm) / FRAME_BYTES / RATE
                     self._heard(timestamp, now + latency + after)
             except AudioError as error:
                 LOG.info("Mirrored sound stopped: %s", error)
