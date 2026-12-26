@@ -34,6 +34,7 @@ The **rendered** and **emulator** columns belong to the TV, web and Android suit
 | Music without its screen: said, and shown again without a second play | `test_routing` | | | | |
 | Music Assistant connected from a terminal (`couchloom-cast-connect`) | `test_routing` | | | | a real token |
 | A phone's screen: one window, turned, measured, ended; sound asked for on a TV without an output | `test_streams_mirror` (aiortc sender, stand-in window) | | | | a real phone, Wi-Fi and TV: `docs/DEVICE-TESTS.md` |
+| The phone's control connection breaks off while its picture comes: the mirror goes on and the next one takes it over; closed by the phone: it ends | `test_streams_mirror` (aiortc sender) | | | | a real phone on Wi-Fi |
 | Photos: one asset, a nine-item album from photo four, zero Immich writes on the wire | `test_photos` | | | | a real Immich server |
 | Transfer cancelled at 42% leaves no file | `test_photos` | | | | |
 | Direct mp4 and HLS go to the direct player (mpv stand-in) | `test_streams_mirror` | | | | real mpv output on the TV screen |
