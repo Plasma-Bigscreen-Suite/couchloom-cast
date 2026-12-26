@@ -60,6 +60,7 @@ is expected. That measures the phone, not what the TV showed: V01-V13 are still 
 | V11 | sender | Mirror for 30 minutes | no growing delay, memory or heat problem; note the doctor's and the TV's figures at the start and end | manual, needs hardware |
 | V12 | | Turn the phone's Wi-Fi off while mirroring | after 3 s the log says the phone is silent; after 10 the mirror ends and the app from before is back | manual, needs hardware |
 | V13 | | End the renderer (`kill` the mirror's own mpv process) | another window opens by itself; killed again within a minute, the mirror ends and the phone says why; never a black screen that stays | manual, needs hardware |
+| V14 | | While mirroring, reset only the phone's TCP connection to the TV (for example with a firewall rule), let it back after 5 s; then again for 20 s | the short break: the picture never stops and the log says `control connection broke off`, then `is back`; the long one: the mirror ends after 15 s | manual, needs hardware |
 
 ## Mirroring: sound
 
