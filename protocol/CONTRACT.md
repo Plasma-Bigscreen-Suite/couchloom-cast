@@ -168,7 +168,7 @@ line for the person at the TV.
 - `POST /api/v1/remote` `{"key":"up"|"down"|"left"|"right"|"ok"|"back"|"home"}` (permission `remote`; closed list). `POST /api/v1/remote/text` `{"text"}` only while the receiver reports a focused, authorized text field. `POST /api/v1/remote/power` `{"on":bool}` (permission `wake` for on).
 - Photos: `POST /api/v1/photos/control` `{"action":"next"|"previous"|"goto"|"play"|"pause"|"options","index"?,"options"?}`. `GET /api/v1/immich/albums`, `GET /api/v1/immich/albums/{id}` (permission `private_albums`), thumbnails only through `/api/v1/art/`.
 - Transfers: `POST /api/v1/transfers` `{"name","size","mime"}` → `{"transfer_id","chunk"}`; `PUT /api/v1/transfers/{id}?offset=n` (raw bytes, bounded); `DELETE /api/v1/transfers/{id}`. Size cap and free-space check on the receiver; files are removed on cancel, expiry, session end and at start-up after a crash.
-- Mirror: `POST /api/v1/mirror` `{"command_id","audio"?:bool,"profile"?:string}` → `{"mirror_id","ice":[],"audio"?:bool}` (section 10, Mirroring with sound) then signalling messages `{"type":"mirror_signal","mirror_id","sdp"|"candidate"}` on the events socket (authenticated, same session). `DELETE /api/v1/mirror/{id}`. `GET /api/v1/mirror/{id}/stats` (the sender only).
+- Mirror: `POST /api/v1/mirror` `{"command_id","audio"?:bool,"profile"?:string,"sound_ahead"?:number}` → `{"mirror_id","ice":[],"audio"?:bool}` (section 10, Mirroring with sound) then signalling messages `{"type":"mirror_signal","mirror_id","sdp"|"candidate"}` on the events socket (authenticated, same session). `DELETE /api/v1/mirror/{id}`. `GET /api/v1/mirror/{id}/stats` (the sender only).
 - History (opt-in on T16): `GET /api/v1/history`, `DELETE /api/v1/history/{id}`, `DELETE /api/v1/history`, `PUT /api/v1/session/private` `{"private":bool}`. History rows hold Media `ref`s only.
 - Devices: `GET /api/v1/players?type=…`, `PUT /api/v1/players/default` `{"type","player"}` (only with `remember_player` consent and the permission to configure).
 
@@ -279,7 +279,15 @@ fixture in `fixtures/responses/` (`{"_comment","_schema","value"}`; `value` vali
   The `mirror` block's `width` and `height` are the picture on the screen now; `audio` is `off` (not
   asked for, or nothing heard yet), `playing`, or `unavailable` (asked for, but the offer had no
   sound after all, or the TV has no output now; it keeps trying). Silence is sound: a phone that
-  mutes itself sends silence and the state stays `playing`. `GET /api/v1/mirror/{mirror_id}/stats`
+  mutes itself sends silence and the state stays `playing`.
+  **Lip sync** (added 2026-12-25). With sound, the TV holds each picture until the sound with the same
+  time by the phone's stamps is about to be heard, for 0.15 s at most; without sound it holds none. Many
+  phones do not stamp both alike. A phone that knows by how much says so with `sound_ahead` in `POST
+  /api/v1/mirror`: the seconds (−0.5 to 0.5) by which the stamps on its sound are earlier than those on
+  the picture of the same moment, both as sent. It must come from a measurement of that model, or from
+  the time stamps of its recorder; a phone that does not know leaves it out, and the TV takes 0. **Only**
+  a receiver whose `capabilities.mirror` has `sound_ahead: true` takes the key; others refuse it.
+  `GET /api/v1/mirror/{mirror_id}/stats`
   for the sender, and `mirror.stats {mirror_id}` on the UI socket, answer [`mirror_stats`]; `404`
   also from a receiver without them. A value that was not measured is `null`. `longest_stall` is the
   longest time a picture that had started to arrive was waited for, so a still screen is not a
@@ -288,9 +296,13 @@ fixture in `fixtures/responses/` (`{"_comment","_schema","value"}`; `value` vali
   (negative: ahead): when it left the TV's sound output against when the TV's window took the picture, each
   since the phone's own time stamp on it. Not in it: the panel, the speaker, and what the phone did before
   it stamped them; a sender that stamps a packet of sound when it is complete, as libwebrtc may, makes it
-  read one packet (20 ms) too low. Receivers since 2026-12-23 also say, all optional: `audio.latency`, the time from a sound
+  read one packet (20 ms) too low. `sound_ahead` is taken off it, so from a phone that does not send it,
+  it is wrong by what that would be (a Pixel 10 without it: about 54 ms too high). Optional `video.hold`:
+  `delay`, what pictures lately waited for their sound, and `queued`, how many wait now; they are not part
+  of `pending`. Receivers since 2026-12-23 also say, all optional: `audio.latency`, the time from a sound
   packet's arrival at the TV to its leaving the sound output; `audio.output_latency`, the sound server's
-  own part of it; `audio.ran_out`, how often the sound had a gap because nothing was left to play;
+  own part of it; `audio.ran_out`, how often the sound had a gap because nothing was left to play (a lower
+  bound: the sound server's clock may not show a gap of one of its blocks, 5 ms);
   `audio.left_out`, how many packets (20 ms each) were skipped because they came too late; and
   `audio.splices`, how often 10 to 30 ms of sound were left out (`removed`) or said twice (`repeated`) to
   follow the network, at places where that does not stand out. `forced` counts those of the repeated that
@@ -304,7 +316,7 @@ fixture in `fixtures/responses/` (`{"_comment","_schema","value"}`; `value` vali
   An AirPlay session (`kind: "airplay"`) has none of `audio`, `stalled` and `window`, its size is null and
   its `mirror.stats` answers `unavailable`: UxPlay draws the picture and says nothing about it.
   Fixtures `responses/mirror-started.json`, `mirror-stats.json`, `mirror-stats-connecting.json`,
-  `requests/mirror-start.json`, `requests/mirror-start-sound.json`.
+  `requests/mirror-start.json`, `requests/mirror-start-sound.json`, `mirror-start-sound-ahead.json`.
 - **History for phones.** Device snapshots never carry `history`; phones read
   `GET /api/v1/history` (only their own rows; the `history` permission is required). The `history`
   event `{"changed":true}` goes to the TV only. Fixture `snapshot-device.json` is a phone's view.

@@ -760,6 +760,7 @@ async def test_mirrored_sound_is_agreed_and_followed(rx):
         "audio": True,
         "video_codecs": ["VP8", "H264"],
         "stats": True,
+        "sound_ahead": True,
     }
     body = {"command_id": uuid.uuid4().hex, "audio": True, "profile": "one of tomorrow's"}
     started = await rx.mirror_start(alex, body)
@@ -783,6 +784,10 @@ async def test_mirrored_sound_is_agreed_and_followed(rx):
     # A phone of today's release sends the command alone; a TV without sound says so at once.
     old = await rx.mirror_start(alex, {"command_id": uuid.uuid4().hex})
     assert old["audio"] is False and mirror.asked[-1] == (False, None)
+    assert mirror.told == {}  # a mirror that does not know it is not given it
+    await rx.mirror_stop(alex)
+    await rx.mirror_start(alex, body | {"command_id": uuid.uuid4().hex, "sound_ahead": 0.054})
+    assert mirror.told == {"sound_ahead": 0.054}
     await rx.mirror_stop(alex)
     mirror.sound = False
     silent = await rx.mirror_start(alex, body | {"command_id": uuid.uuid4().hex})

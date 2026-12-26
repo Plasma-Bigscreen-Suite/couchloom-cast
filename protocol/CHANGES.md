@@ -3,6 +3,16 @@
 Additive changes to `CONTRACT.md` and `ports.py`, newest first. One line each: date, who, what, why.
 Read this before relying on anything not in the base contract.
 
+### 2026-12-25: pictures wait for their sound (`fix/mirror-lip-sync`)
+
+Additive; the protocol stays 1. CONTRACT section 10, "Lip sync".
+
+- `POST /mirror` accepts `sound_ahead` (seconds, −0.5 to 0.5; absent: 0), and `capabilities.mirror` gains `sound_ahead: true`: send the key only then. Why: a phone's stamps on sound and picture need not agree (a Pixel 10: about 54 ms, measured with a flash and a beep), only the phone's side can know, and a constant in the TV would be wrong for every other model. Fixture `requests/mirror-start-sound-ahead.json`.
+- `mirror_stats.video` gains optional `hold {delay, queued}`: what pictures wait for their sound, and how many wait now.
+- `mirror_stats.audio.drift` is less `sound_ahead` when the phone sent it. Unchanged otherwise.
+- `mirror_stats.audio.ran_out` keeps its meaning and is now described as a lower bound: a gap of one block of the sound server (5 ms) may not be seen.
+- `ports.py`: `MirrorReceiver.start` may be given `sound_ahead`, only when the phone sent it.
+
 ### 2026-12-25: an unfinished update is tried again after a start-up
 
 - 2026-12-25 receiver, packaging, tv: **updates tried again after a start-up** (CONTRACT section 12): `update/request` gains optional `auto` (nobody pressed: the receiver asks after its start or the TV's waking because the last run did not finish); a run no updater stands behind is shown as `interrupted` a minute after a start-up. No new result, reason or trigger, so an older receiver still reads `state.json`. Why: systemd's timer catches up on a missed night, not on a run that failed.

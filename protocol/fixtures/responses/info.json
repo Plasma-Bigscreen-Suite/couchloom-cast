@@ -31,7 +31,8 @@
      "VP8",
      "H264"
     ],
-    "stats": true
+    "stats": true,
+    "sound_ahead": true
    },
    "command_progress": true,
    "player_availability": true

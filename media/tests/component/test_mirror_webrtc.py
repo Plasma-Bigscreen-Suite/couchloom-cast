@@ -601,15 +601,45 @@ async def test_the_phones_sound_is_played_in_step(need, caplog):
     assert stats["audio"]["ran_out"] == 0 and stats["audio"]["left_out"] >= 0
     assert stats["audio"]["splices"] == {"removed": 0, "repeated": 0, "forced": 0}
     assert output.played > 960
-    assert 0 < receiver.sessions["m1"].sync.hold < 1 / 30
-    await asyncio.sleep(0.6)
+    await asyncio.sleep(1)
+    hold = (await receiver.stats("m1"))["video"]["hold"]
+    assert 0 < hold["delay"] <= 0.16 and 1 <= hold["queued"] <= 6  # pictures wait for it
+    assert receiver.sessions["m1"].sync.ahead == 0
     assert "sound wanted, profile movie" in caplog.text and "Mirror m1: sound playing" in caplog.text
-    assert "ms behind the picture" in caplog.text and "ms in the receiver, ran out 0 time(s)" in caplog.text
+    assert "ms behind the picture, pictures held " in caplog.text
+    assert "ms in the receiver, ran out 0 time(s)" in caplog.text
     assert "0 packet(s) left out, spliced 0 time(s)" in caplog.text
     assert not privacy_findings(caplog.text)
     await phone.close()
     await receiver.stop("m1")
     assert output.closed.is_set()
+
+
+async def test_without_sound_no_picture_goes_through_the_queue(need, monkeypatch):
+    need(aiortc_available(), "aiortc is not installed")
+    from aiortc import VideoStreamTrack
+
+    def never(*_args) -> None:
+        raise AssertionError("a picture waited")
+
+    monkeypatch.setattr("couchloom_media.mirror.PictureQueue.put", never)
+    monkeypatch.setattr("couchloom_media.mirror.PictureQueue.run", never)
+    receiver = WebRTCMirrorReceiver(Windows(), output=FakeOutput, connect_timeout=20)
+    phone, *_ = await connect_phone(receiver, "m1", VideoStreamTrack(), need)
+    await until_state(receiver, lambda: receiver.state("m1").state == "live")
+    await asyncio.sleep(0.3)
+    assert receiver.state("m1").state == "live"
+    assert (await receiver.stats("m1"))["video"]["hold"] == {"delay": 0.0, "queued": 0}
+    await phone.close()
+    await receiver.stop("m1")
+
+
+async def test_what_the_phone_says_of_its_stamps_is_used(need):
+    need(aiortc_available(), "aiortc is not installed")
+    receiver = WebRTCMirrorReceiver(Windows(), output=FakeOutput, connect_timeout=20)
+    assert (await receiver.start("m1", lambda _m: asyncio.sleep(0), audio=True, sound_ahead=0.054)).ok
+    assert receiver.sessions["m1"].sync.ahead == 0.054
+    await receiver.stop("m1")
 
 
 async def test_an_end_that_is_canceled_by_a_shutdown_still_releases_everything(need):
@@ -713,7 +743,12 @@ async def test_mirroring_goes_on_without_sound(need):
 async def test_what_this_tv_can_do(need):
     need(aiortc_available(), "aiortc is not installed")
     silent = WebRTCMirrorReceiver(Windows())
-    assert silent.capabilities() == {"audio": False, "video_codecs": ["VP8", "H264"], "stats": True}
+    assert silent.capabilities() == {
+        "audio": False,
+        "video_codecs": ["VP8", "H264"],
+        "stats": True,
+        "sound_ahead": True,
+    }
     there = True
     receiver = WebRTCMirrorReceiver(Windows(), output=FakeOutput, sound=lambda: there)
     assert receiver.capabilities()["audio"] is True
