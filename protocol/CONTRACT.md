@@ -267,6 +267,15 @@ fixture in `fixtures/responses/` (`{"_comment","_schema","value"}`; `value` vali
   support or a video player on the TV, `POST /api/v1/mirror` answers `503 unavailable` with a plain
   message. A `problem` can also end a mirror that was live: `internal` when the TV's window failed
   twice.
+- **A mirror and its phone's events socket.** The sender keeps an events socket open while it mirrors:
+  closing the last one ends the mirror at once, like `DELETE /api/v1/mirror/{id}` (which needs no
+  socket). Since 2026-12-26 a socket that breaks off, without a WebSocket close, does not while the
+  picture still comes: picture and sound have a connection of their own. The mirror then goes on for 15
+  seconds, and a new events socket of the same paired device takes it over. There is nothing to send;
+  its snapshot has the `mirror` block with the same `mirror_id`. The mirror ends when the device stays
+  away, or once nothing has come from it for 3 seconds (`stalled`) in that time, also if it is back. A
+  mirror without a picture yet, and an older receiver, do not wait. A phone whose new snapshot has no
+  `mirror` block with its `mirror_id` is no longer mirrored and should say so.
 - **Mirroring with sound, and its numbers** (added 2026-12-23). `/info`'s `capabilities.mirror`
   `{audio, video_codecs[], stats}` says what this TV can do; `null`, or no `capabilities`, means an
   older receiver or a TV that cannot mirror. **Only then** may a phone send `audio` and `profile` in
