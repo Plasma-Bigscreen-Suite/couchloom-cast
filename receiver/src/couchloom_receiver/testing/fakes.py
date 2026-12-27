@@ -598,7 +598,7 @@ class FakeMirrorReceiver:
         self.asked: list[tuple[bool, str | None]] = []  # (audio, profile) of every start
 
     def capabilities(self) -> dict[str, Any]:
-        return {"audio": self.sound, "video_codecs": ["VP8", "H264"], "stats": True}
+        return {"audio": self.sound, "video_codecs": ["VP8", "H264"], "stats": True, "sound_ahead": True}
 
     async def stats(self, mirror_id: str) -> dict[str, Any] | None:
         if mirror_id not in self.senders:
@@ -646,8 +646,10 @@ class FakeMirrorReceiver:
         *,
         audio: bool = False,
         profile: str | None = None,
+        **told: Any,
     ) -> ControlResult:
         self.asked.append((audio, profile))
+        self.told = told
         if self.fail_next:
             self.fail_next = False
             return ControlResult(False, Problem("unsupported", "Mirroring could not start"))

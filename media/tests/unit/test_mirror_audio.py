@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import random
 from array import array
-from itertools import accumulate
+from itertools import accumulate, product
 from statistics import fmean
 
 import pytest
@@ -22,6 +22,7 @@ from couchloom_media.mirror_audio import (
     pulse_reachable,
     stretch,
 )
+from couchloom_media.mirror_video import PictureQueue
 
 
 def test_stretching_keeps_the_ends_and_the_channels_apart():
@@ -144,6 +145,20 @@ def test_a_gap_of_one_block_is_counted(noise):
     assert {0, 1, 2} <= blocks and max(blocks) > 5
 
 
+def test_what_a_clock_that_is_known_to_a_block_shows_of_a_gap():
+    """A Pixel's session: 5 ms of silence were not counted, 11 ms were (2026-12-25). Two blocks always are,
+    one may be missed, and the silence is said too short by a block for each gap at most."""
+    counted = {0: [], 1: [], 2: []}
+    for late, part in product(range(30, 70, 2), (-1, -0.5, 0, 0.5, 1)):  # ms; of a block
+        arrivals = accumulate((n / 50 + (late / 1000 if n == 1000 else 0) for n in range(1100)), max)
+        played = Played(list(arrivals), block=256, noise=0.001, astray=part * 256 / RATE)
+        silent = sum(length for _, length in played.gaps)
+        counted[min(round(silent * RATE / 256), 2)].append(played.level.gaps)
+        assert played.level.silent == pytest.approx(silent, abs=played.block + 0.002)
+    assert set(counted[0]) == {0} and set(counted[2]) == {1}
+    assert set(counted[1]) == {0, 1}  # what is missed is the clock's: not a limit to tune
+
+
 @pytest.mark.parametrize("noise", [0.003, 0.007])
 def test_a_latency_that_swings_is_not_a_gap(noise):
     played = Played(slowdown(300), noise=noise, block=256)
@@ -248,13 +263,15 @@ def test_pictures_wait_for_the_sound_but_not_for_long():
     lip.sound_heard(1, 1.0)
     assert lip.lag is None and lip.offset is None and lip.hold == 0
     lip = sync(0.05, 0.09)
-    assert lip.offset == pytest.approx(0.04) and lip.hold == 0  # close enough
+    assert lip.lag == pytest.approx(0.04) and lip.hold == pytest.approx(0.005)
+    lip = sync(0.05, 0.08)
+    assert lip.offset == pytest.approx(0.03) and lip.hold == 0  # close enough
     lip = sync(0.05, 0.13)
-    assert lip.lag == pytest.approx(0.06) and lip.hold == pytest.approx(0.02)
-    assert lip.offset == pytest.approx(lip.TOLERANCE + lip.DISPLAY)
+    assert lip.lag == pytest.approx(0.08) and lip.hold == pytest.approx(0.045)
+    assert lip.offset == pytest.approx(lip.BEHIND)
     lip = sync(0.05, 0.60)
-    assert lip.hold == pytest.approx(0.03)  # a slow Bluetooth speaker: the picture does not lag for it
-    assert lip.offset == pytest.approx(0.52)
+    assert lip.hold == lip.MAX_HOLD  # a slow Bluetooth speaker: the picture does not lag for it
+    assert lip.offset == pytest.approx(0.40)
     assert sync(0.3, 0.1).offset == pytest.approx(-0.2)
     lip.sound_ended()
     assert lip.hold == 0 and lip.offset is None
@@ -265,7 +282,7 @@ def test_the_offset_is_measured_where_the_window_took_the_picture():
     lip = sync(0.05, 0.13)
     for n in range(200):
         lip.picture_shown(90000 * n, n + 0.12)  # the window was slow
-    assert lip.hold == pytest.approx(0.02) and lip.offset == pytest.approx(0.01, abs=0.001)
+    assert lip.hold == pytest.approx(0.045) and lip.offset == pytest.approx(0.01, abs=0.001)
 
 
 def test_the_time_in_the_receiver_is_followed_within_a_second():
@@ -295,12 +312,13 @@ def test_how_long_sound_is_in_the_receiver():
     assert delay.seconds is None
 
 
-@pytest.mark.parametrize(("fps", "longest"), [(60, 0.015), (30, 0.03), (15, 0.06)])
-def test_holding_a_picture_never_drops_the_next(fps, longest):
-    lip = sync(0.05, 0.60)
-    for n in range(1, 100):
-        lip.picture_ready(90000 * n // fps, 0.05 + n / fps)
-    assert lip.hold == pytest.approx(longest, rel=0.01)
+@pytest.mark.parametrize("fps", [60, 30, 15])
+def test_no_more_pictures_wait_than_the_queue_holds(fps):
+    lip, due = sync(0.05, 0.60), []
+    for n in range(1, 10 * fps):
+        due.append(lip.picture_ready(90000 * n // fps, 0.05 + n / fps) - 0.05 - n / fps)
+    assert due[-1] == pytest.approx(lip.MAX_HOLD) and due == pytest.approx(sorted(due))
+    assert lip.MAX_HOLD * fps < PictureQueue.LONGEST
 
 
 def test_a_still_screen_does_not_move_the_sound():
@@ -311,18 +329,18 @@ def test_a_still_screen_does_not_move_the_sound():
         for packet in range(50):
             at = second + packet / 50
             lip.sound_heard(int(at * 48000), at + 0.13)
-        assert lip.lag - lip.hold == pytest.approx(0.04, abs=0.001)
+        assert lip.lag - lip.hold == pytest.approx(lip.BEHIND, abs=0.001)
     for n in range(30):
-        lip.picture_ready(90000 * 60 + 3000 * n, 60 + n / 30 + 0.05)
-        assert lip.hold < 1 / 30
+        at = 60 + n / 30 + 0.05
+        assert lip.picture_ready(90000 * 60 + 3000 * n, at) - at == pytest.approx(0.045, abs=0.001)
 
 
 def test_measured_delays_are_smoothed_and_follow_a_jump():
     lip = sync(0.05, 0.13)
     lip.sound_heard(0, 0.25)
-    assert lip.lag == pytest.approx(0.072)
+    assert lip.lag == pytest.approx(0.092)
     lip.sound_heard(0, 5.0)  # the phone's clock was set: start again
-    assert lip.lag == pytest.approx(5 - 0.05 - lip.DISPLAY)
+    assert lip.lag == pytest.approx(5 - 0.05)
 
 
 def test_whether_there_is_a_sound_server(tmp_path, monkeypatch):

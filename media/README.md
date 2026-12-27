@@ -66,11 +66,12 @@ option on the television: `webrtcbin`, `nicesrc`, `dtlsdec` and `srtpdec` are no
 **The window** is one mpv per session, opened at the first picture: black, full screen, the whole
 picture centred with its shape kept, no text, no keys, no cursor, and the TV does not dim or lock while
 it is there. Each picture carries its own size, so turning the phone changes the picture inside the same
-window. At most one decoded picture waits; a newer one replaces it. A window that dies or takes nothing
-for 8 seconds is replaced once a minute at most; then the session ends and the phone is told. A phone
-that vanishes is `stalled` after 3 seconds without a single packet and its session ends after 10. Its
-Wayland app id is `io.github.plasmabigscreensuite.CouchloomCast.mirror`, its title "Couchloom Cast
-screen mirroring".
+window. At most one decoded picture waits for the window; a newer one replaces it. With sound, pictures first
+wait until theirs is about to be heard, 0.15 s at most (`PictureQueue`, `LipSync`); without, none does.
+A window that dies or takes nothing for 8 seconds is replaced once a minute at most; then the session
+ends and the phone is told. A phone that vanishes is `stalled` after 3 seconds without a single packet
+and its session ends after 10. Its Wayland app id is
+`io.github.plasmabigscreensuite.CouchloomCast.mirror`, its title "Couchloom Cast screen mirroring".
 
 **Network.** UDP both ways on one port per home address of the TV, no STUN or TURN. The port is any the
 system picks (`/proc/sys/net/ipv4/ip_local_port_range`), or one of a range for a firewall between
@@ -97,6 +98,8 @@ The TV offers, answers and takes media from home addresses only (`mirror_net`).
 | The same by at least a quarter (without a joint: 0 to 3 %) | 37 / 26 / 2 / 0 / 0 % | 1 / 0 / 0 / 0 / 0 % |
 | A TV without time for a second, on a phone's timing (simulated output that takes 0.135 s as PipeWire does; speech / piano / held chord) | 0.36 / 0.32 / 0.31 s later than before; 0.08 / 0.10 / 0.25 s still there after two minutes | 0.28 s later; within 0.1 s of before after 5 / 9 / 9 s: speech by joints, the others by one cut of 0.28 s with a fade |
 | That cut, a stronger onset by a quarter than any near it: piano / held chord / strings / drums / speech | 86 / 100 / 100 / 9 / 22 % (packets left out as they are) | 13 / 0 / 1 / 12 / 10 % |
+| Sound behind the picture at the window, a Pixel's recorded sound delays of 11 minutes (simulated; flash and beep on the phone before: 44 ms, −8 to 107) | 46 ms, 36 % within 40 | 25 ms ahead, all within 40; 29 behind if the phone sends `sound_ahead`; pictures wait 101 ms, 47 with it |
+| The same, sound 200 / 250 / 300 ms in the receiver, stamps that agree | 149 / 199 / 249 ms | 29 / 79 / 129 ms: pictures wait 150 ms at most |
 | The receiver stopped for 0.14 to 5 s, on a quiet / busy TV (simulated sound server whose clock runs on as libpulse's does) | 18 / 44 of 72 replays still over 0.1 s late after ten seconds, up to 0.5 s, with up to 694 forced joints | 0 / 0 of 144; within 0.1 s of before after 4 s at most, up to 6 forced joints |
 | `drift` against the flash and beep of a sender with exact time stamps | | 54 ms said, 63 ms measured; 54 and 76 from a sender that stamps sound when a packet is complete |
 
