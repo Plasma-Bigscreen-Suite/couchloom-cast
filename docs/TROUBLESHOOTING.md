@@ -92,6 +92,10 @@ the picture, 105 ms in the receiver, ran out 0 time(s), 0 packet(s) left out, sp
 - The TV shows the newest picture and skips older ones, so a pause is followed by the present, never by a
   replay.
 - A phone that vanishes (Wi-Fi off, out of battery) is noticed after 3 seconds and its mirror ends after 10.
+- `the phone's control connection broke off (…)`: the connection for commands and events was lost, in the
+  brackets how. While the picture still comes the mirror goes on, and the phone has 15 seconds to connect
+  again (`control connection is back`).
+- `the phone disconnected (closed); stopping`: the app closed that connection itself, which ends the mirror.
 - In releases before the one that brought sound (their log says `first frame`, not `first picture`) the picture
   stood still for seconds, moved, and stood still again even on a good network. That was the TV: update it.
 

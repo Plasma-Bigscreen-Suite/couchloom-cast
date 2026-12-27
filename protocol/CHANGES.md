@@ -3,6 +3,12 @@
 Additive changes to `CONTRACT.md` and `ports.py`, newest first. One line each: date, who, what, why.
 Read this before relying on anything not in the base contract.
 
+### 2026-12-26: a mirror outlives a broken events socket (`fix/mirror-control-drop-grace`)
+
+No new message or field; the protocol stays 1. CONTRACT section 10.
+
+- 2026-12-26 receiver: a live mirror whose sender's last events socket broke off (no WebSocket close) goes on for up to 15 s while its picture still comes, and the same device's next socket takes it over; before, it ended at once. A socket the phone closes ends the mirror at once, as before. Why: a lost control connection ended mirrors whose picture and sound were fine. Requested of the phone app: when a new snapshot has no `mirror` block with its `mirror_id`, end the session then instead of waiting for the media link to time out.
+
 ### 2026-12-25: an unfinished update is tried again after a start-up
 
 - 2026-12-25 receiver, packaging, tv: **updates tried again after a start-up** (CONTRACT section 12): `update/request` gains optional `auto` (nobody pressed: the receiver asks after its start or the TV's waking because the last run did not finish); a run no updater stands behind is shown as `interrupted` a minute after a start-up. No new result, reason or trigger, so an older receiver still reads `state.json`. Why: systemd's timer catches up on a missed night, not on a run that failed.

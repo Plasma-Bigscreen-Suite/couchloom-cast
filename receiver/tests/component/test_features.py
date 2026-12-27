@@ -10,9 +10,10 @@ from couchloom_protocol import schemas
 from couchloom_protocol.fixtures import fixture_names, load_fixture
 from couchloom_protocol.ports import PhotoItem
 
+from couchloom_receiver.core import MIRROR_GRACE
 from couchloom_receiver.util import ApiError
 
-from ..conftest import COAST, ORIGIN, YT, cast, fakes_of, guest, make_receiver, pair, settle, trust
+from ..conftest import COAST, ORIGIN, YT, FakeClock, cast, fakes_of, guest, make_receiver, pair, settle, trust
 
 # -- guests -------------------------------------------------------------------------------------------
 
@@ -497,6 +498,133 @@ async def test_mirror_stops_when_sender_disconnects_and_permissions(rx):
     rx.registry.mirror_receiver = None
     with pytest.raises(ApiError):
         await rx.mirror_start(alex, {"command_id": uuid.uuid4().hex})
+
+
+@pytest.fixture
+async def tv(rx):
+    """A receiver whose time stands still between a test's steps."""
+    rx.clock = FakeClock(rx.clock.time())
+    return rx
+
+
+LOST = "ConnectionResetError"  # how a control connection broke off
+
+
+async def live_mirror(tv, phone):
+    """``phone`` mirrors, its picture on the TV, over one control connection: (that, the mirror's id)."""
+    sub, _ = tv.subscribe(phone, "ws")
+    mirror_id = (await tv.mirror_start(phone, {"command_id": uuid.uuid4().hex}))["mirror_id"]
+    await fakes_of(tv).mirror.go_live(mirror_id)
+    return sub, mirror_id
+
+
+async def test_a_mirror_outlives_a_short_drop_of_the_phones_control_connection(tv, caplog):
+    """Picture and sound have a connection of their own: they go on while the phone connects again."""
+    caplog.set_level("INFO")
+    alex, _ = await pair(tv)
+    sub, mirror_id = await live_mirror(tv, alex)
+    tv.unsubscribe(sub, LOST)
+    tv.clock.advance(MIRROR_GRACE - 1)
+    tv.sweep()
+    await settle(tv)
+    assert tv.mirror["mirror_id"] == mirror_id and fakes_of(tv).mirror.stopped == []
+    assert f"Mirroring {mirror_id}: the phone's control connection broke off ({LOST})" in caplog.text
+    again, snapshot = tv.subscribe(alex, "ws")
+    assert snapshot["mirror"]["mirror_id"] == mirror_id and snapshot["mirror"]["state"] == "live"
+    assert f"Mirroring {mirror_id}: the phone's control connection is back" in caplog.text
+    tv.clock.advance(MIRROR_GRACE * 10)
+    tv.sweep()
+    await settle(tv)
+    assert tv.mirror["mirror_id"] == mirror_id
+    # The new connection is the mirror's now: signals reach it, and it is waited for in its turn.
+    await tv.mirror_signal(
+        alex, {"type": "mirror_signal", "mirror_id": mirror_id, "sdp": {"type": "offer", "sdp": "v=0"}}
+    )
+    sent = [again.queue.get_nowait() for _ in range(again.queue.qsize())]
+    assert any(m.get("type") == "mirror_signal" for m in sent)
+    tv.unsubscribe(again, LOST)
+    await settle(tv)
+    assert tv.mirror["mirror_id"] == mirror_id
+    assert await tv.mirror_stop(alex, mirror_id) == {"ok": True}  # asked for: at once, also without it
+    assert tv.mirror is None and fakes_of(tv).mirror.stopped == [mirror_id]
+
+
+async def test_a_mirror_whose_phone_stays_away_ends(tv):
+    alex, _ = await pair(tv)
+    maya, _ = await pair(tv, "Maya’s iPhone")
+    sub, mirror_id = await live_mirror(tv, alex)
+    tv.unsubscribe(sub, LOST)
+    tv.subscribe(maya, "ws")  # another phone is not the one that is waited for
+    tv.clock.advance(MIRROR_GRACE)
+    tv.sweep()
+    await settle(tv)
+    assert tv.mirror is None and fakes_of(tv).mirror.stopped == [mirror_id]
+    # Nothing of that wait is left for the next mirror.
+    _sub, second = await live_mirror(tv, alex)
+    tv.clock.advance(MIRROR_GRACE)
+    tv.sweep()
+    await settle(tv)
+    assert tv.mirror["mirror_id"] == second
+
+
+@pytest.mark.parametrize("back", [False, True])
+async def test_a_phone_that_went_silent_as_well_is_not_waited_for(tv, back):
+    """The app is gone, or was started anew: nobody sends that picture any more."""
+    alex, _ = await pair(tv)
+    sub, mirror_id = await live_mirror(tv, alex)
+    tv.unsubscribe(sub, LOST)
+    if back:
+        tv.subscribe(alex, "ws")
+    fakes_of(tv).mirror.publish(mirror_id, "live", 1080, 2400, stalled=True)
+    await settle(tv)
+    tv.sweep()
+    await settle(tv)
+    assert tv.mirror is None and fakes_of(tv).mirror.stopped == [mirror_id]
+
+
+async def test_a_mirror_that_is_silent_already_ends_with_its_control_connection(tv):
+    alex, _ = await pair(tv)
+    sub, mirror_id = await live_mirror(tv, alex)
+    fakes_of(tv).mirror.publish(mirror_id, "live", 1080, 2400, stalled=True)
+    await settle(tv)
+    tv.unsubscribe(sub, LOST)
+    await settle(tv)
+    assert tv.mirror is None
+
+
+async def test_an_old_connection_that_closes_late_ends_nothing(tv):
+    """After a change of network the TV may notice the end of the old connection much later."""
+    alex, _ = await pair(tv)
+    old, _ = tv.subscribe(alex, "ws")
+    _sub, mirror_id = await live_mirror(tv, alex)
+    tv.unsubscribe(old, LOST)
+    tv.clock.advance(MIRROR_GRACE * 2)
+    tv.sweep()
+    await settle(tv)
+    assert tv.mirror["mirror_id"] == mirror_id
+
+
+async def test_a_phone_that_was_shut_out_is_not_waited_for(tv):
+    alex, _ = await pair(tv)
+    sub, _mirror_id = await live_mirror(tv, alex)
+    tv.revoke(alex.id)
+    tv.unsubscribe(sub, LOST)
+    await settle(tv)
+    assert tv.mirror is None
+    maya, _ = await pair(tv, "Maya’s iPhone")
+    sub, _mirror_id = await live_mirror(tv, maya)
+    sub.close("shutdown")  # the TV closed it: what was let in the old way does not stay
+    tv.unsubscribe(sub, LOST)
+    await settle(tv)
+    assert tv.mirror is None
+
+
+async def test_a_phone_that_closes_its_control_connection_has_left(tv):
+    alex, _ = await pair(tv)
+    sub, mirror_id = await live_mirror(tv, alex)
+    tv.unsubscribe(sub)
+    await settle(tv)
+    assert tv.mirror is None and fakes_of(tv).mirror.stopped == [mirror_id]
 
 
 # -- remote and room --------------------------------------------------------------------------------
