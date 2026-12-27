@@ -76,3 +76,40 @@ async def test_a_transfer_canceled_at_42_percent_leaves_no_file(world):
     assert files() - before  # the partial upload is on disk
     await phone.delete(f"/transfers/{transfer}")
     assert {p for p in files() - before if p.stat().st_size >= len(chunk)} == set()
+
+
+async def test_a_shared_photo_stays_on_the_tv_until_the_phone_stops_it(world):
+    phone = await connected(world)
+    body = b"\x89PNG\r\n\x1a\n" + bytes(64)
+    created = await phone.post("/transfers", {"name": "summer.png", "size": len(body), "mime": "image/png"})
+    transfer = created["transfer_id"]
+    assert await phone.request("PUT", f"/transfers/{transfer}?offset=0", data=body)
+
+    async def ready():
+        found = (await phone.get("/state"))["transfers"]
+        return any(t["transfer_id"] == transfer and t["state"] == "ready" for t in found)
+
+    await world.until(ready)
+    preview = await phone.post("/resolve", {"input": {"kind": "transfer", "transfer_id": transfer}})
+    command = {
+        "command_id": str(uuid.uuid4()),
+        "tv_id": world.tv_id,
+        "preview_id": preview["preview_id"],
+        "candidate": 0,
+        "action": "play_now",
+    }
+    await phone.post("/commands", command)
+
+    async def shown():
+        now = (await phone.get("/state"))["now_playing"]
+        return now if now and now["status"] == "playing" else None
+
+    now = await world.until(shown, within=15)
+    assert now["capabilities"] == ["stop"] and now["duration"] is None and not now["media"].get("live")
+    stop = {"command_id": str(uuid.uuid4()), "action": "stop", "item_id": now["item_id"]}
+    await phone.post("/control", stop)
+
+    async def gone():
+        return (await phone.get("/state"))["now_playing"] is None
+
+    await world.until(gone)

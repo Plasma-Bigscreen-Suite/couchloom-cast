@@ -12,6 +12,7 @@ from typing import Any
 from couchloom_media.immich import ImmichError, ImmichPhotoSource
 from couchloom_media.mpv import DirectPlayer, MpvError
 from couchloom_media.slideshow import Options, PhotoSession, SessionError
+from couchloom_media.sniff import IMAGE_EXTENSIONS
 from couchloom_protocol.ports import (
     ControlResult,
     OpenRequest,
@@ -243,7 +244,7 @@ class DirectAdapter(AdapterBase):
         )
 
     async def _open(self, request: OpenRequest) -> OpenResult:
-        media = request.media
+        media, image = request.media, False
         if not self.player.process.binary:
             return fail("player_missing", "mpv is not installed on this TV")
         if media.type == "stream":
@@ -264,6 +265,7 @@ class DirectAdapter(AdapterBase):
             if path is None or not await asyncio.to_thread(self._in_transfer_root, Path(path)):
                 return fail("expired", "The temporary copy of this file is gone")
             location, network = str(path), False
+            image = Path(path).suffix in IMAGE_EXTENSIONS  # the transfer store named it by its contents
         else:
             return fail("unsupported", "The video player plays streams and files", "choose_player")
         key = _key(f"{request.command_id}:{location}")
@@ -275,6 +277,7 @@ class DirectAdapter(AdapterBase):
                 title=media.title,
                 live=media.live,
                 network=network,
+                image=image,
             )
         except (MpvError, OSError, TimeoutError) as exc:
             return fail("player_unreachable", f"The video player could not start ({type(exc).__name__})")

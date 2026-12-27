@@ -181,6 +181,19 @@ async def test_direct_plays_a_checked_stream_through_the_proxy(tmp_path):
     assert seen == [state]
 
 
+@pytest.mark.parametrize(
+    ("name", "image"),
+    [("a.jpg", True), ("a.png", True), ("a.gif", True), ("a.webp", True), ("a.heic", True), ("a.avif", True),
+     ("a.mp4", False), ("a.mp3", False), ("a.bin", False)],
+)  # fmt: skip
+async def test_direct_shows_a_photo_as_a_picture(tmp_path, name, image):
+    adapter, root, _proxies = direct(tmp_path)
+    (root / name).write_bytes(b"\x00")
+    file = Media("file", {"transfer_id": "t1"})
+    assert (await adapter.open(OpenRequest("c1", file, local_path=root / name))).ok
+    assert adapter.player.loads[0][1]["image"] is image
+
+
 async def test_direct_plays_a_managed_transfer_only(tmp_path):
     adapter, root, proxies = direct(tmp_path)
     copy = root / "into-the-blue.mp4"
