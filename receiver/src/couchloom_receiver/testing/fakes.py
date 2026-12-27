@@ -75,6 +75,7 @@ class FakePlayer:
     ready_only: bool = False  # Stremio: shows details, playback needs a person
     accept_only: bool = False  # accepts an open and says nothing about playback
     shown: str | None = None
+    tells_of_stop: bool = False  # the direct player: says "ended" before it has answered a stop
     makes_sound: bool = False  # the receiver's own player (``OwnSound``)
     show_next: bool = False  # Couchside: the music plays first, then its screen is opened
     show_problem: Problem | None = None
@@ -197,7 +198,11 @@ class FakePlayer:
         elif action == "seek_by" and isinstance(value, int | float):
             self.emit(position=max(0.0, (self.current.position or 0.0) + float(value)))
         elif action == "stop":
+            ended = PlaybackState(status="ended", item_key=self.current.item_key, position_at=_now())
             self.current = None
+            if self.tells_of_stop:
+                for listener in list(self.listeners):
+                    listener(self.id, ended)
         elif action in ("volume_set", "volume_up", "volume_down", "mute", "unmute"):
             level = self.volume.level or 0.0
             if action == "volume_set" and isinstance(value, int | float):

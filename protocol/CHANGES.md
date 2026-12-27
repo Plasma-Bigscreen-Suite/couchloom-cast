@@ -3,6 +3,12 @@
 Additive changes to `CONTRACT.md` and `ports.py`, newest first. One line each: date, who, what, why.
 Read this before relying on anything not in the base contract.
 
+### 2026-12-27: Skip and Stop with the direct player (`fix/skip-to-paused-cast`)
+
+No new message or field; the protocol stays 1. The receiver now does what CONTRACT sections 6 and 15 say.
+
+- 2026-12-27 receiver: `queue.skip` from a video, song or photo in the direct player starts the next item also when that is a cast it interrupted; before, nothing started and the queue was `stopped`. `stop` there leaves the queue `stopped`; before, a normally queued item started. The ended command's `detail.code` is `skipped` or `stopped`; before, there was none. Why: this player says "ended" before it answers the stop, which was taken for the item's own end.
+
 ### 2026-12-27: a shared photo stays on the TV (`fix/photo-cast-shown`)
 
 No new message or field; the protocol stays 1. CONTRACT section 5.
