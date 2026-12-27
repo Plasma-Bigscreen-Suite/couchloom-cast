@@ -101,7 +101,9 @@ and expire, and the browser opens the page itself (added 2026-12-23).
 Statuses (distinct, never merged): `queued`, `awaiting_approval`, `opening`, `ready`, `playing`,
 `paused`, `ended`, `declined`, `expired`, `canceled`, `failed`. `ready` means the adapter
 observed the app showing the item (for example Stremio details) without confirmed playback;
-`playing` needs an observed player state for the same item. A status carries
+`playing` needs an observed player state for the same item. A photo sent as a file is `playing` while it
+is on the TV, with `capabilities` `["stop"]` and no `position` or `duration`; it stays until it is
+stopped, skipped or replaced, so what is queued behind it waits. A status carries
 `"detail": {"code","message","player"?}` when there is something to say.
 
 Routing and progress (added 2026-12-23, `info.capabilities.player_availability` and `.command_progress`):

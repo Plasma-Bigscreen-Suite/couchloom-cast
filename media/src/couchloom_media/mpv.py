@@ -19,6 +19,9 @@ filtering proxy is set through IPC (``http-proxy``) so FFmpeg sends the first UR
 playlist/segment/key and every redirect hop through ``FilteringProxy``. Local transfers are
 played from the managed transfer directory only.
 
+The window is full screen, and closes when an item has played to its end. A picture stays until it is
+stopped or replaced (mpv would end it after 5 seconds).
+
 The player belongs to the receiver: once it plays, the sender can disconnect.
 """
 
@@ -45,6 +48,8 @@ ARGS = (
     "--idle=yes",
     "--keep-open=yes",
     "--force-window=no",
+    "--fs",
+    "--image-display-duration=inf",
     "--terminal=no",
     "--msg-level=all=error",
     "--ytdl=no",
@@ -274,10 +279,12 @@ class DirectPlayer:
         self.loaded_path: str | None = None
         self.title: str | None = None
         self.live_hint = False
+        self.image = False
         self.status = "ended"
         self.problem: Problem | None = None
         self.listeners: list[Callable[[PlaybackState | None], None]] = []
         self._opened: asyncio.Task | None = None
+        self._closing: asyncio.Task | None = None
         process.on_event = self._event
         process.on_exit = self._exit
 
@@ -292,6 +299,8 @@ class DirectPlayer:
             self.props[event.get("name")] = event.get("data")
             if self.item_key and self.props.get("path") == self.loaded_path:
                 if self.props.get("eof-reached"):
+                    if self.status != "ended":
+                        self._closing = asyncio.create_task(self._close_window(self.item_key))
                     self.status = "ended"
                 elif self.status in ("playing", "paused") and self.props.get("time-pos") is not None:
                     self.status = "paused" if self.props.get("pause") else "playing"
@@ -308,6 +317,12 @@ class DirectPlayer:
         else:
             return
         self._emit()
+
+    async def _close_window(self, item_key: str) -> None:
+        """mpv keeps the last picture of an ended item up, over everything else on the TV."""
+        if self.item_key == item_key:  # else the next item has the window
+            with contextlib.suppress(MpvError, OSError, TimeoutError):
+                await self.process.command("stop")
 
     async def _file_opened(self) -> None:
         """Ask for what an item is announced with, then announce it."""
@@ -339,6 +354,7 @@ class DirectPlayer:
         title: str | None = None,
         live: bool = False,
         network: bool = True,
+        image: bool = False,
     ) -> None:
         await self.process.start()
         proxy = self.proxy_url() if (network and self.proxy_url) else ""
@@ -347,10 +363,13 @@ class DirectPlayer:
             "set_property", "start", "none" if start is None or live else f"{float(start):.3f}"
         )
         await self.process.command("set_property", "force-media-title", title or "")
+        # An animated picture goes on moving for as long as it is shown.
+        await self.process.command("set_property", "loop-file", "inf" if image else "no")
         await self.process.command("set_property", "pause", False)
         if self._opened is not None:
             self._opened.cancel()  # it asks about the item before
         self.item_key, self.loaded_path, self.title, self.live_hint = item_key, location, title, live
+        self.image = image
         self.status, self.problem = "opening", None
         for name in ("eof-reached", "time-pos", "duration", "seekable"):
             self.props.pop(name, None)
@@ -372,6 +391,8 @@ class DirectPlayer:
             bool(p.get("mute")) if p.get("mute") is not None else None,
         )
         position = p.get("time-pos") if isinstance(p.get("time-pos"), (int, float)) else None
+        if self.image:  # shown, not played: it has no time, and nothing to pause
+            duration, position, live, caps = None, None, False, ["stop"]
         return PlaybackState(
             status=self.status,
             item_key=self.item_key,

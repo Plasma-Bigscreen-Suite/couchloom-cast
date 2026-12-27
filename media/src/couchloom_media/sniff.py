@@ -167,3 +167,4 @@ FILE_EXTENSIONS = {
     "image:heic": ".heic",
     "image:avif": ".avif",
 }
+IMAGE_EXTENSIONS = tuple(FILE_EXTENSIONS[f"image:{kind}"] for kind in IMAGE_KINDS)

@@ -37,6 +37,7 @@ The **rendered** and **emulator** columns belong to the TV, web and Android suit
 | The phone's control connection breaks off while its picture comes: the mirror goes on and the next one takes it over; closed by the phone: it ends | `test_streams_mirror` (aiortc sender) | | | | a real phone on Wi-Fi |
 | Photos: one asset, a nine-item album from photo four, zero Immich writes on the wire | `test_photos` | | | | a real Immich server |
 | Transfer cancelled at 42% leaves no file | `test_photos` | | | | |
+| A shared photo stays `playing` with stop only, and the phone stops it | `test_photos` (stand-in mpv) | | | | the picture full screen on the TV |
 | Direct mp4 and HLS go to the direct player (mpv stand-in) | `test_streams_mirror` | | | | real mpv output on the TV screen |
 | Honest problems: sign-in page, gone file, local and rebinding addresses, DRM; current show survives; invalid URL | `test_streams_mirror` | | | | |
 | AirPlay availability is honest (UxPlay unavailable) | `test_streams_mirror` | | | | |

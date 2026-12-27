@@ -3,6 +3,13 @@
 Additive changes to `CONTRACT.md` and `ports.py`, newest first. One line each: date, who, what, why.
 Read this before relying on anything not in the base contract.
 
+### 2026-12-27: a shared photo stays on the TV (`fix/photo-cast-shown`)
+
+No new message or field; the protocol stays 1. CONTRACT section 5.
+
+- 2026-12-27 media, adapters: a **photo sent as a file** stays `playing` until it is stopped, skipped or replaced, with `capabilities` `["stop"]`, `position` and `duration` null and `live` false; before, it was `ended` after 5 seconds while the TV still showed it, and could not be stopped. Queued items wait behind it. A client that offers only what `capabilities` lists needs no change.
+- 2026-12-27 media: the direct player is full screen, and its window closes when an item has played to its end; before, the last picture stayed up.
+
 ### 2026-12-26: a mirror outlives a broken events socket (`fix/mirror-control-drop-grace`)
 
 No new message or field; the protocol stays 1. CONTRACT section 10.
