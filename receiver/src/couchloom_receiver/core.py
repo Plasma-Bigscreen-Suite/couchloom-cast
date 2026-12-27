@@ -112,6 +112,8 @@ ART_PREFIX = "/api/v1/art/"
 MAX_SOCKET_ART = 2_500_000  # bytes; base64 keeps one answer well under a client's 4 MiB line
 SURFACE_GUARD_TIMEOUT = 3.0  # the coordinator answers within about 1.5 s
 FOCUS_TIMEOUT = 15.0  # giving the focus back waits for the window manager
+SKIPPED = {"code": "skipped", "message": "Skipped"}  # how an item ends when a person ends it
+STOPPED = {"code": "stopped", "message": "Stopped"}
 RECONCILE_DELAYS = (0.0, 0.25, 0.5, 1.0, 2.0, 4.0)  # seconds between asking a player what it shows
 SUBSTITUTE_NOTE = "Found on a different service than the link; check it is the right one."
 CONFIRM_NOTE = "confirm"  # a marker, never shown: a person confirms this match (CHANGES 2026-12-23)
@@ -246,6 +248,8 @@ class Receiver:
         self.room: dict[str, Any] = {"connected": False, "tv_power": "unknown", "active_source": False}
         self.connection_states: dict[str, str] = {}
         self.controls_seen: OrderedDict[str, tuple[str, dict[str, Any]]] = OrderedDict()
+        # item_id -> how it ends, while its player is being asked to stop (``_ending``)
+        self.endings: dict[str, tuple[dict[str, Any], str | None]] = {}
         self.uncertain: dict[str, dict[str, Any]] = {}
         self.showing: set[str] = set()  # command ids whose app screen is being opened now
         self._resolve_log = [0.0, 0]  # the minute being counted, lines written in it
@@ -2448,6 +2452,10 @@ class Receiver:
             self.paused_reason = None
         if state.status in ("ended", "failed"):
             self._apply_state(current, state)
+            asked = self.endings.get(current["item_id"])
+            if asked is not None:  # its player says so before it answers the stop
+                self._finish_current("ended", asked[0], paused_reason=asked[1])
+                return
             self._finish_current(state.status, current.get("detail") if state.status == "failed" else None)
             return
         if state.status == "opening" and current.get("unconfirmed"):
@@ -2476,6 +2484,16 @@ class Receiver:
         self.emit_queue(changed=False)
         self._kick(after_cast=True)
         self._sound_settled()
+
+    @contextlib.contextmanager
+    def _ending(self, item: dict[str, Any], detail: dict[str, Any], paused_reason: str | None = None):
+        """A person ends ``item``. Whether its player announces the end before or after it answers, the
+        item ends as that person asked, and the queue goes on or waits accordingly."""
+        self.endings[item["item_id"]] = (detail, paused_reason)
+        try:
+            yield
+        finally:
+            self.endings.pop(item["item_id"], None)
 
     def _stays_paused(self, ended: dict[str, Any]) -> bool:
         """What ``ended`` interrupted is next, and the TV's setting keeps it paused until a person
@@ -2612,9 +2630,10 @@ class Receiver:
         if current is not None:
             player = self._player(current)
             if player is not None:
-                await self._quiet(player.control("stop", None, current.get("item_key")))
+                with self._ending(current, SKIPPED):
+                    await self._quiet(player.control("stop", None, current.get("item_key")))
             if self.now is current:
-                self._finish_current("ended", {"code": "skipped", "message": "Skipped"})
+                self._finish_current("ended", SKIPPED)
         else:
             self.paused_reason = None
             for item in [q for q in self.queue if q["status"] == "queued"][:1]:
@@ -2693,14 +2712,16 @@ class Receiver:
         player = self._player(current)
         if player is None:
             raise ApiError("unavailable", "The player is gone")
+        ending = self._ending(current, STOPPED, "stopped") if action == "stop" else contextlib.nullcontext()
         try:
-            result = await asyncio.wait_for(
-                player.control(action, value, current.get("item_key")), CALL_TIMEOUT
-            )
+            with ending:
+                result = await asyncio.wait_for(
+                    player.control(action, value, current.get("item_key")), CALL_TIMEOUT
+                )
         except TimeoutError as error:
             raise ApiError("unavailable", "The app did not answer") from error
         if result.ok and action == "stop" and self.now is current:
-            self._finish_current("ended", {"code": "stopped", "message": "Stopped"}, paused_reason="stopped")
+            self._finish_current("ended", STOPPED, paused_reason="stopped")
         return self._control_done(body, fingerprint, result)
 
     def _control_done(self, body: dict[str, Any], fingerprint: str, result: Any) -> dict[str, Any]:
