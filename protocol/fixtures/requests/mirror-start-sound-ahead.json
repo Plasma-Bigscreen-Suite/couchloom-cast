@@ -1,0 +1,10 @@
+{
+ "_comment": "The same from a phone that knows how its stamps differ, to a receiver whose capabilities.mirror has sound_ahead: true (others refuse the key). Seconds the sound's stamps are earlier than the picture's of the same moment.",
+ "_schema": "mirror_start",
+ "value": {
+  "command_id": "0123456789abcdef",
+  "audio": true,
+  "profile": "balanced",
+  "sound_ahead": 0.054
+ }
+}

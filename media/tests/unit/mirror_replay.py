@@ -27,6 +27,15 @@ class Joint(NamedTuple):
     forced: bool
 
 
+class Heard(NamedTuple):
+    """A packet written: its number, and the time its first sample plays: really, by libpulse, as told on."""
+
+    packet: int
+    really: float
+    said: float
+    told: float
+
+
 class AnyPlace(Splicer):
     """A sound that matches itself everywhere."""
 
@@ -53,6 +62,7 @@ class Played:
         block=1024,
         noise=0.0,
         takes=TAKES,
+        astray=0.0,
         stopped=(),
     ):
         """``held``: when the player's thread did not run. ``device``: the output's own latency, and
@@ -63,6 +73,8 @@ class Played:
         ``slow``: (start, stop, seconds) while each packet takes the player so long, on a TV without time.
         ``block``: samples the sound server takes at a time, or plays silence for. ``noise``: what the
         latency it says swings by. ``takes``: seconds it takes before a write has to wait.
+        ``astray``: what the latency is short by after a gap. libpulse's clock stops in one and starts
+        again from a place that is only known to a block.
         ``stopped``: (start, stop) while the whole process stood still, as SIGSTOP does it. What came
         meanwhile is there at once, of which the player keeps the newest. libpulse's clock ran on without
         the server, and never goes back: until as much was really played it says that less is left, or none.
@@ -76,6 +88,7 @@ class Played:
         self.cuts: list[tuple[float, int]] = []  # packets left out: when, and where in what was played
         self.splices: list[tuple[float, int]] = []
         self.joints: list[Joint] = []
+        self.heard: list[Heard] = []
         self.written = bytearray()
         self.block = block / RATE
         swings = random.Random(7)
@@ -115,6 +128,7 @@ class Played:
                 said, ahead = heard + now - read, False
             heard, read = total - latency, now
             latency = max(total - max(heard, said) + swings.uniform(-noise, noise), 0.0)
+            latency -= astray if self.gaps else 0.0
             if n in stale:
                 now, latency = now + stale[n], None
             kept = len(splicer.kept) // FRAME_BYTES
@@ -160,6 +174,12 @@ class Played:
             self.levels.append((now, end + len(splicer.kept) / FRAME_BYTES / RATE - now + wait))
             if end - began > takes:  # the write blocks while the server is full
                 now = max(now, end - takes)
+            left = device + max(end - max(now, began), 0.0)
+            says = max(total - max(total - left, said), 0.0)
+            kept = len(splicer.kept) / FRAME_BYTES / RATE
+            after = now + kept - len(whole) / FRAME_BYTES / RATE
+            told = level.believed(says, now, kept)
+            self.heard.append(Heard(n, after + left, after + says, after + told))
             for start, stop, seconds in slow:
                 if start <= now < stop:
                     now += seconds
