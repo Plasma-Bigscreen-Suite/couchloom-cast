@@ -7,6 +7,8 @@ Also the mirroring window: the pictures it writes are shown by the real mpv, eac
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import json
 import random
 import re
 import shutil
@@ -300,6 +302,63 @@ async def test_the_phone_turns_and_a_landscape_picture_fills_the_screen(tmp_path
         assert all(abs(a - b) <= 5 for a, b in zip(now[-1], wanted, strict=True)), (size, now[-1])
     assert window.proc.poll() is None  # the same mpv, which was never opened again
     await window.close()
+
+
+def film_on_a_phone(width: int, height: int):
+    """A 16:9 film in full screen on a longer phone: lit, with the phone's black at its left and right."""
+    frame = picture(width, height, 16)
+    luma = frame.planes[0]
+    film = height * 16 // 9
+    side = (width - film) // 2
+    row = (bytes([16]) * side + bytes([200]) * film).ljust(luma.line_size, bytes([16]))
+    luma.update(row * height)
+    return frame
+
+
+@pytest.mark.parametrize("size", [(1280, 570), (1920, 854)])
+@pytest.mark.parametrize("fill", [True, False], ids=["filled", "whole"])
+async def test_a_film_on_the_phone_fills_a_4k_television(tmp_path, size, fill):
+    """A 3840x2160 screen at a desktop scale of 225 %, 1707x960 to the desktop: a full-screen window on
+    it is given all 3840x2160 pixels, which is what this mpv has. With the whole phone shown the film
+    has black on all four sides and 63 % of the screen; filled, it has all of it."""
+    import av
+
+    log, shot = tmp_path / "mpv.log", tmp_path / "shown.png"
+    window = MpvWindow(
+        shutil.which("mpv"),
+        extra_args=(
+            "--vo=tct", "--vo-tct-algo=plain", "--vo-tct-width=3840", "--vo-tct-height=2161",
+            "--monitorpixelaspect=0.5", f"--log-file={log}",
+        ),
+        fill=lambda: fill,
+    )  # fmt: skip
+    film = film_on_a_phone(*size)
+    async with asyncio.timeout(40):
+        while not (log.exists() and places(log)):
+            await window.show(film)
+            await asyncio.sleep(0.05)
+        # Over the window's own connection: mpv opens no other beside it.
+        ask = {"command": ["screenshot-to-file", str(shot), "video"], "request_id": 7}
+        window._control.send(json.dumps(ask).encode() + b"\n")
+        said = b""
+        while b'"request_id":7' not in said:
+            await asyncio.sleep(0.05)
+            with contextlib.suppress(BlockingIOError):
+                said += window._control.recv(65536)
+    await window.close()
+    left, top, across, down = places(log)[-1]
+    with av.open(str(shot)) as png:
+        shown = next(png.decode(video=0)).reformat(format="gray")
+    row = bytes(shown.planes[0])[shown.height // 2 * shown.planes[0].line_size :][: shown.width]
+    lit = [n for n, shade in enumerate(row) if shade > 100]
+    # From the picture's own columns to the screen's.
+    film_left = left + lit[0] * across / shown.width
+    film_across = (lit[-1] + 1 - lit[0]) * across / shown.width
+    if fill:
+        assert left <= 8 and top <= 8 and film_left <= 8 and film_across >= 3840 - 16 and down >= 2160 - 16
+    else:
+        assert abs(top - 225) <= 3 and abs(film_left - 400) <= 5
+        assert abs(film_across * down / (3840 * 2160) - 0.63) < 0.01
 
 
 async def test_the_setting_changes_the_picture_that_is_on_the_screen(tmp_path):

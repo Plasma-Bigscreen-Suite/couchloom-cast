@@ -196,6 +196,7 @@ async def test_a_landscape_picture_fills_the_screen_and_the_setting_counts_at_on
     ("said", "width"),
     [
         (screen_says(width=3840, height=2160), 1012),
+        (screen_says(width=1707, height=960), 1012),  # the same screen as a desktop at 225 % counts it
         (screen_says(width=2560, height=1080), 1280),  # nothing to cut: it is as wide as the phone
         (screen_says(width=None, height=None), 1012),  # not known (yet): a television's shape
         (screen_says(width=3840), 1012),
