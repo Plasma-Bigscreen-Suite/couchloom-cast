@@ -941,6 +941,46 @@ async def test_behind_something_else_a_mirror_costs_nothing_and_comes_back(need,
     assert windows.made[1].closed and outputs[1].closed.is_set()
 
 
+async def test_what_the_decoders_had_left_is_dropped_in_the_background(need):
+    need(aiortc_available(), "aiortc is not installed")
+    windows, outputs = Windows(), []
+
+    def output() -> FakeOutput:
+        outputs.append(FakeOutput())
+        return outputs[-1]
+
+    receiver = WebRTCMirrorReceiver(windows, output=output, connect_timeout=20)
+    screen = pictures(lambda _n: (320, 240))
+    phone, *_ = await connect_phone(receiver, "m1", screen, need, offer_audio=True, audio=True)
+    await until_state(
+        receiver, lambda: receiver.state("m1").state == "live" and receiver.state("m1").audio == "playing"
+    )
+    assert await receiver.background("m1", True)
+    await asyncio.sleep(0.2)
+    session = receiver.sessions["m1"]
+    shown, played, kept = len(windows.made[0].shown), outputs[0].played, session.player
+    late = asyncio.Queue()  # a sound frame that was decoded before, like the picture below
+
+    class Left:
+        async def recv(self):
+            return await late.get()
+
+    session.slot.put(object())
+    late.put_nowait(object())
+    again = asyncio.create_task(receiver._sound("m1", session, Left()))
+    await asyncio.sleep(0.2)
+    assert session.slot.pending == 0 and late.empty() and not again.done()  # taken, and not looked at
+    receiver._sound_changed("m1", "playing")  # said just before its output closed
+    assert receiver.state("m1").audio == "off"
+    assert len(windows.made[0].shown) == shown and outputs[0].played == played and len(windows.made) == 1
+    again.cancel()
+    await asyncio.gather(again, return_exceptions=True)
+    session.player.close()
+    session.player = kept
+    await phone.close()
+    await receiver.stop("m1")
+
+
 @pytest.mark.parametrize("ending", ["breaks", "hangs"])
 async def test_a_window_closed_for_the_background_has_not_failed(need, caplog, ending):
     need(aiortc_available(), "aiortc is not installed")
