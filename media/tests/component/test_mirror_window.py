@@ -7,6 +7,7 @@ import gc
 import json
 import os
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -204,7 +205,9 @@ def film(left: int, right: int, *, width: int = 1280, height: int = 570):
 async def test_a_film_that_is_not_in_the_middle_loses_only_its_black(tmp_path, stub_binary, monkeypatch):
     """As one phone's player shows it, turned one way and the other, and the home screen in between."""
     now = [100.0]
-    monkeypatch.setattr("couchloom_media.mirror_video.time.monotonic", lambda: now[0])
+    # The window's clock alone: with ``time.monotonic`` itself stopped, asyncio would never wake up again.
+    clock = SimpleNamespace(monotonic=lambda: now[0])
+    monkeypatch.setattr("couchloom_media.mirror_video.time", clock)
     out, on = tmp_path / "pictures", True
     # The first and the last column of the picture's middle row, in place of the colours.
     source = READER.replace("data[0], data[luma],", "data[luma // 2], data[luma // 2 + width - 1],")
