@@ -808,7 +808,7 @@ def test_the_app_stands_still_again_after_it_was_in_the_background(live):
 def test_the_app_rests_when_it_is_not_in_front(qapp, tmp_path):
     from PySide6.QtGui import QWindow
 
-    fake = FakeReceiver(tmp_path / "ui.sock", snapshot("playing"))
+    fake = FakeReceiver(tmp_path / "ui.sock", snapshot("music"))
     app = Live(fake)
     model = app.model
 

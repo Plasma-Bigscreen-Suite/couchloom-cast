@@ -360,7 +360,7 @@ def test_mirroring_from_the_receiver_to_the_end(qapp, castd):
 
 def test_a_mirror_waits_while_couchloom_is_not_in_front(qapp, castd, tmp_path, monkeypatch):
     """Home, and back: the app, started by the receiver for the mirror, tells the receiver both."""
-    from PySide6.QtCore import QMetaObject, QObject
+    from PySide6.QtCore import Q_ARG, QMetaObject, QObject
 
     from couchloom_cast_tv.app import QML_DIR, build, parse_args
 
@@ -395,6 +395,9 @@ def test_a_mirror_waits_while_couchloom_is_not_in_front(qapp, castd, tmp_path, m
         assert model.snapshot["mirror"]["background"] is False
         assert model.surface == {"kind": "mirror", "id": "m-alex"}
     assert failed == [] and left == []
+    QMetaObject.invokeMethod(content, "stopMirror", Q_ARG("bool", True))  # it lets go of the keys
+    assert not surface.isVisible()
+    assert pump(5, lambda: model.snapshot.get("mirror") is None and left == [1]), failed
     engine.deleteLater()
 
 
