@@ -541,15 +541,23 @@ with the UI socket command `airplay.close_pin {pin_id}`. No other viewer gets it
 
 An app may have the sound output to itself: Stremio TV does while it passes Dolby sound on to a
 soundbar. Nothing else is heard then, so before a cast makes sound the receiver has the bridge pause
-what plays and close its output, waits for that, and only then starts the cast.
+what plays and close its output, waits for that, and only then starts the cast. AirPlay is the exception
+(below).
 
 **Which casts.** Those whose sound comes from the receiver: a mirrored phone with sound, media in the
 receiver's own player (`direct`), and AirPlay, music included. It does not for a mirrored phone without
 sound, which leaves the film's sound alone, or for casts into another app (VacuumTube, Couchside, Stremio
 TV, the browser): these take the screen, and the app from before gives up its sound with it.
 
-**How long.** From before the cast's sound until its own output is closed: the phone left, the item
-ended with no other cast after it, the cast failed, the AirPlay program died, or the receiver shut down.
+**AirPlay cannot wait.** UxPlay plays by itself: it opens the sound output when the phone's sound
+arrives, and only its log tells. The receiver asks the bridge for the output when a session shows up there,
+at the same time as UxPlay opens its own, and cannot hold UxPlay back. So the first moments may be silent
+while an app that had the output to itself lets go. The other casts that take the output, media in the
+receiver's own player and a mirrored phone with sound, wait for the bridge's answer first.
+
+**How long.** From before the cast's sound (AirPlay: from when its session shows up) until its own output
+is closed: the phone left, the item ended with no other cast after it, the cast failed, the AirPlay
+program died, or the receiver shut down.
 What plays now and a mirrored phone can sound at the same time and hold the output each for itself; what
 was paused goes on, if at all, after the last of them.
 
