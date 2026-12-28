@@ -791,16 +791,26 @@ def test_an_app_started_for_the_mirror_stays_while_it_waits(qapp, receiver):
 
 
 def test_the_app_stands_still_again_after_it_was_in_the_background(live):
-    """A spinner that was switched off and on for a hidden page faded without an end: 60 pictures a second."""
+    """On the TV's compositor a spinner that was switched off and on with the window hidden faded without an
+    end, 60 pictures a second. Offscreen it does not, so the spinners are looked at as well."""
+    from PySide6.QtQuick import QQuickItem
+
+    def spinners() -> list[bool]:
+        items = live.window.findChildren(QQuickItem) + live.surface.findChildren(QQuickItem)
+        return [i.property("running") for i in items if "BusyIndicator" in i.metaObject().className()]
+
     drawn = []
     live.window.frameSwapped.connect(lambda: drawn.append(1))
     live.window.show()
     live.model._set_snapshot({**live.model.snapshot, "mirror": None, "surface": None})
     live.window.requestActivate()
     pump(1)
+    before = spinners()
+    assert any(before)  # a page that is not open waits for its code
     live.window.hide()  # the home screen
     assert pump(3, lambda: not live.model.awake)
     pump(0.5)
+    assert spinners() == before
     live.window.show()
     live.window.requestActivate()
     assert pump(3, lambda: live.model.awake)
