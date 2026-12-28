@@ -792,17 +792,22 @@ def test_an_app_started_for_the_mirror_stays_while_it_waits(qapp, receiver):
 
 def test_the_app_stands_still_again_after_it_was_in_the_background(live):
     """A spinner that was switched off and on for a hidden page faded without an end: 60 pictures a second."""
-    model = live.model
-    live.window.requestActivate()
-    pump(1)
     drawn = []
     live.window.frameSwapped.connect(lambda: drawn.append(1))
-    for state in ((False, False, False, False), (True, True, True, True)):
-        model.windowState(*state)
-        pump(1.5)  # its fades are done
-        drawn.clear()
-        pump(1)
-        assert len(drawn) <= 3, state  # the clock at most
+    live.window.show()
+    live.model._set_snapshot({**live.model.snapshot, "mirror": None, "surface": None})
+    live.window.requestActivate()
+    pump(1)
+    live.window.hide()  # the home screen
+    assert pump(3, lambda: not live.model.awake)
+    pump(0.5)
+    live.window.show()
+    live.window.requestActivate()
+    assert pump(3, lambda: live.model.awake)
+    pump(1.5)  # the fades of what came back are done
+    drawn.clear()
+    pump(1)
+    assert len(drawn) <= 3  # the clock at most
 
 
 def test_the_app_rests_when_it_is_not_in_front(qapp, tmp_path):
