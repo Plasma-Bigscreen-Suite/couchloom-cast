@@ -280,7 +280,8 @@ fixture in `fixtures/responses/` (`{"_comment","_schema","value"}`; `value` vali
   `mirror` block with its `mirror_id` is no longer mirrored and should say so.
 - **Landscape fills the screen** (added 2026-12-27). A mirrored picture that is wider than tall and wider
   than the TV's screen is scaled to the screen's height, and as much is cut off its left as off its right;
-  its shape is kept. A 20:9 phone on a 16:9 TV loses about a tenth on each side. Nothing is ever cut at the
+  its shape is kept. Black bars beside a film go first: when they have been there for 2 seconds and are
+  not the same on both sides (players keep clear of the camera), what is between them is centred instead. A 20:9 phone on a 16:9 TV loses about a tenth on each side. Nothing is ever cut at the
   top or bottom: portrait, and landscape narrower than the screen (a tablet), are shown whole, with bars.
   The TV's owner can turn it off (`mirror.fill_landscape`), also during a mirror. The `mirror` block's
   `width` and `height` are still the whole picture. Phones send the same as before, are not told and have

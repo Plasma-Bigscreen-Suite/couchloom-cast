@@ -304,12 +304,13 @@ async def test_the_phone_turns_and_a_landscape_picture_fills_the_screen(tmp_path
     await window.close()
 
 
-def film_on_a_phone(width: int, height: int):
-    """A 16:9 film in full screen on a longer phone: lit, with the phone's black at its left and right."""
+def film_on_a_phone(width: int, height: int, aside: float = 0):
+    """A 16:9 film in full screen on a longer phone: lit, with the phone's black at its left and right.
+    ``aside``: how far a player that keeps clear of the camera puts it to the right, of the width."""
     frame = picture(width, height, 16)
     luma = frame.planes[0]
     film = height * 16 // 9
-    side = (width - film) // 2
+    side = (width - film) // 2 + round(aside * width)
     row = (bytes([16]) * side + bytes([200]) * film).ljust(luma.line_size, bytes([16]))
     luma.update(row * height)
     return frame
@@ -317,7 +318,8 @@ def film_on_a_phone(width: int, height: int):
 
 @pytest.mark.parametrize("size", [(1280, 570), (1920, 854)])
 @pytest.mark.parametrize("fill", [True, False], ids=["filled", "whole"])
-async def test_a_film_on_the_phone_fills_a_4k_television(tmp_path, size, fill):
+@pytest.mark.parametrize("aside", [0, 86 / 2424, -86 / 2424], ids=["centred", "right", "left"])
+async def test_a_film_on_the_phone_fills_a_4k_television(tmp_path, size, fill, aside):
     """A 3840x2160 screen at a desktop scale of 225 %, 1707x960 to the desktop: a full-screen window on
     it is given all 3840x2160 pixels, which is what this mpv has. With the whole phone shown the film
     has black on all four sides and 63 % of the screen; filled, it has all of it."""
@@ -332,9 +334,11 @@ async def test_a_film_on_the_phone_fills_a_4k_television(tmp_path, size, fill):
         ),
         fill=lambda: fill,
     )  # fmt: skip
-    film = film_on_a_phone(*size)
+    film = film_on_a_phone(*size, aside)
+    began = time.monotonic()
     async with asyncio.timeout(40):
-        while not (log.exists() and places(log)):
+        # A film that is not in the middle has to be there for two seconds first.
+        while not (log.exists() and places(log)) or (aside and time.monotonic() < began + 3):
             await window.show(film)
             await asyncio.sleep(0.05)
         # Over the window's own connection: mpv opens no other beside it.
@@ -357,7 +361,7 @@ async def test_a_film_on_the_phone_fills_a_4k_television(tmp_path, size, fill):
     if fill:
         assert left <= 8 and top <= 8 and film_left <= 8 and film_across >= 3840 - 16 and down >= 2160 - 16
     else:
-        assert abs(top - 225) <= 3 and abs(film_left - 400) <= 5
+        assert abs(top - 225) <= 3 and abs(film_left - 400 - aside * 3840) <= 5
         assert abs(film_across * down / (3840 * 2160) - 0.63) < 0.01
 
 

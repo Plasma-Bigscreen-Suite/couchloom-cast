@@ -124,7 +124,7 @@ def test_a_picture_without_its_sides_keeps_every_colour_in_place():
     for plane, wide, first in zip(frame.planes, (width, width // 2, width // 2), (0, 100, 200), strict=True):
         row = bytes(range(first, first + wide)).ljust(plane.line_size, b"\0")
         plane.update(row * (plane.buffer_size // plane.line_size))
-    image = pgmyuv(frame, cut)
+    image = pgmyuv(frame, cut, cut)
     assert len(image) % BLOCK == 0 and b"\n8 6\n255\n" in image
     assert image[-48:-16] == bytes(range(4, 12)) * 4
     assert image[-16:] == (bytes(range(102, 106)) + bytes(range(202, 206))) * 2
@@ -189,6 +189,45 @@ async def test_a_landscape_picture_fills_the_screen_and_the_setting_counts_at_on
     await window.show(picture(1280, 570))
     assert await sizes_shown(out, 5) == [[1012, 570], [570, 1280], [1012, 570], [1280, 570], [1012, 570]]
     assert window.proc.pid == pid  # one window for all of it
+    await window.close()
+
+
+def film(left: int, right: int, *, width: int = 1280, height: int = 570):
+    """A film with this much of the phone's black at its left and right."""
+    frame = picture(width, height, 16, 128, 128)
+    luma = frame.planes[0]
+    row = bytes([16]) * left + bytes([200]) * (width - left - right)
+    luma.update(row.ljust(luma.line_size, bytes([16])) * height)
+    return frame
+
+
+async def test_a_film_that_is_not_in_the_middle_loses_only_its_black(tmp_path, stub_binary, monkeypatch):
+    """As one phone's player shows it, turned one way and the other, and the home screen in between."""
+    now = [100.0]
+    monkeypatch.setattr("couchloom_media.mirror_video.time.monotonic", lambda: now[0])
+    out, on = tmp_path / "pictures", True
+    # The first and the last column of the picture's middle row, in place of the colours.
+    source = READER.replace("data[0], data[luma],", "data[luma // 2], data[luma // 2 + width - 1],")
+    window = MpvWindow(str(stub_binary("mpv", source)), env={"PICTURES": str(out)}, fill=lambda: on)
+
+    async def shown(frame, pictures=20) -> list:
+        for _ in range(pictures):
+            now[0] += 0.25
+            await window.show(frame)
+        count = len(await until(lambda: len(lines(out)) == 1 + round((now[0] - 100) * 4) and lines(out)))
+        return [entry[:4] for entry in lines(out)[count - pictures :]]
+
+    for bars in [(178, 87), (87, 178)]:
+        seen = await shown(film(*bars))
+        assert [entry[0] for entry in seen] == [1012] * 20  # always as wide as the screen
+        assert seen[-1] == [1012, 570, 200, 200]  # the film from edge to edge
+        assert 16 in seen[0][2:]  # before it was sure
+        assert (await shown(picture(1280, 570)))[-1] == [1012, 570, 100, 100]
+    await shown(film(178, 87))
+    on = False
+    assert await shown(film(178, 87), 1) == [[1280, 570, 16, 16]]  # the whole phone, at once
+    on = True
+    assert (await shown(film(178, 87), 1))[0][2:] == [16, 200]  # and from the middle again
     await window.close()
 
 

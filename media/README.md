@@ -72,6 +72,14 @@ A landscape picture wider than the screen fills it (setting `mirror.fill_landsca
 number of columns out on its left and right before it is written, 134 of 1280 for a 1280x570 phone. The
 shape of the screen is mpv's `display-width` and `display-height`, so the desktop's scale does not matter;
 16:9 until mpv has said it. Every other picture is shown whole.
+`Placement` moves the cut when a film is not in the middle of the phone's screen, as in players that keep
+clear of the camera (178 black columns on one side and 87 on the other of 1280): the cut takes the black
+first. Five times a second it looks at 24 rows, three tenths of the width from each side. A bar is black
+(luma up to 28) and ends sharply at something light (40), in the same column (8 of 1280) in half of the
+rows. The cut moves once, after 2 seconds of the same answer, and back after 2 seconds without bars.
+More black beside known bars, which may be a dark scene, and content where the bars were, which may be a
+player's buttons, have to stay for 10. When it is too dark to tell nothing moves. Another size starts in
+the middle.
 A window that dies or takes nothing for 8 seconds is replaced once a minute at most; then the session
 ends and the phone is told. A phone that vanishes is `stalled` after 3 seconds without a single packet
 and its session ends after 10. Its Wayland app id is
