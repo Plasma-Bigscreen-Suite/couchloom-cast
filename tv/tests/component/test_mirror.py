@@ -790,6 +790,21 @@ def test_an_app_started_for_the_mirror_stays_while_it_waits(qapp, receiver):
 # -- nothing works for a screen nobody sees ------------------------------------------------------------------
 
 
+def test_the_app_stands_still_again_after_it_was_in_the_background(live):
+    """A spinner that was switched off and on for a hidden page faded without an end: 60 pictures a second."""
+    model = live.model
+    live.window.requestActivate()
+    pump(1)
+    drawn = []
+    live.window.frameSwapped.connect(lambda: drawn.append(1))
+    for state in ((False, False, False, False), (True, True, True, True)):
+        model.windowState(*state)
+        pump(1.5)  # its fades are done
+        drawn.clear()
+        pump(1)
+        assert len(drawn) <= 3, state  # the clock at most
+
+
 def test_the_app_rests_when_it_is_not_in_front(qapp, tmp_path):
     from PySide6.QtGui import QWindow
 
