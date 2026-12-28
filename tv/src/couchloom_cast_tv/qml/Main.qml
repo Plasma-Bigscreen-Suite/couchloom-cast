@@ -61,7 +61,11 @@ QtObject {
     onSurfaceShownChanged: {
         if (surfaceShown)
             surfaceSeen = true
-        else if (surfaceMode && surfaceSeen && window && !window.visible)
+        else
+            Qt.callLater(quitWhenDone)      // not at once: false for an instant while a mirror goes behind
+    }
+    function quitWhenDone(): void {
+        if (surfaceMode && surfaceSeen && !surfaceShown && window && !window.visible)
             Qt.quit()
     }
     readonly property Timer surfaceGrace: Timer {

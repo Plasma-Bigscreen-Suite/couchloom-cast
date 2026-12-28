@@ -3386,7 +3386,7 @@ class Receiver:
             self._emit("mirror", lambda v: view_mirror(self.mirror, v) if v.role != "guest" else None)
             if shown:
                 self._open_surface("mirror", mirror_id)
-                if mirror["sounds"]:
+                if mirror.get("sounds"):  # (a sample household has no such key)
                     await self.background.take_sound("mirror")
             else:
                 self._close_surface("mirror", mirror_id, restore_focus=False)

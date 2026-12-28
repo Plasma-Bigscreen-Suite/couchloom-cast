@@ -358,6 +358,46 @@ def test_mirroring_from_the_receiver_to_the_end(qapp, castd):
     engine.deleteLater()
 
 
+def test_a_mirror_waits_while_couchloom_is_not_in_front(qapp, castd, tmp_path, monkeypatch):
+    """Home, and back: the app, started by the receiver for the mirror, tells the receiver both."""
+    from PySide6.QtCore import QMetaObject, QObject
+
+    from couchloom_cast_tv.app import QML_DIR, build, parse_args
+
+    source = Path(__file__).resolve().parents[3] / "protocol" / "fixtures"
+    household = json.loads((source / "mirror.json").read_text(encoding="utf-8"))
+    household["mirror"]["background"] = False  # a phone that can say that the TV shows something else
+    folder = tmp_path / "fixtures"
+    folder.mkdir()
+    (folder / "mirror-waits.json").write_text(json.dumps(household), encoding="utf-8")
+    monkeypatch.setenv("COUCHLOOM_CAST_FIXTURES", str(folder))
+    receiver = castd("mirror-waits")
+    _app, engine, model, _backend = build(
+        parse_args(["--socket", str(receiver.socket), "--surface", "mirror"])
+    )
+    left = []
+    engine.quit.connect(lambda: left.append(1))
+    engine.load(str(QML_DIR / "Main.qml"))
+    surface = engine.rootObjects()[0].property("surfaceWindow")
+    content = surface.findChild(QObject, "surfaceContent")
+    failed = []
+    model.commandFinished.connect(lambda _id, command, ok, _r, error: ok or failed.append((command, error)))
+    model.start()
+    assert pump(10, surface.isVisible)
+    for _ in range(2):  # and once more: the second time is no different
+        QMetaObject.invokeMethod(content, "leaveMirror")
+        assert not surface.isVisible()
+        assert pump(5, lambda: model.snapshot["mirror"]["background"] and model.surface is None), failed
+        pump(0.5)
+        assert left == [] and content.property("resting") and not surface.isVisible()
+        QMetaObject.invokeMethod(content, "bringBack")
+        assert pump(5, surface.isVisible), failed
+        assert model.snapshot["mirror"]["background"] is False
+        assert model.surface == {"kind": "mirror", "id": "m-alex"}
+    assert failed == [] and left == []
+    engine.deleteLater()
+
+
 def call(socket: Path, command: str, **arguments) -> dict:
     """One command on a second connection to the receiver, like another local program."""
     import socket as sockets
