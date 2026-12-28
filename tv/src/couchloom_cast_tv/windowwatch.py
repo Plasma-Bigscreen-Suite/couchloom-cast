@@ -31,9 +31,11 @@ class WindowWatch(QObject):
 
     @Slot(QObject)
     def watch(self, window: QObject) -> None:
-        """Report changes for this window; it is taken to be off the screen to begin with."""
-        self._exposed[window] = False
+        """Report changes for this window, and at once that it is on the screen, if it is already."""
+        self._exposed[window] = window.isExposed()
         window.installEventFilter(self)
+        if self._exposed[window]:
+            self.exposedChanged.emit(window, True)
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         if event.type() == QEvent.Type.Expose and isinstance(watched, QWindow):
