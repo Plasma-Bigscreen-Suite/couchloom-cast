@@ -56,16 +56,12 @@ QtObject {
     // the app window was not opened meanwhile, quit, so no hidden app keeps running on the TV.
     readonly property bool surfaceMode: typeof surfaceOnly !== "undefined" && surfaceOnly && !failed
     property bool surfaceSeen: false
-    // A mirror in the background (`resting`) is not over: it waits here, and comes back from here.
-    readonly property bool surfaceShown: !!surfaceWindow && (surfaceWindow.content.shown || surfaceWindow.content.resting)
+    // A mirror in the background (`held`) is not over: it waits here, and comes back from here.
+    readonly property bool surfaceShown: !!surfaceWindow && (surfaceWindow.content.shown || surfaceWindow.content.held)
     onSurfaceShownChanged: {
         if (surfaceShown)
             surfaceSeen = true
-        else
-            Qt.callLater(quitWhenDone)      // not at once: false for an instant while a mirror goes behind
-    }
-    function quitWhenDone(): void {
-        if (surfaceMode && surfaceSeen && !surfaceShown && window && !window.visible)
+        else if (surfaceMode && surfaceSeen && window && !window.visible)
             Qt.quit()
     }
     readonly property Timer surfaceGrace: Timer {

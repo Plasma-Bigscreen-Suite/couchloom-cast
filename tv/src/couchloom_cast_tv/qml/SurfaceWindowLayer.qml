@@ -50,7 +50,7 @@ Window {
         id: task
         width: surfaceWindow.width
         height: surfaceWindow.height
-        running: content.mirroring || content.resting
+        running: content.held
         front: content.mirroring
         onLeft: {
             surfaceWindow.appWasActive = false      // the home screen is what the person wants now

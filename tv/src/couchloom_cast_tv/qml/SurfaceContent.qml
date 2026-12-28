@@ -40,8 +40,11 @@ FocusScope {
     readonly property bool background: !!mirror && mirror.background === true
     readonly property bool raised: mirrorId !== "" && mirrorId === mirrorRaised && mirrorId !== mirrorStopped
                                    && !receiverLost
-    readonly property bool mirroring: raised && mirrorId !== mirrorLeft && mirrorId !== mirrorElsewhere && !background
-    readonly property bool resting: raised && mirrorId === mirrorLeft
+    // This window's, on the screen or waiting; steady while it goes from one to the other: for an
+    // instant of neither, the mirror's window would close and an app without another one quit.
+    readonly property bool held: raised && (mirrorId === mirrorLeft || (mirrorId !== mirrorElsewhere && !background))
+    readonly property bool mirroring: held && mirrorId !== mirrorLeft
+    readonly property bool resting: held && mirrorId === mirrorLeft
     property int lostAfter: 3000
     property bool receiverLost: false
 

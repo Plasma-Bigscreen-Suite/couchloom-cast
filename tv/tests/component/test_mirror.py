@@ -759,16 +759,29 @@ def test_only_the_app_that_was_opened_shows_the_mirror_again(live, receiver):
 
 
 def test_an_app_started_for_the_mirror_stays_while_it_waits(qapp, receiver):
+    from PySide6.QtCore import SIGNAL
+    from PySide6.QtTest import QSignalSpy
+
     left = []
     app = Live(receiver, surface_only=True)
     app.engine.quit.connect(lambda: left.append(1))
     assert pump(5, app.surface.isVisible)
     goes(app, receiver, False)
     pump(0.2)
+    # the mirror's own window is open as long as this is true: not even for an instant may it close
+    held = QSignalSpy(app.content, SIGNAL("heldChanged()"))
+    for _ in range(2):
+        call(app, "leaveMirror")
+        goes(app, receiver, True)
+        pump(0.5)
+        assert left == [] and not app.surface.isVisible()
+        call(app, "bringBack")
+        goes(app, receiver, False)
+        assert pump(2, app.surface.isVisible)
+    assert left == [] and held.count() == 0 and app.content.property("held")
     call(app, "leaveMirror")
     goes(app, receiver, True)
-    pump(0.5)
-    assert left == [] and not app.surface.isVisible()
+    pump(0.2)
     receiver.event("mirror", None)
     assert pump(2, lambda: left == [1])
     app.close()
