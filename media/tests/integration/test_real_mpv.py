@@ -7,6 +7,8 @@ Also the mirroring window: the pictures it writes are shown by the real mpv, eac
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import json
 import random
 import re
 import shutil
@@ -257,3 +259,125 @@ async def test_mirrored_pictures_are_shown_as_they_arrive(tmp_path):
         assert seen < waited + 0.25, (
             f"picture {n} came {waited:.2f} s after the last, shown after {seen:.2f} s"
         )
+
+
+# Where mpv puts each size on a 1920x1080 television, with "Fill the screen in landscape" on and off:
+# left, top, width, height. A 20:9 phone at 720p, 1080p and on a slow link, turned; 16:9; a tablet.
+PLACES = [
+    ((1280, 570), (0, 0, 1920, 1080), (0, 112, 1920, 855)),
+    ((570, 1280), (719, 0, 481, 1080), (719, 0, 481, 1080)),
+    ((1920, 854), (0, 0, 1920, 1080), (0, 113, 1920, 854)),
+    ((854, 1920), (720, 0, 480, 1080), (720, 0, 480, 1080)),
+    ((640, 284), (0, 0, 1920, 1080), (0, 114, 1920, 852)),
+    ((284, 640), (720, 0, 479, 1080), (720, 0, 479, 1080)),
+    ((1280, 720), (0, 0, 1920, 1080), (0, 0, 1920, 1080)),
+    ((1024, 768), (240, 0, 1440, 1080), (240, 0, 1440, 1080)),
+]
+
+
+def places(log) -> list[tuple[int, ...]]:
+    """Every place mpv's window gave a picture, in turn, from its log."""
+    found = re.findall(r"Video display: .* -> \((\d+), (\d+)\) (\d+)x(\d+)", log.read_text())
+    return [tuple(map(int, place)) for place in found]
+
+
+@pytest.mark.parametrize("fill", [True, False], ids=["filled", "whole"])
+async def test_the_phone_turns_and_a_landscape_picture_fills_the_screen(tmp_path, fill):
+    """A television without a screen: mpv's text output, 1920 by 1080 (and a line it keeps free)."""
+    screen = ("--vo=tct", "--vo-tct-algo=plain", "--vo-tct-width=1920", "--vo-tct-height=1081")
+    log = tmp_path / "mpv.log"
+    window = MpvWindow(
+        shutil.which("mpv"),
+        extra_args=(*screen, "--monitorpixelaspect=0.5", f"--log-file={log}"),
+        fill=lambda: fill,
+    )
+    for size, filled, whole in PLACES:
+        before = places(log) if log.exists() else []
+        async with asyncio.timeout(20):
+            while (now := places(log) if log.exists() else []) == before:
+                await window.show(picture(*size))
+                await asyncio.sleep(0.05)
+        wanted = filled if fill else whole
+        # A picture is cut by whole pixels of its own, so a few of the screen's may be left over.
+        assert all(abs(a - b) <= 5 for a, b in zip(now[-1], wanted, strict=True)), (size, now[-1])
+    assert window.proc.poll() is None  # the same mpv, which was never opened again
+    await window.close()
+
+
+def film_on_a_phone(width: int, height: int, aside: float = 0):
+    """A 16:9 film in full screen on a longer phone: lit, with the phone's black at its left and right.
+    ``aside``: how far a player that keeps clear of the camera puts it to the right, of the width."""
+    frame = picture(width, height, 16)
+    luma = frame.planes[0]
+    film = height * 16 // 9
+    side = (width - film) // 2 + round(aside * width)
+    row = (bytes([16]) * side + bytes([200]) * film).ljust(luma.line_size, bytes([16]))
+    luma.update(row * height)
+    return frame
+
+
+@pytest.mark.parametrize("size", [(1280, 570), (1920, 854)])
+@pytest.mark.parametrize("fill", [True, False], ids=["filled", "whole"])
+@pytest.mark.parametrize("aside", [0, 86 / 2424, -86 / 2424], ids=["centred", "right", "left"])
+async def test_a_film_on_the_phone_fills_a_4k_television(tmp_path, size, fill, aside):
+    """A 3840x2160 screen at a desktop scale of 225 %, 1707x960 to the desktop: a full-screen window on
+    it is given all 3840x2160 pixels, which is what this mpv has. With the whole phone shown the film
+    has black on all four sides and 63 % of the screen; filled, it has all of it."""
+    import av
+
+    log, shot = tmp_path / "mpv.log", tmp_path / "shown.png"
+    window = MpvWindow(
+        shutil.which("mpv"),
+        extra_args=(
+            "--vo=tct", "--vo-tct-algo=plain", "--vo-tct-width=3840", "--vo-tct-height=2161",
+            "--monitorpixelaspect=0.5", f"--log-file={log}",
+        ),
+        fill=lambda: fill,
+    )  # fmt: skip
+    film = film_on_a_phone(*size, aside)
+    began = time.monotonic()
+    async with asyncio.timeout(40):
+        # A film that is not in the middle has to be there for two seconds first.
+        while not (log.exists() and places(log)) or (aside and time.monotonic() < began + 3):
+            await window.show(film)
+            await asyncio.sleep(0.05)
+        # Over the window's own connection: mpv opens no other beside it.
+        ask = {"command": ["screenshot-to-file", str(shot), "video"], "request_id": 7}
+        window._control.send(json.dumps(ask).encode() + b"\n")
+        said = b""
+        while b'"request_id":7' not in said:
+            await asyncio.sleep(0.05)
+            with contextlib.suppress(BlockingIOError):
+                said += window._control.recv(65536)
+    await window.close()
+    left, top, across, down = places(log)[-1]
+    with av.open(str(shot)) as png:
+        shown = next(png.decode(video=0)).reformat(format="gray")
+    row = bytes(shown.planes[0])[shown.height // 2 * shown.planes[0].line_size :][: shown.width]
+    lit = [n for n, shade in enumerate(row) if shade > 100]
+    # From the picture's own columns to the screen's.
+    film_left = left + lit[0] * across / shown.width
+    film_across = (lit[-1] + 1 - lit[0]) * across / shown.width
+    if fill:
+        assert left <= 8 and top <= 8 and film_left <= 8 and film_across >= 3840 - 16 and down >= 2160 - 16
+    else:
+        assert abs(top - 225) <= 3 and abs(film_left - 400 - aside * 3840) <= 5
+        assert abs(film_across * down / (3840 * 2160) - 0.63) < 0.01
+
+
+async def test_the_setting_changes_the_picture_that_is_on_the_screen(tmp_path):
+    on = False
+    window = MpvWindow(
+        shutil.which("mpv"),
+        extra_args=("--vo=null", f"--log-file={tmp_path}/mpv.log"),
+        fill=lambda: on,
+    )
+    for turn in range(3):
+        on = turn == 1
+        for _ in range(5):
+            await window.show(picture(1280, 570))
+            await asyncio.sleep(0.05)
+    assert window.proc.poll() is None
+    await window.close()
+    log = (tmp_path / "mpv.log").read_text()
+    assert re.findall(r"VO: \[null\] (\d+x\d+)", log) == ["1280x570", "1012x570", "1280x570"]

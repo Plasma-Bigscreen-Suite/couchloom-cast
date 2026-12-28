@@ -3,6 +3,13 @@
 Additive changes to `CONTRACT.md` and `ports.py`, newest first. One line each: date, who, what, why.
 Read this before relying on anything not in the base contract.
 
+### 2026-12-27: a landscape phone fills the screen (`feat/mirror-fill-landscape`)
+
+Additive; the protocol stays 1. CONTRACT sections 8 and 10.
+
+- Setting `mirror.fill_landscape` (default true), in the owner's snapshot only. **Behaviour:** a mirrored landscape picture wider than the screen now fills it, cut equally at its sides; before, it had bars above and below, which is what `false` keeps. Black bars beside a film go first, so a film that a player puts beside the camera, not in the middle, is shown whole. Why: the owner asked for it. Nothing changes for phones: no new field in `/info`, their snapshot or their requests.
+- `ports.py`: optional `MirrorFill.fill_landscape(on)` of a mirror receiver.
+
 ### 2026-12-27: Skip and Stop with the direct player (`fix/skip-to-paused-cast`)
 
 No new message or field; the protocol stays 1. The receiver now does what CONTRACT sections 6 and 15 say.

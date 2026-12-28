@@ -102,6 +102,8 @@ States with a way forward:
   type in its group. "Web pages" is a sixth row, below the five in the reference (the list
   scrolls). The photo player's name is the receiver's ("Immich").
 - **T15, T16.** The rows sit a few units lower in the panel, to leave room for the focus ring.
+- **T16 Fill the screen in landscape (not in the reference).** A switch after "After a cast ends", on by
+  default (`mirror.fill_landscape`): a mirrored phone on its side fills the TV and loses its sides.
 - **T16 updates (not in the reference).** Two rows after Cast history: **Automatic updates** (the
   `update.auto` setting) and **Update now**, whose second line is the version and the last check
   ("Version 0.1.0 · Up to date · 3:31 AM") and whose value is the step under way. After a run that did

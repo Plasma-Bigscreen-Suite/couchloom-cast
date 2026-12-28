@@ -234,6 +234,7 @@ class WebRTCMirrorReceiver:
         interfaces: Callable[[], list[tuple[str, str]]] | None = None,
     ):
         self.window = window
+        self.fill = True  # the TV's setting, for the windows (``fill_landscape``)
         self.output = output
         self.sound = sound
         self.connect_timeout = connect_timeout
@@ -254,6 +255,10 @@ class WebRTCMirrorReceiver:
         if self.window is None:
             return Problem("unsupported", "The TV has no video player (mpv) to show the phone's screen in")
         return None
+
+    def fill_landscape(self, on: bool) -> None:
+        """Whether landscape pictures fill the screen; the next picture of a running mirror follows."""
+        self.fill = on
 
     def capabilities(self) -> dict[str, Any] | None:
         """The contract's ``capabilities.mirror``; None when this TV cannot mirror."""

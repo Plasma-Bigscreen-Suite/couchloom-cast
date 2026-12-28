@@ -154,7 +154,7 @@ WALKS = [
     ("household-owner", "T14", ["right", "down", "down", "down"]),
     ("household-owner", "T15", ["down", "down", "right", "down", "down", "down"]),
     # every row of TV preferences, down to Automatic updates and Update now at the bottom
-    ("household-owner", "T16", ["down", "down", "down", "right", *["down"] * 8, "up", "left"]),
+    ("household-owner", "T16", ["down", "down", "down", "right", *["down"] * 9, "up", "left"]),
     # every row of Browser access, down to Turn off
     ("browser-ready", "T23", [*["down"] * 5, "up", "left", "up", "down", "right"]),
     # the configuration scrolls before the focus leaves it
@@ -300,6 +300,24 @@ def test_after_a_cast_ends_is_a_setting(run):
     pump(0.2)
     sent = app.sent("settings.set")[-1]
     assert (sent["key"], sent["value"]) == ("cast.after", "resume")
+
+
+def test_filling_the_screen_in_landscape_is_a_setting(run):
+    app = run("household-owner", "T16")
+    row = app.find("fillLandscape")
+    assert row.property("text") == "Fill the screen in landscape" and row.property("checked") is True
+    # as high as the other row of two lines: neither is cut or wrapped
+    assert row.property("implicitHeight") == app.find("autoUpdate").property("implicitHeight")
+    row.forceActiveFocus()
+    pump(0.3)
+    app.press("ok", settle=0.4)
+    sent = app.sent("settings.set")[-1]
+    assert (sent["key"], sent["value"]) == ("mirror.fill_landscape", False)
+
+
+def test_filling_the_screen_shows_what_was_chosen(run):
+    row = run("update-off", "T16").find("fillLandscape")
+    assert row.property("checked") is False
 
 
 @pytest.mark.parametrize(
@@ -693,7 +711,7 @@ def test_the_last_result_is_worded_for_every_outcome(run):
 def test_the_preferences_picture_with_the_update_rows(tmp_path):
     """T16 scrolled down to the update rows, rendered as the 1080p screenshots are."""
     out = tmp_path / "T16-updates.png"
-    keys = ",".join(["down", "down", "down", "right", *["down"] * 8])
+    keys = ",".join(["down", "down", "down", "right", *["down"] * 9])
     screens = tmp_path / "screens.json"
     screen = {"name": "tv", "x": 0, "y": 0, "width": 1920, "height": 1080, "logicalDpi": 96, "dpr": 1}
     screens.write_text(json.dumps({"screens": [screen]}))

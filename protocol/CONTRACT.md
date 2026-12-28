@@ -217,7 +217,7 @@ Settings keys (per TV): `tv.name`, `cec.wake_and_switch` (false), `guest.decisio
 (`ask`|`queue_only`|`block`), `history.enabled` (false), `artwork.colors` (`artwork`|`theme`),
 `airplay.enabled` (false; the Flatpak starts with it on, section 14), `airplay.access`
 (`anyone`|`pin`|`password`, default `pin`), `browser.origin` (null), `browser.proxy_address` (null;
-section 13), `cast.after` (`keep_paused`|`resume`, default `keep_paused`; section 15), `setup.done` (false).
+section 13), `cast.after` (`keep_paused`|`resume`, default `keep_paused`; section 15), `mirror.fill_landscape` (true; section 10), `setup.done` (false).
 
 ## 9. Fresh install
 
@@ -278,6 +278,14 @@ fixture in `fixtures/responses/` (`{"_comment","_schema","value"}`; `value` vali
   away, or once nothing has come from it for 3 seconds (`stalled`) in that time, also if it is back. A
   mirror without a picture yet, and an older receiver, do not wait. A phone whose new snapshot has no
   `mirror` block with its `mirror_id` is no longer mirrored and should say so.
+- **Landscape fills the screen** (added 2026-12-27). A mirrored picture that is wider than tall and wider
+  than the TV's screen is scaled to the screen's height, and as much is cut off its left as off its right;
+  its shape is kept. Black bars beside a film go first: when they have been there for 2 seconds and are
+  not the same on both sides (players keep clear of the camera), what is between them is centred instead. A 20:9 phone on a 16:9 TV loses about a tenth on each side. Nothing is ever cut at the
+  top or bottom: portrait, and landscape narrower than the screen (a tablet), are shown whole, with bars.
+  The TV's owner can turn it off (`mirror.fill_landscape`), also during a mirror. The `mirror` block's
+  `width` and `height` are still the whole picture. Phones send the same as before, are not told and have
+  nothing to do. AirPlay is not affected.
 - **Mirroring with sound, and its numbers** (added 2026-12-23). `/info`'s `capabilities.mirror`
   `{audio, video_codecs[], stats}` says what this TV can do; `null`, or no `capabilities`, means an
   older receiver or a TV that cannot mirror. **Only then** may a phone send `audio` and `profile` in

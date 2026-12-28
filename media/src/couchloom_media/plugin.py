@@ -88,7 +88,7 @@ def build(registry: Any, *, policy: Policy | None = None) -> Services:
     mpv = find_mpv()
     pulse = load_pulse()
     mirror = WebRTCMirrorReceiver(
-        (lambda: MpvWindow(mpv, env={"HOME": str(home)})) if mpv else None,
+        (lambda: MpvWindow(mpv, env={"HOME": str(home)}, fill=lambda: mirror.fill)) if mpv else None,
         output=(lambda: PulseOutput(pulse)) if pulse is not None else None,
         sound=pulse_reachable,
         ports=mirror_ports(registry.config_dir),

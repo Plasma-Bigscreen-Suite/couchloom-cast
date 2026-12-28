@@ -265,6 +265,7 @@
   "cec.wake_and_switch": true,
   "guest.decision": "ask",
   "cast.after": "keep_paused",
+  "mirror.fill_landscape": true,
   "history.enabled": true,
   "artwork.colors": "artwork",
   "airplay.enabled": true,
