@@ -424,8 +424,10 @@ def test_home_or_closing_the_task_leaves_mirroring(qapp):
     component = QQmlComponent(engine, QUrl.fromLocalFile(str(QML_DIR / "MirrorTask.qml")))
     task = component.create()
     assert task is not None, component.errorString()
-    left = []
+    left, closed, returned = [], [], []
     task.left.connect(lambda: left.append(1))
+    task.closed.connect(lambda: closed.append(1))
+    task.returned.connect(lambda: returned.append(1))
     assert not task.isVisible()
     task.setProperty("running", True)
     assert pump(2, task.isExposed)
@@ -442,7 +444,31 @@ def test_home_or_closing_the_task_leaves_mirroring(qapp):
     task.setProperty("running", True)
     pump(0.2)
     task.close()  # "Screen mirroring" closed in the task list
-    assert pump(1, lambda: left == [1, 1])
+    assert pump(1, lambda: closed == [1])
+    pump(0.4)
+    assert left == [1] and returned == [] and task.isVisible()
+
+    # Home, then "Screen mirroring" opened from the task list
+    task.hide()
+    assert pump(2, lambda: left == [1, 1])
+    task.setProperty("front", False)  # the session is in the background
+    task.showFullScreen()
+    assert pump(2, lambda: returned == [1])
+    task.setProperty("front", True)
+    pump(0.4)
+    assert left == [1, 1] and task.isVisible()
+    # Home, then brought back another way: a minimized window is opened anew to be in front
+    task.hide()
+    assert pump(2, lambda: left == [1, 1, 1])
+    task.setProperty("front", False)
+    pump(0.4)
+    assert not task.isVisible()  # it is left where it is meanwhile
+    task.setProperty("front", True)
+    assert pump(2, task.isExposed)
+    pump(0.4)
+    assert returned == [1] and left == [1, 1, 1] and closed == [1]
+    task.setProperty("running", False)
+    assert not task.isVisible()
     task.deleteLater()
     engine.deleteLater()
 
@@ -607,3 +633,190 @@ def test_home_stops_without_going_back_to_the_app_before(live, receiver):
     QMetaObject.invokeMethod(live.content, "stopMirror", Q_ARG(bool, True))
     pump(0.2)
     assert len(receiver.commands("mirror.stop")) == 1  # nothing left to stop
+
+
+# -- in the background (the phone knows it: `background` in its mirror) ------------------------------------
+
+
+def goes(live, receiver, background: bool, *, surface: bool = True) -> None:
+    """What the receiver does about `mirror.show`."""
+    receiver.event("mirror", {**receiver.snapshot["mirror"], "background": background})
+    receiver.snapshot["mirror"] = {**receiver.snapshot["mirror"], "background": background}
+    if surface:
+        over(receiver, None if background else "mirror", "m-alex")
+
+
+def call(live, name: str) -> None:
+    from PySide6.QtCore import QMetaObject
+
+    QMetaObject.invokeMethod(live.content, name)
+
+
+def shows(receiver) -> list:
+    return [(c["mirror_id"], c["shown"]) for c in receiver.commands("mirror.show")]
+
+
+def off_the_app(live) -> None:
+    """The home screen: the app's window is minimized as well."""
+    live.window.hide()
+    assert pump(2, lambda: not live.window.isVisible())
+
+
+def test_home_leaves_the_mirror_and_the_app_brings_it_back(live, receiver):
+    goes(live, receiver, False)
+    pump(0.2)
+    off_the_app(live)
+    call(live, "leaveMirror")
+    assert not live.surface.isVisible() and live.content.property("resting")  # at once, not when answered
+    assert pump(2, lambda: shows(receiver) == [("m-alex", False)])
+    goes(live, receiver, True)
+    call(live, "leaveMirror")  # nothing is left to leave
+    pump(0.5)
+    assert not live.surface.isVisible() and not receiver.commands("mirror.stop")
+    live.window.show()  # the person opens Couchloom Cast
+    live.window.requestActivate()
+    assert pump(3, lambda: shows(receiver)[1:] == [("m-alex", True)])
+    goes(live, receiver, False)
+    assert pump(2, live.surface.isVisible)
+    assert live.view() is not None and pump(2, live.surface.isActive) and not live.content.property("resting")
+    pump(0.6)
+    assert len(shows(receiver)) == 2 and not receiver.commands("mirror.stop")
+    # and again
+    off_the_app(live)
+    call(live, "leaveMirror")
+    assert pump(2, lambda: len(shows(receiver)) == 3) and not live.surface.isVisible()
+    goes(live, receiver, True)
+    receiver.event("mirror", None)  # the phone ends it meanwhile
+    assert pump(2, lambda: not live.content.property("resting"))
+
+
+@pytest.mark.parametrize("mirror", [{}, {"background": False, "state": "connecting"}])
+def test_home_ends_a_mirror_that_cannot_wait(live, receiver, mirror):
+    """A phone that could not tell its person, and one whose picture has not come yet."""
+    receiver.event("mirror", {**receiver.snapshot["mirror"], **mirror})
+    pump(0.2)
+    call(live, "leaveMirror")
+    assert pump(2, lambda: receiver.commands("mirror.stop"))
+    assert receiver.commands("mirror.stop")[0]["restore_focus"] is False
+    assert not receiver.commands("mirror.show") and not live.surface.isVisible()
+
+
+def test_a_mirror_the_receiver_cannot_put_away_ends(live, receiver):
+    receiver.replies["mirror.show"] = {
+        "ok": False,
+        "error": {"code": "conflict", "message": "It cannot wait"},
+    }
+    goes(live, receiver, False)
+    pump(0.2)
+    call(live, "leaveMirror")
+    assert pump(2, lambda: receiver.commands("mirror.stop"))
+    pump(0.2)
+    assert not live.surface.isVisible() and not live.content.property("resting")
+
+
+def test_a_mirror_closed_while_it_waits_ends(live, receiver):
+    from PySide6.QtCore import Q_ARG, QMetaObject
+
+    goes(live, receiver, False)
+    pump(0.2)
+    call(live, "leaveMirror")
+    goes(live, receiver, True)
+    pump(0.2)
+    QMetaObject.invokeMethod(live.content, "stopMirror", Q_ARG(bool, True))
+    assert pump(2, lambda: receiver.commands("mirror.stop")) and not live.content.property("resting")
+
+
+def test_going_home_without_the_receiver_is_told_when_it_is_back(live, receiver):
+    goes(live, receiver, False)
+    pump(0.2)
+    receiver.close()
+    assert pump(3, lambda: live.model.connection == "offline")
+    off_the_app(live)
+    call(live, "leaveMirror")
+    assert not live.surface.isVisible()
+    again = FakeReceiver(receiver.path, receiver.snapshot)
+    live.model.retry()
+    assert pump(5, lambda: shows(again) == [("m-alex", False)])
+    assert not live.surface.isVisible()
+    again.close()
+
+
+def test_only_the_app_that_was_opened_shows_the_mirror_again(live, receiver):
+    """The launcher starts a second app beside the one that waits: one of them shows it, not both."""
+    goes(live, receiver, False)
+    pump(0.2)
+    off_the_app(live)
+    call(live, "leaveMirror")
+    goes(live, receiver, True)
+    pump(0.2)
+    opened = Live(receiver)
+    assert pump(3, lambda: shows(receiver)[-1:] == [("m-alex", True)])
+    goes(live, receiver, False)
+    assert pump(2, opened.surface.isVisible)
+    pump(0.3)
+    assert not live.surface.isVisible() and not live.content.property("resting")
+    opened.close()
+
+
+def test_an_app_started_for_the_mirror_stays_while_it_waits(qapp, receiver):
+    left = []
+    app = Live(receiver, surface_only=True)
+    app.engine.quit.connect(lambda: left.append(1))
+    assert pump(5, app.surface.isVisible)
+    goes(app, receiver, False)
+    pump(0.2)
+    call(app, "leaveMirror")
+    goes(app, receiver, True)
+    pump(0.5)
+    assert left == [] and not app.surface.isVisible()
+    receiver.event("mirror", None)
+    assert pump(2, lambda: left == [1])
+    app.close()
+
+
+# -- nothing works for a screen nobody sees ------------------------------------------------------------------
+
+
+def test_the_app_rests_when_it_is_not_in_front(qapp, tmp_path):
+    from PySide6.QtGui import QWindow
+
+    fake = FakeReceiver(tmp_path / "ui.sock", snapshot("playing"))
+    app = Live(fake)
+    model = app.model
+
+    def windows() -> list:
+        return [(c["front"], c["shown"]) for c in fake.commands("tv.window")]
+
+    app.window.requestActivate()
+    assert pump(3, lambda: windows()[-1:] == [(True, True)])
+    assert model.awake and model._clock_timer.interval() == 1000 and model._ticker.isActive()
+    ticks = []
+    model.clockChanged.connect(lambda: ticks.append(1))
+    panel = QWindow()  # another program's: the app may still be seen under it
+    panel.show()
+    panel.requestActivate()
+    # a window of this process counts as ours for the clock, but is not the app's
+    assert pump(3, lambda: windows()[-1:] == [(False, True)])
+    panel.close()
+    model.windowState(False, True, False, True)
+    assert not model.awake and model._clock_timer.interval() == model._ticker.interval() == 5000
+    app.window.hide()  # the home screen
+    assert pump(3, lambda: windows()[-1:] == [(False, False)])
+    pump(0.4)
+    assert not model.awake and not model._clock_timer.isActive() and not model._ticker.isActive()
+    fake.event("now_playing", dict(fake.snapshot["now_playing"], position=1.0))
+    ticks.clear()
+    pump(1.3)
+    assert ticks == [] and not model._ticker.isActive()  # news starts nothing
+    app.window.show()
+    app.window.requestActivate()
+    assert pump(3, lambda: windows()[-1:] == [(True, True)])
+    assert ticks and model.awake and model._clock_timer.isActive() and model._ticker.isActive()
+    app.close()
+    fake.close()
+
+
+def test_a_fixture_always_moves(mirroring):
+    app = mirroring()
+    app.model.windowState(False, False, False, False)
+    assert app.model.awake

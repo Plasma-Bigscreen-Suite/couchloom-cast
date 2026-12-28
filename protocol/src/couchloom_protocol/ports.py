@@ -189,6 +189,7 @@ class PlaybackState:
     subtitle: str | None = None
     artwork_url: str | None = None
     problem: Problem | None = None
+    background: bool = False  # added 2026-12-28: the TV shows something else (``BackgroundPlayer``)
 
 
 @dataclass(frozen=True, slots=True)
@@ -455,6 +456,25 @@ class MirrorFill(Protocol):
     given at start and at every change. A mirror that is running follows."""
 
     def fill_landscape(self, on: bool) -> None: ...
+
+
+@runtime_checkable
+class MirrorBackground(Protocol):
+    """Optional extra of a ``MirrorReceiver`` (added 2026-12-28), with ``background: true`` in its
+    ``capabilities()``. On: nothing is decoded, shown or heard, and the connection to the phone stays.
+    Off: as before, within about a second. False when the session cannot (it is gone, or not live)."""
+
+    async def background(self, mirror_id: str, on: bool) -> bool: ...
+
+
+@runtime_checkable
+class BackgroundPlayer(Protocol):
+    """Optional extra of a ``PlayerAdapter`` whose window is this TV's own (added 2026-12-28). On: what
+    plays pauses. Off: it comes to the front, and plays on if ``background`` paused it. Its
+    ``PlaybackState.background`` says so meanwhile. ``on_focus(listener)``, optional as well, tells when
+    its window got or lost the keyboard."""
+
+    async def background(self, on: bool) -> None: ...
 
 
 @runtime_checkable

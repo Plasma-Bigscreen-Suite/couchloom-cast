@@ -907,6 +907,7 @@ async def test_mirrored_sound_is_agreed_and_followed(rx):
         "video_codecs": ["VP8", "H264"],
         "stats": True,
         "sound_ahead": True,
+        "background": True,
     }
     body = {"command_id": uuid.uuid4().hex, "audio": True, "profile": "one of tomorrow's"}
     started = await rx.mirror_start(alex, body)

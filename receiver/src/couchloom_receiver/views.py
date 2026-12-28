@@ -86,6 +86,8 @@ def view_item(item: dict[str, Any], viewer: Principal, *, playing: bool = False)
                 "live": bool(live),
             }
         )
+        if item.get("background"):
+            out["background"] = True
     else:
         out["added_at"] = item.get("added_at")
         out["can"] = queue_can(item, viewer)
@@ -115,7 +117,7 @@ def view_mirror(mirror: dict[str, Any] | None, viewer: Principal) -> dict[str, A
     if mirror is None:
         return None
     own = mirror.get("sender_key") == viewer.key
-    out = {k: v for k, v in mirror.items() if k not in ("sender_key", "command_id")}
+    out = {k: v for k, v in mirror.items() if k not in ("sender_key", "command_id", "sounds")}
     out["sender"] = view_sender(mirror["sender"], viewer, own)
     if viewer.publisher:
         out["mirror_id"] = "mirror"

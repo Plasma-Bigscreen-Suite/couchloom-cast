@@ -126,7 +126,7 @@ FocusScope {
             spacing: 18
             BigscreenUI.BusyIndicator {
                 anchors.horizontalCenter: parent.horizontalCenter
-                running: !view.live
+                running: !view.live && cast.awake
             }
             BigscreenUI.Label {
                 objectName: "mirrorConnecting"

@@ -170,7 +170,7 @@ line for the person at the TV.
 - `POST /api/v1/remote` `{"key":"up"|"down"|"left"|"right"|"ok"|"back"|"home"}` (permission `remote`; closed list). `POST /api/v1/remote/text` `{"text"}` only while the receiver reports a focused, authorized text field. `POST /api/v1/remote/power` `{"on":bool}` (permission `wake` for on).
 - Photos: `POST /api/v1/photos/control` `{"action":"next"|"previous"|"goto"|"play"|"pause"|"options","index"?,"options"?}`. `GET /api/v1/immich/albums`, `GET /api/v1/immich/albums/{id}` (permission `private_albums`), thumbnails only through `/api/v1/art/`.
 - Transfers: `POST /api/v1/transfers` `{"name","size","mime"}` → `{"transfer_id","chunk"}`; `PUT /api/v1/transfers/{id}?offset=n` (raw bytes, bounded); `DELETE /api/v1/transfers/{id}`. Size cap and free-space check on the receiver; files are removed on cancel, expiry, session end and at start-up after a crash.
-- Mirror: `POST /api/v1/mirror` `{"command_id","audio"?:bool,"profile"?:string,"sound_ahead"?:number}` → `{"mirror_id","ice":[],"audio"?:bool}` (section 10, Mirroring with sound) then signalling messages `{"type":"mirror_signal","mirror_id","sdp"|"candidate"}` on the events socket (authenticated, same session). `DELETE /api/v1/mirror/{id}`. `GET /api/v1/mirror/{id}/stats` (the sender only).
+- Mirror: `POST /api/v1/mirror` `{"command_id","audio"?:bool,"profile"?:string,"sound_ahead"?:number,"background"?:bool}` → `{"mirror_id","ice":[],"audio"?:bool}` (section 10, Mirroring with sound) then signalling messages `{"type":"mirror_signal","mirror_id","sdp"|"candidate"}` on the events socket (authenticated, same session). `DELETE /api/v1/mirror/{id}`. `GET /api/v1/mirror/{id}/stats` (the sender only).
 - History (opt-in on T16): `GET /api/v1/history`, `DELETE /api/v1/history/{id}`, `DELETE /api/v1/history`, `PUT /api/v1/session/private` `{"private":bool}`. History rows hold Media `ref`s only.
 - Devices: `GET /api/v1/players?type=…`, `PUT /api/v1/players/default` `{"type","player"}` (only with `remember_player` consent and the permission to configure).
 
@@ -185,6 +185,7 @@ the owner snapshot on connect and then the same events plus owner-only ones
 `guest.extend`, `guest.end`, `request.decide {request_id, decision: "play_now"|"queue"|"decline"}`,
 `match.choose {command_id, candidate}`/`match.cancel`, `queue.*`, `control.*`, `photos.*`,
 `mirror.stop {mirror_id?, restore_focus?: bool}`, `mirror.stats {mirror_id}`,
+`mirror.show {mirror_id, shown: bool}`, `tv.window {front: bool, shown: bool}` (section 16),
 `commands.show {command_id}`, `recovery.choose`, `settings.get`, `settings.set {key, value}`,
 `devices.list`, `devices.set_permission`, `devices.revoke`, `connections.list`,
 `connections.test {connection}`, `connections.configure {connection, values}`,
@@ -596,3 +597,44 @@ film plays on untouched.
   trusted. With `anyone` it is a guest: when something plays the receiver disconnects it, and the TV asks
   with a `note` to connect again. Allowed, it gets in within two minutes; declined or unanswered, it is
   turned away for two minutes without another question.
+
+## 16. In the background (2026-12-28)
+
+Additive; logged in `CHANGES.md`. When the TV shows something else, what Couchloom Cast shows in windows of
+its own waits: it is blank and silent and costs next to nothing, and it comes back by itself once
+Couchloom Cast is in front again. The receiver listens all the time. A new cast or mirror opens in front.
+
+**A mirror.** `/info`'s `capabilities.mirror.background: true` says that this TV can do it. **Only then** may
+a phone send `background: true` in `POST /api/v1/mirror`, and with it the phone promises to show its person
+what the TV says. Its `mirror` block then has `background`:
+
+- `false`: shown, as always.
+- `true`: connected (`state` stays `live`), but neither shown nor heard; `audio` is `off`. The phone says so,
+  for example "In the background on the TV". It should stop sending pictures and sound meanwhile (keep the
+  connection and its senders, with their tracks off): the TV drops them undecoded. Nothing needs to be
+  agreed again.
+- back to `false`: the TV asks for a whole picture (a PLI). The phone sends its present screen at once, also
+  when nothing on it moves, and its sound.
+
+The phone never asks its person for the screen again for this. `DELETE /api/v1/mirror/{id}` and the rules for
+its events socket are the same in both. While one mirror waits, another phone's `POST /api/v1/mirror` is not
+`409`: it takes its place, and the first ends.
+
+A mirror whose phone did not send `background` has no such key, and ends when the person goes to the home
+screen, as before: a phone that cannot say it must not believe that it is shown. The same holds for a mirror
+that is not `live` yet and for AirPlay, where another program draws and plays.
+
+**Films and photos** in the TV's own players (`direct`, `immich_viewer`) are paused: `now_playing.status` is
+`paused`, with `background: true` (otherwise the key is absent). A client that does not know the key shows a
+paused cast, which is true. `play` brings a film to the front and plays it on; `pause` keeps it paused, also
+when it is in front again. What a person had paused stays paused. Casts in other apps (Stremio TV, VacuumTube,
+Couchside) are those apps' affair.
+
+**How the TV knows.** The TV app sends `mirror.show {mirror_id, shown: false}` when the home screen came up
+over a mirror (`conflict`: this one cannot wait; the app ends it instead), and `shown: true` when Couchloom Cast is in
+front again. `tv.window {front, shown}` says whether the app's window has the keyboard, and whether it is on the
+screen at all. A film's window that loses the keyboard is only taken to be out of sight when Bigscreen Bridge
+says that another app or none is in front, and no panel (Glance, Ambient, Assist) is open; photos also when no
+window of the TV app is on the screen. When nobody can tell, nothing changes.
+
+Fixtures `requests/mirror-start-background.json`, `responses/snapshot-device-background.json`.

@@ -61,6 +61,8 @@ COMMANDS = {
     "photos.options",
     "photos.control",
     "mirror.stop",
+    "mirror.show",  # added 2026-12-28 (CONTRACT section 16)
+    "tv.window",
     "airplay.close_pin",
     "mirror.stats",  # asked for only while the connection details are on screen
     "recovery.choose",
@@ -94,6 +96,8 @@ COMMANDS = {
 }
 # Other Bigscreen apps the TV app hands over to (T18 Open Couchside, T20 Find in Stremio).
 APPS = {"couchside": "io.github.shreyasajj.Couchside", "stremio": "io.github.shreyasajj.StremioTV"}
+TICK_MS, CLOCK_MS = 250, 1000  # the position of what plays; the clock and countdowns
+UNDER_A_PANEL_MS = 5000
 
 
 class CastModel(QObject):
@@ -103,6 +107,7 @@ class CastModel(QObject):
     clockChanged = Signal()
     artChanged = Signal()
     mirrorStatsChanged = Signal()
+    awakeChanged = Signal()
     commandDetailChanged = Signal()
     commandFinished = Signal(str, str, bool, "QVariant", "QVariant")  # id, command, ok, result, error
     notice = Signal(str, str)  # text, icon name
@@ -140,13 +145,15 @@ class CastModel(QObject):
         backend.message.connect(self._on_message)
         backend.stateChanged.connect(self._on_state)
         self._ticker = QTimer(self)
-        self._ticker.setInterval(250)
         self._ticker.timeout.connect(self._tick)
         self._clock_timer = QTimer(self)
-        self._clock_timer.setInterval(1000)
+        self._clock_timer.setInterval(CLOCK_MS)
         self._clock_timer.timeout.connect(self.clockChanged)
         if not fixture_mode:
             self._clock_timer.start()
+        self._awake = True
+        self._visible = True
+        self._window: dict[str, bool] | None = None  # what the receiver is told about the app window
 
     def start(self) -> None:
         self._backend.start()
@@ -211,6 +218,48 @@ class CastModel(QObject):
     def durationText(self, seconds) -> str:
         return timefmt.duration_text(seconds if isinstance(seconds, (int, float)) else None)
 
+    # -- in the background ---------------------------------------------------------------------
+
+    @Property(bool, notify=awakeChanged)
+    def awake(self) -> bool:
+        """Whether anything here should move: false while another program has the keyboard, or nothing of
+        this app is on the screen."""
+        return self._awake
+
+    @Slot(bool, bool, bool, bool)
+    def windowState(self, awake: bool, visible: bool, front: bool, shown: bool) -> None:
+        """``awake``: one of our windows has the keyboard; ``visible``: one is on the screen, perhaps under
+        a panel. ``front`` and ``shown`` are the same of the app window alone, for the receiver."""
+        if self._fixture:
+            return
+        returned = (awake and not self._awake) or (visible and not self._visible)
+        changed, self._awake, self._visible = awake != self._awake, awake, visible
+        if changed:
+            self.awakeChanged.emit()
+        self._pace()
+        if returned:  # what stood still is brought up to date at once
+            self.clockChanged.emit()
+            self._tick()
+        window = {"front": front, "shown": shown}
+        if window != self._window:
+            self._window = window
+            self._tell_window()
+
+    def _tell_window(self) -> None:
+        if self._window is not None and self._said_hello:
+            self._send("tv.window", self._window, quiet=True)
+
+    def _pace(self) -> None:
+        """Nothing is counted for a screen nobody sees, and only now and then under a panel."""
+        for timer, interval in ((self._clock_timer, CLOCK_MS), (self._ticker, TICK_MS)):
+            timer.setInterval(interval if self._awake else UNDER_A_PANEL_MS)
+        seen = self._awake or self._visible
+        for timer, wanted in ((self._clock_timer, not self._fixture), (self._ticker, self._moving())):
+            if not (seen and wanted):
+                timer.stop()
+            elif not timer.isActive():
+                timer.start()
+
     # -- snapshot ----------------------------------------------------------------------------
 
     @Property("QVariantMap", notify=snapshotChanged)
@@ -251,6 +300,7 @@ class CastModel(QObject):
             if not self._said_hello:
                 # Tells the receiver the TV app is up, so it does not start another for a surface.
                 self._said_hello = bool(self._send("hello", {"client": "tv"}, quiet=True))
+                self._tell_window()
             if self._command_detail_for:
                 self.followCommand(self._command_detail_for)  # it may have changed in the meantime
         elif kind == "event":
@@ -280,7 +330,7 @@ class CastModel(QObject):
                 if ok and isinstance(result, dict) and isinstance(result.get("items"), list):
                     self._set_snapshot({**self._snapshot, "history": result["items"]})
                 return
-            if command == "hello":
+            if command in ("hello", "tv.window"):  # an older receiver doesn't know the second
                 return
             if command == "commands.get":
                 self._set_command_detail(message.get("result") if ok else None)
@@ -323,16 +373,11 @@ class CastModel(QObject):
 
     def _update_playback(self) -> None:
         self._position_ms = timefmt.seconds_to_ms(self._position_seconds())
-        running = (
-            not self._fixture
-            and self._now_playing().get("status") == "playing"
-            and bool(self._now_playing().get("rate"))
-        )
-        if running and not self._ticker.isActive():
-            self._ticker.start()
-        elif not running:
-            self._ticker.stop()
+        self._pace()
         self.playbackChanged.emit()
+
+    def _moving(self) -> bool:
+        return not self._fixture and self.playing
 
     def _tick(self) -> None:
         self._position_ms = timefmt.seconds_to_ms(self._position_seconds())

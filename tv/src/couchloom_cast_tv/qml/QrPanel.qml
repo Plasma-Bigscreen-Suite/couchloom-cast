@@ -32,7 +32,7 @@ Rectangle {
     }
     BigscreenUI.BusyIndicator {
         anchors.centerIn: parent
-        running: panel.busy && panel.text === ""
+        running: panel.busy && panel.text === "" && cast.awake
         Kirigami.Theme.textColor: "#0C1118"
     }
     Column {

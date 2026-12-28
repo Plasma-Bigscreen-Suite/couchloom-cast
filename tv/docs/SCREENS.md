@@ -127,6 +127,14 @@ States with a way forward:
 - **Glow.** The soft teal light from the top right is a still radial gradient (no motion), and it
   is not drawn when a high-contrast theme is active.
 
+## In the background
+
+While no window of this app has the keyboard, nothing in it is animated (`cast.awake`), and the clock and
+the position of what plays count once in 5 seconds, for whoever still sees them under a panel. When no
+window is on the screen (the home screen) they do not count at all, and Qt draws nothing. All of it is
+brought up to date the moment the app is in front again. The receiver is told (`tv.window`), so photos
+do not pass by unseen (CONTRACT section 16).
+
 ## Mirroring and the remote
 
 A mirrored phone is a session, not a question, so T12 holds the screen and every key from its
@@ -137,7 +145,7 @@ A mirrored phone is a session, not a question, so T12 holds the screen and every
 | OK | shows them | the focused control; focus starts on Hide controls, so OK twice does nothing |
 | D-pad | nothing (the key is used up) | moves between the controls |
 | Back | "Stop mirroring?", focus on Keep | closes the connection details, else the same question |
-| Home | the home screen, and mirroring ends | the same |
+| Home | the home screen; mirroring waits in the background, or ends (below) | the same |
 | Volume, mute, power | as always | as always |
 
 - **Controls** come up with the first picture and go after 3 seconds without a key, except while the
@@ -163,8 +171,15 @@ A mirrored phone is a session, not a question, so T12 holds the screen and every
   Glance panel, the home overlay or the power menu that the person opens later keeps it until it
   closes.
 - **Home** minimizes every application window, which an overlay is not. `MirrorTask`, a clear
-  application window, goes with the others and so tells the app: it sends `mirror.stop` with
-  `restore_focus: false` and lets go.
+  application window, goes with the others and so tells the app. When the phone can tell its person
+  (`mirror.background` is there) and its picture has come, the app sends `mirror.show` with
+  `shown: false` and lets go: the overlay, the curtain and the player's window are gone, and the
+  mirror comes back when "Screen mirroring" is opened in the task list or Couchloom Cast is opened.
+  Otherwise it sends `mirror.stop` with `restore_focus: false`, and the session ends. Closing "Screen
+  mirroring" in the task list always ends it. The app of an earlier start stays only for its task
+  entry: the one that was opened shows the mirror.
+- **Another app over a mirror** without Home (something else opened it) changes nothing: the overlay
+  still has the keys, and to it a panel that the person opened looks the same.
 - **Never locked.** The surface goes when `mirror` goes (the phone stops or is lost), at once on
   Stop (also when the receiver doesn't answer: the stop is sent again on reconnection), and when the
   receiver has been away for 3 seconds. If the player dies the screen is black, and Back works.

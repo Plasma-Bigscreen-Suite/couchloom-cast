@@ -58,7 +58,7 @@ BigscreenUI.Page {
         objectName: "testBusy"
         anchors.centerIn: parent
         visible: page.checking
-        running: visible
+        running: visible && cast.awake
     }
 
     ColumnLayout {

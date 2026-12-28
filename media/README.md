@@ -85,6 +85,12 @@ ends and the phone is told. A phone that vanishes is `stalled` after 3 seconds w
 and its session ends after 10. Its Wayland app id is
 `io.github.plasmabigscreensuite.CouchloomCast.mirror`, its title "Couchloom Cast screen mirroring".
 
+**In the background** (`background`). The window and the sound output are closed, and the encoded pictures and
+packets of sound are dropped before the decoder. What comes before that stays: connection checks, counting,
+feedback about bitrate and losses, so the phone's estimate of the link is as good as before when it returns.
+Then a new window and output are opened and a whole picture is asked for; the cut and the wait for lip sync
+start anew.
+
 **Network.** UDP both ways on one port per home address of the TV, no STUN or TURN. The port is any the
 system picks (`/proc/sys/net/ipv4/ip_local_port_range`), or one of a range for a firewall between
 networks: `<config>/media/mirror.json` with `{"ports": "47800-47819"}`, read when the receiver starts.

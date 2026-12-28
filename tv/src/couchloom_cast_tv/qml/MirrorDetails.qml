@@ -65,7 +65,7 @@ GridLayout {
         interval: 1000
         repeat: true
         triggeredOnStart: true
-        running: panel.visible && panel.mirrorId !== ""
+        running: panel.visible && panel.mirrorId !== "" && cast.awake
         onTriggered: cast.requestMirrorStats(panel.mirrorId)
     }
 

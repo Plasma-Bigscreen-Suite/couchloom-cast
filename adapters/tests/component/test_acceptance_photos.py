@@ -185,3 +185,43 @@ async def test_immich_viewer_info(photos, tmp_path):
     assert (await ImmichViewerAdapter(photos).info()).reachable
     nothing = await ImmichViewerAdapter(ImmichPhotoSource()).info()
     assert not nothing.installed and "not connected" in nothing.note
+
+
+async def test_no_photo_passes_by_while_the_tv_shows_something_else(photos, immich):
+    resolution = await ImmichResolver(photos).resolve_selection(album_id=fx.ITALIAN_ALBUM)
+    viewer = ImmichViewerAdapter(photos, tick=0.01)
+    await viewer.background(True)  # nothing is shown
+    await viewer.open(OpenRequest("cmd-album", resolution.candidates[0].media))
+    session = viewer.session
+    session.set_options(duration=3)
+    now = [0.0]
+    session.clock = lambda: now[0]
+    session.goto(0)
+    await viewer.background(True)
+    await viewer.background(True)
+    state = await viewer.state()
+    assert state.status == "paused" and state.background and not session.playing
+    now[0] = 60.0
+    await asyncio.sleep(0.05)
+    assert session.index == 0
+    await viewer.background(False)
+    state = await viewer.state()
+    assert state.status == "playing" and not state.background
+    now[0] = 64.0
+    await asyncio.sleep(0.05)
+    assert session.index == 1  # the clock goes on
+    # paused by a person: it stays so in front
+    session.pause()
+    await viewer.background(True)
+    await viewer.background(False)
+    assert not session.playing and not (await viewer.state()).background
+    session.play()
+    await viewer.background(True)
+    assert (await viewer.control("pause", None, None)).ok
+    await viewer.background(False)
+    assert not session.playing
+    # and started by one, from another room
+    await viewer.background(True)
+    assert (await viewer.control("play", None, None)).ok and session.playing
+    assert not (await viewer.state()).background
+    await viewer.close()

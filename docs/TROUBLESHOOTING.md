@@ -109,7 +109,7 @@ The mirror has the remote's keys until it ends, so nothing behind it moves:
 | OK | shows the controls, with Hide controls focused; they go by themselves after 3 seconds |
 | D-pad | moves between the controls; does nothing while they are hidden |
 | Back | closes Connection details, else asks "Stop mirroring?" with Keep focused |
-| Home | ends mirroring and shows the home screen |
+| Home | shows the home screen; mirroring waits in the background (blank and silent) and is back when Couchloom Cast is opened. It ends instead with AirPlay, and with a phone app that does not know the background |
 | Volume, mute, power | as always |
 
 - **Connection details** shows the same numbers as the log (rates, lost packets, pauses, sound), once a

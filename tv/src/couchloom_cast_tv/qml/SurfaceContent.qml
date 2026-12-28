@@ -12,6 +12,10 @@ import org.kde.bigscreen.ui as BigscreenUI
 // snapshot's `mirror` goes, this surface stays up and keeps the remote's keys. A decision that
 // comes in between is shown over it, and mirroring is back the moment that is decided.
 //
+// A person who goes to the home screen leaves the mirror, but the phone goes on: nothing is shown or
+// heard (`resting`) until Couchloom Cast is in front again. A phone that could not tell its person so
+// has no `background` in its `mirror`: its session ends, as does one that is not live yet.
+//
 // A surface can only be answered through the receiver. When the receiver is gone for `lostAfter`
 // (not the blink of a reconnect), nothing here can be, so everything is hidden and the keys let go.
 FocusScope {
@@ -29,8 +33,15 @@ FocusScope {
     property string mirrorRaised: ""        // the session the receiver raised the surface for
     property string mirrorStopped: ""       // the session stopped here (hidden until it is gone)
     property string stopId: ""              // that command's id, to bring it back if refused
-    readonly property bool mirroring: mirrorId !== "" && mirrorId === mirrorRaised && mirrorId !== mirrorStopped
-                                      && !receiverLost
+    property string mirrorLeft: ""          // the session put into the background here
+    property string mirrorWanted: ""        // the one asked back into the front here
+    property string mirrorElsewhere: ""     // the one another window of this app brought back: it is there
+    property string showId: ""              // the id of the command that said either
+    readonly property bool background: !!mirror && mirror.background === true
+    readonly property bool raised: mirrorId !== "" && mirrorId === mirrorRaised && mirrorId !== mirrorStopped
+                                   && !receiverLost
+    readonly property bool mirroring: raised && mirrorId !== mirrorLeft && mirrorId !== mirrorElsewhere && !background
+    readonly property bool resting: raised && mirrorId === mirrorLeft
     property int lostAfter: 3000
     property bool receiverLost: false
 
@@ -70,11 +81,38 @@ FocusScope {
     // or the receiver no longer answers: a stop that did not arrive is sent again on reconnection.
     // `wentHome`: the person pressed Home, so the app from before must not come to the front.
     function stopMirror(wentHome: bool): void {
-        if (!mirroring)
+        if (!mirroring && !resting)
             return
         const id = mirrorId
         stopId = cast.send("mirror.stop", wentHome ? { mirror_id: id, restore_focus: false } : { mirror_id: id })
         mirrorStopped = id
+    }
+
+    // The person went to the home screen.
+    function leaveMirror(): void {
+        if (!mirroring)
+            return
+        if (mirror.background !== false || mirror.state !== "live")
+            return stopMirror(true)
+        mirrorLeft = mirrorId
+        showId = cast.send("mirror.show", { mirror_id: mirrorId, shown: false })
+    }
+
+    // Couchloom Cast is in front again.
+    function bringBack(): void {
+        if (mirrorId === "" || mirrorId === mirrorWanted || !(background || resting))
+            return
+        mirrorWanted = mirrorId
+        mirrorElsewhere = ""
+        showId = cast.send("mirror.show", { mirror_id: mirrorId, shown: true })
+    }
+
+    onBackgroundChanged: {
+        if (background || mirrorId === "")
+            return
+        if (mirrorWanted !== mirrorId)
+            mirrorElsewhere = mirrorId
+        mirrorLeft = mirrorWanted = ""
     }
 
     function raise(): void {
@@ -103,6 +141,13 @@ FocusScope {
             // refused, and not because the session is over already: it is still on the screen
             if (id === content.stopId && !ok && (error || {}).code !== "not_found")
                 content.mirrorStopped = ""
+            if (id === content.showId && !ok) {
+                content.mirrorWanted = ""
+                if (content.resting && !content.background) {     // it cannot wait: end it, as Home did
+                    content.stopMirror(true)
+                    content.mirrorLeft = ""
+                }
+            }
         }
         function onConnectionChanged() {
             if (cast.connection !== "online")
@@ -110,6 +155,8 @@ FocusScope {
             content.receiverLost = false
             if (content.mirrorId !== "" && content.mirrorId === content.mirrorStopped)
                 content.stopId = cast.send("mirror.stop", { mirror_id: content.mirrorId })
+            else if (content.resting && !content.background)
+                content.showId = cast.send("mirror.show", { mirror_id: content.mirrorId, shown: false })
         }
     }
 

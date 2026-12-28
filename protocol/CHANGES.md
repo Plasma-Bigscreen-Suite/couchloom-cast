@@ -3,6 +3,18 @@
 Additive changes to `CONTRACT.md` and `ports.py`, newest first. One line each: date, who, what, why.
 Read this before relying on anything not in the base contract.
 
+### 2026-12-28: what nobody sees waits (`feat/background-rest`)
+
+Additive; the protocol stays 1. CONTRACT section 16. Why: the owner asked that casting costs nothing while the TV shows something else, and comes back by itself.
+
+- `capabilities.mirror` gains `background: true`: send the key `background: true` in `POST /mirror` only then, and only from a phone that shows its person what it means. That mirror's block has `background` (bool): true while it is connected but neither shown nor heard. Fixture `requests/mirror-start-background.json`.
+- **Behaviour:** Home during such a mirror no longer ends it. For a phone that does not send the key it still does; an app that wants the new behaviour has to be changed.
+- **Behaviour:** `POST /mirror` while another mirror is in the background takes its place, where it was `409`.
+- `now_playing` gains `background: true` while a film or a slideshow of the TV's own players was paused because the TV shows something else; absent otherwise. **Behaviour:** they used to go on unseen. Fixture `responses/snapshot-device-background.json`.
+- UI socket: `mirror.show {mirror_id, shown}` and `tv.window {front, shown}`. An older receiver answers "Unknown command"; it never sends `mirror.background`, so the first is not sent to it.
+- `ports.py`: optional `MirrorBackground` and `BackgroundPlayer`; `PlaybackState.background`.
+- Requested of the phone app: send the key; show "in the background on the TV" for `mirror.background: true` in the app and its notification; turn its picture and sound tracks off meanwhile, without closing the connection or the screen capture; send a whole picture at once when it is false again; word `now_playing.background` as "waiting" rather than "paused" if it likes.
+
 ### 2026-12-27: a landscape phone fills the screen (`feat/mirror-fill-landscape`)
 
 Additive; the protocol stays 1. CONTRACT sections 8 and 10.

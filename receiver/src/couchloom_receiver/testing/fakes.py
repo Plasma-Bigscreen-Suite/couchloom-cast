@@ -240,6 +240,18 @@ class FakeCouchside(FakePlayer):
         return ControlResult(self.show_problem is None, self.show_problem)
 
 
+class FakeOwnPlayer(FakePlayer):
+    """Has a window of this TV's own (``BackgroundPlayer``)."""
+
+    def on_focus(self, listener: Callable[[bool], None]) -> None:
+        self.focus = listener  # the test calls it
+
+    async def background(self, on: bool) -> None:
+        self.controls.append(("background", on, None))
+        if self.current is not None and self.current.status in ("playing", "paused"):
+            self.emit(status="paused" if on else "playing", background=on)
+
+
 def _sign_in_rule(request: OpenRequest) -> Problem | None:
     if request.media.type == "webpage" and "/watch/" in str(request.media.ref.get("url", "")):
         return Problem("sign_in_required", "This page needs a sign-in", ("find_in_stremio", "mirror"))
@@ -260,14 +272,14 @@ def default_players() -> list[FakePlayer]:
             volume=Volume("absolute", 0.42, False, "Living Room speaker"),
             show_next=True,
         ),
-        FakePlayer(
+        FakeOwnPlayer(
             "direct",
             "Video player",
             ("file", "stream", "webpage"),
             fail_rule=_sign_in_rule,
             makes_sound=True,
         ),
-        FakePlayer(
+        FakeOwnPlayer(
             "immich_viewer",
             "Immich",
             ("immich_assets", "immich_album"),
@@ -601,13 +613,27 @@ class FakeMirrorReceiver:
         self.fail_next = False
         self.sound = True  # whether this TV can play the phone's sound
         self.asked: list[tuple[bool, str | None]] = []  # (audio, profile) of every start
+        self.turns: list[tuple[str, bool]] = []  # to the background, and back
+        self.can_turn: bool | None = True  # None: it breaks
         self.fills: list[bool] = []  # "Fill the screen in landscape", as it was given
 
     def fill_landscape(self, on: bool) -> None:
         self.fills.append(on)
 
     def capabilities(self) -> dict[str, Any]:
-        return {"audio": self.sound, "video_codecs": ["VP8", "H264"], "stats": True, "sound_ahead": True}
+        return {
+            "audio": self.sound,
+            "video_codecs": ["VP8", "H264"],
+            "stats": True,
+            "sound_ahead": True,
+            "background": True,
+        }
+
+    async def background(self, mirror_id: str, on: bool) -> bool:
+        self.turns.append((mirror_id, on))
+        if self.can_turn is None:
+            raise RuntimeError("the window did not close")
+        return self.can_turn
 
     async def stats(self, mirror_id: str) -> dict[str, Any] | None:
         if mirror_id not in self.senders:

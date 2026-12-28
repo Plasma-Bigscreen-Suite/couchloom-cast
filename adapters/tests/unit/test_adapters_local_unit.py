@@ -306,3 +306,21 @@ def test_only_the_receivers_own_player_needs_the_sound_freed_for_it():
     """The browser takes the screen from the app before it, which gives up its sound with it."""
     assert DirectAdapter.makes_sound is True
     assert not isinstance(BrowserAdapter(StubFetcher()), OwnSound)
+
+
+async def test_direct_passes_on_the_window_and_the_background(tmp_path):
+    adapter, _root, _proxies = direct(tmp_path)
+    asked, seen = [], []
+
+    async def background(on):
+        asked.append(on)
+        if adapter.player.error:
+            raise adapter.player.error
+
+    adapter.player.background, adapter.player.focus_listeners = background, []
+    adapter.on_focus(seen.append)
+    adapter.player.focus_listeners[0](False)
+    await adapter.background(True)
+    adapter.player.error = MpvError("mpv is not running")
+    await adapter.background(False)  # its state tells it
+    assert asked == [True, False] and seen == [False]

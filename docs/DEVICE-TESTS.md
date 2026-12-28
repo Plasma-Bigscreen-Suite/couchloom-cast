@@ -114,12 +114,32 @@ sound; T10 needs older ones.
 | F02 | The same with the Android remote (Bigscreen Remote) | as F01 | manual, needs hardware |
 | F03 | Back, with the controls hidden, shown, and with Connection details open | closes the details first; otherwise asks "Stop mirroring?" with Keep focused; a second Back keeps mirroring | manual, needs hardware |
 | F04 | Mirror over the launcher, then over a playing app; end it with Stop mirroring each time | what was in front before is in front again, with the focus where it was | manual, needs hardware |
-| F05 | The same, ended with Home | the home screen, not the app from before; the phone says that mirroring ended | manual, needs hardware |
+| F05 | The same, ended with Home, with a phone app that does not know the background | the home screen, not the app from before; the phone says that mirroring ended | manual, needs hardware |
 | F06 | A Plasma Glance notice while mirroring, then open its panel and close it | the notice takes no keys; the panel has the keys while it is open, and mirroring has them again after it | manual, needs hardware |
 | F07 | Meta (the home overlay) and the power menu while mirroring, each closed again | as the panel in F06; none of them ends the mirror | manual, needs hardware |
 | F08 | Mirror for longer than Plasma Ambient's idle time without a key; then start a mirror while Ambient shows | Ambient does not start; the mirror is on the screen, not behind Ambient. Known: Ambient may come back at its next change of input, until its `stop` also clears the idle state (a change in plasma-ambient) | manual, needs hardware |
 | F09 | `systemctl --user restart couchloom-castd` while mirroring | the mirror goes from the TV within 3 s, the remote works in what was behind it, and the phone says that mirroring ended | manual, needs hardware |
 | F10 | An iPhone over AirPlay: its screen, a video from an app, then Back, Home and Stop | the picture is not covered; the same keys, without Connection details; "Stop video" for a video | manual, needs hardware |
+
+## In the background
+
+Watch the load with `top` on the TV (`couchloom-castd`, `couchloom-cast`, `mpv`). B01 to B05 need a phone app
+that sends `background` (CONTRACT section 16); with an older one, Home ends the mirror (F05).
+
+| # | Do | Expect | Status |
+|---|---|---|---|
+| B01 | Mirror with sound, press Home, wait a minute | the home screen at once, silence, no `mpv` of the mirror, `couchloom-castd` near what it takes when idle; the phone says "in the background" within 2 s | manual, needs hardware |
+| B02 | From B01, open Couchloom Cast from its tile; again, from "Screen mirroring" in the task list | picture and sound are back within about a second, without a question on the phone, in step; the remote's keys are the mirror's; Home works again | manual, needs hardware |
+| B03 | B01 and B02 with a phone whose screen stands still, and with a film in landscape | the same; the landscape picture fills the screen as before | manual, needs hardware |
+| B04 | From B01, stop on the phone; and close "Screen mirroring" in the task list | the mirror ends on both | manual, needs hardware |
+| B05 | From B01, mirror a second phone; from B01, cast a film | either comes to the front | manual, needs hardware |
+| B06 | A film cast to the TV's own video player, then Home; back through the task list; again, back by opening Couchloom Cast | paused within about 2 s and shown as paused on the phone; it plays on from there, in front | manual, needs hardware |
+| B07 | The film, then open and close a Glance panel | it plays on under it | manual, needs hardware |
+| B08 | The film, then the power menu, and the home overlay (Meta) | known: the bridge does not know these, so the film may pause while they are open; it plays on after | manual, needs hardware |
+| B09 | The film, then open Stremio TV from a phone; close it | the film pauses while Stremio TV is in front | manual, needs hardware |
+| B10 | Photos in the slideshow, Home for a minute, and back | the same photo, and the slideshow goes on | manual, needs hardware |
+| B11 | Pause the film by hand, Home, and back | it is still paused | manual, needs hardware |
+| B12 | On the home screen with nothing cast: a guest's request, a trusted phone's cast, pairing | each comes to the front as always | manual, needs hardware |
 
 ## Casting
 

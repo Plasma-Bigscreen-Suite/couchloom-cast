@@ -23,7 +23,7 @@ FocusScope {
         visible: layer.loading
         BigscreenUI.BusyIndicator {
             anchors.horizontalCenter: parent.horizontalCenter
-            running: layer.loading
+            running: layer.loading && cast.awake
         }
         BigscreenUI.Label {
             anchors.horizontalCenter: parent.horizontalCenter

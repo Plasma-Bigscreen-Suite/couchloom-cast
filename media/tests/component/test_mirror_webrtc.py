@@ -748,6 +748,7 @@ async def test_what_this_tv_can_do(need):
         "video_codecs": ["VP8", "H264"],
         "stats": True,
         "sound_ahead": True,
+        "background": True,
     }
     there = True
     receiver = WebRTCMirrorReceiver(Windows(), output=FakeOutput, sound=lambda: there)
@@ -887,3 +888,100 @@ async def test_nobody_outside_the_home_network_becomes_a_candidate(lan_connectio
     assert len(refused) == 4 and len(connection.remote_candidates) == 1
     connection._add_remote_candidate(named, "192.168.1.41")
     assert len(connection.remote_candidates) == 2
+
+
+async def test_behind_something_else_a_mirror_costs_nothing_and_comes_back(need, caplog):
+    need(aiortc_available(), "aiortc is not installed")
+    caplog.set_level(logging.INFO)
+    windows, outputs = Windows(), []
+
+    def output() -> FakeOutput:
+        outputs.append(FakeOutput())
+        return outputs[-1]
+
+    receiver = WebRTCMirrorReceiver(windows, output=output, connect_timeout=20)
+    receiver.reports, receiver.report_every = (), 0.2
+    receiver.silent, receiver.gone = 2.0, 4.0
+    said = []
+    receiver.subscribe(lambda state: said.append((state.state, state.stalled)))
+    assert not await receiver.background("m1", True)  # no such mirror
+    screen = pictures(lambda _n: (320, 240))
+    phone, *_ = await connect_phone(receiver, "m1", screen, need, offer_audio=True, audio=True)
+    assert not await receiver.background("m1", True)  # it has not shown anything yet
+    await until_state(
+        receiver, lambda: receiver.state("m1").state == "live" and receiver.state("m1").audio == "playing"
+    )
+
+    assert await receiver.background("m1", True)
+    assert windows.made[0].closed and outputs[0].closed.is_set()  # blank and silent when it returns
+    assert receiver.state("m1").audio == "off" and receiver.state("m1").state == "live"
+    assert await receiver.background("m1", True)  # said twice
+    await asyncio.sleep(0.3)  # what the decoders had left
+    caplog.clear()
+    session = receiver.sessions["m1"]
+    decoded, packets, played = session.stats.decoded, session.stats.packets, outputs[0].played
+    await asyncio.sleep(4.5)  # longer than a phone may be silent
+    assert session.stats.decoded == decoded and outputs[0].played == played
+    assert session.stats.packets > packets and set(said) <= {("connecting", False), ("live", False)}
+    assert len(windows.made) == 1 and "pictures per second" not in caplog.text
+    stats = await receiver.stats("m1")
+    assert stats["connection"] == "connected" and stats["video"]["presented_fps"] == 0
+
+    began = time.monotonic()
+    assert await receiver.background("m1", False)
+    await until_state(
+        receiver, lambda: receiver.state("m1").window == 2 and receiver.state("m1").audio == "playing"
+    )
+    assert time.monotonic() - began < 2  # with a whole picture that was asked for, on the same connection
+    assert len(windows.made) == len(outputs) == 2 and windows.made[1].shown[0][0] - began < 1.5
+    assert session.stats.longest_stall < 2 and session.stats.restarts == 0  # not the time in the background
+    assert await receiver.background("m1", False)
+    await phone.close()
+    await receiver.stop("m1")
+    assert windows.made[1].closed and outputs[1].closed.is_set()
+
+
+@pytest.mark.parametrize("ending", ["breaks", "hangs"])
+async def test_a_window_closed_for_the_background_has_not_failed(need, caplog, ending):
+    need(aiortc_available(), "aiortc is not installed")
+    windows = Windows()
+    receiver = WebRTCMirrorReceiver(windows, connect_timeout=20)
+    phone, *_ = await connect_phone(receiver, "m1", pictures(lambda _n: (320, 240)), need)
+    await until_state(receiver, lambda: receiver.state("m1").state == "live")
+    window = windows.made[0]
+    window.open.clear()  # it is taking a picture when the person goes home
+    session = receiver.sessions["m1"]
+    async with asyncio.timeout(5):
+        while session.stats._handed is None:
+            await asyncio.sleep(0.01)
+    if ending == "breaks":
+        assert await receiver.background("m1", True)
+        window.broken = True
+        window.open.set()
+        await asyncio.sleep(0.2)
+        assert await receiver.background("m1", False)
+    else:  # it only answers when its successor is there
+        assert await receiver.background("m1", True) and await receiver.background("m1", False)
+        window.broken = True
+        window.open.set()
+    await until_state(receiver, lambda: receiver.state("m1").window == 2)
+    assert session.stats.restarts == 0 and len(windows.made) == 2 and "the window failed" not in caplog.text
+    await phone.close()
+    await receiver.stop("m1")
+
+
+async def test_a_mirror_that_ends_on_its_way_back_opens_nothing(need):
+    need(aiortc_available(), "aiortc is not installed")
+    windows = Windows()
+    receiver = WebRTCMirrorReceiver(windows, connect_timeout=20)
+    phone, *_ = await connect_phone(receiver, "m1", pictures(lambda _n: (320, 240)), need)
+    await until_state(receiver, lambda: receiver.state("m1").state == "live")
+    assert await receiver.background("m1", True)
+    session = receiver.sessions["m1"]
+    async with session.turning:
+        back = asyncio.create_task(receiver.background("m1", False))
+        await asyncio.sleep(0)
+        await receiver.stop("m1")
+    await back
+    assert len(windows.made) == 1
+    await phone.close()

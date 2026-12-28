@@ -83,7 +83,7 @@ SettingsPane {
         Layout.alignment: Qt.AlignHCenter
         Layout.topMargin: 30
         visible: pane.list === null && pane.listError === ""
-        running: visible
+        running: visible && cast.awake
     }
     CastRow {
         objectName: "playersRetry"

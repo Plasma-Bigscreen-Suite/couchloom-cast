@@ -218,6 +218,34 @@ BigscreenUI.ApplicationWindow {
         }
     }
 
+    // -- in the background --------------------------------------------------------------------
+
+    // On the home screen, and behind another app, nothing here moves or counts (`cast.awake`), and the
+    // receiver knows. A mirror that was left comes back with this window.
+    readonly property bool inFront: visible && windowWatch.focusWindow === root
+    property bool onScreen: false
+    readonly property bool surfaceUp: !!surfaceWindow && surfaceWindow.visible
+    readonly property string windowState: [!!windowWatch.focusWindow, onScreen || surfaceUp, inFront, onScreen].join()
+    onWindowStateChanged: settled.restart()
+    Component.onCompleted: windowWatch.watch(root)
+    Connections {
+        target: windowWatch
+        function onExposedChanged(window, exposed) {
+            if (window === root)
+                root.onScreen = exposed
+        }
+    }
+    Timer {
+        // Between two of our own windows the keyboard is nobody's for a moment.
+        id: settled
+        interval: 250
+        onTriggered: {
+            cast.windowState(!!windowWatch.focusWindow, root.onScreen || root.surfaceUp, root.inFront, root.onScreen)
+            if (root.inFront && root.surfaceWindow)
+                root.surfaceWindow.content.bringBack()
+        }
+    }
+
     // -- layers over everything -----------------------------------------------------------
 
     // Loading and offline: a way forward instead of a blank screen.

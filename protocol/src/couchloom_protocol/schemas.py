@@ -445,6 +445,9 @@ MIRROR_START = Obj(
         # added 2026-12-25, only for a receiver whose capabilities.mirror has it: seconds the stamps on
         # the sound are earlier than those on the picture of the same moment
         "sound_ahead": Num(-0.5, 0.5),
+        # added 2026-12-28, only for a receiver whose capabilities.mirror has it: the phone shows what
+        # `background` in the `mirror` block says
+        "background": Bool(),
     },
 )
 MIRROR_SIGNAL = Obj(
@@ -473,7 +476,10 @@ MIRROR_STOP = Obj({}, {"mirror_id": Maybe(ID), "restore_focus": Bool()}, extra=T
 
 MIRROR_CAPABILITIES = Obj(  # added 2026-12-23
     {"audio": Bool(), "video_codecs": Arr(Str(16, 1), 16), "stats": Bool()},
-    {"sound_ahead": Bool()},  # added 2026-12-25: `POST /mirror` takes it
+    {
+        "sound_ahead": Bool(),  # added 2026-12-25: `POST /mirror` takes it
+        "background": Bool(),  # added 2026-12-28: `POST /mirror` takes it
+    },
     extra=True,
 )
 INFO = Obj(
@@ -585,6 +591,7 @@ NOW_PLAYING = OneOf(
             "capabilities": Arr(Str(enum=C.CAPABILITIES), 20),
             "volume": VOLUME,
             "detail": DETAIL,
+            "background": Bool(),  # added 2026-12-28: true, or absent
         },
         extra=True,
     ),
@@ -661,6 +668,7 @@ MIRROR = Obj(
         "stalled": Bool(),  # added 2026-12-23
         "content": Str(enum=("screen", "video")),  # added 2026-12-23: AirPlay only
         "window": Int(0),  # added 2026-12-23
+        "background": Bool(),  # added 2026-12-28: only for a phone that said it knows it
     },
     extra=True,
 )

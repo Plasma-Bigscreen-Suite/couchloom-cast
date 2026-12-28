@@ -154,6 +154,11 @@ class UiServer:
             sub.tv_app = d.get("client") == "tv"
             return {"tv_id": r.identity.tv_id, "session_id": r.session_id}
 
+        async def window(sub: Subscriber, d: dict[str, Any]) -> Any:
+            sub.front, sub.shown = _arg(d, "front", bool), _arg(d, "shown", bool)
+            r.background.tv_changed()
+            return {"ok": True}
+
         async def state(sub: Subscriber, d: dict[str, Any]) -> Any:
             return r.snapshot(sub.principal)
 
@@ -203,6 +208,7 @@ class UiServer:
         p = lambda sub: sub.principal
         return {
             "hello": hello,
+            "tv.window": window,
             "state": state,
             "pairing.offer": sync(lambda s, d: r.pairing_offer()),
             "pairing.cancel": sync(lambda s, d: r.pairing_cancel_offer()),
@@ -261,6 +267,7 @@ class UiServer:
                 schemas.validate("mirror_stop", d).get("mirror_id"),
                 restore_focus=d.get("restore_focus", True),
             ),
+            "mirror.show": lambda s, d: r.mirror_show(p(s), _arg(d, "mirror_id"), _arg(d, "shown", bool)),
             "mirror.stats": lambda s, d: r.mirror_stats(p(s), d.get("mirror_id")),
             "airplay.close_pin": sync(lambda s, d: r.airplay.close_pin(_arg(d, "pin_id"))),
             "airplay.log": sync(lambda s, d: r.airplay.log()),

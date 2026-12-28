@@ -7,8 +7,8 @@ import org.kde.layershell as LayerShell
 // its place. It takes the keyboard exclusively while a decision is open and lets go after.
 //
 // While a phone's screen is mirrored two more windows belong to it: a black curtain over the home
-// screen, under the picture, and MirrorTask, which notices Home. Home ends the session: mirroring
-// is something in front, and the TV cannot keep it there and show the home screen too.
+// screen, under the picture, and MirrorTask, which notices Home. Home puts the session into the
+// background (SurfaceContent.qml says when it ends it instead), and MirrorTask waits in the task list.
 Window {
     id: surfaceWindow
     objectName: "surfaceWindow"
@@ -50,9 +50,15 @@ Window {
         id: task
         width: surfaceWindow.width
         height: surfaceWindow.height
-        running: content.mirroring
+        running: content.mirroring || content.resting
+        front: content.mirroring
         onLeft: {
             surfaceWindow.appWasActive = false      // the home screen is what the person wants now
+            content.leaveMirror()
+        }
+        onReturned: content.bringBack()
+        onClosed: {
+            surfaceWindow.appWasActive = false
             content.stopMirror(true)
         }
     }
