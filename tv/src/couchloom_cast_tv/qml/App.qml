@@ -225,7 +225,9 @@ BigscreenUI.ApplicationWindow {
     readonly property bool inFront: visible && windowWatch.focusWindow === root
     property bool onScreen: false
     readonly property bool surfaceUp: !!surfaceWindow && surfaceWindow.visible
-    readonly property string windowState: [!!windowWatch.focusWindow, onScreen || surfaceUp, inFront, onScreen].join()
+    readonly property bool seen: onScreen || surfaceUp
+    readonly property bool awake: seen && !!windowWatch.focusWindow     // Qt may leave the focus with a hidden window
+    readonly property string windowState: [awake, seen, inFront, onScreen].join()
     onWindowStateChanged: settled.restart()
     Component.onCompleted: windowWatch.watch(root)
     Connections {
@@ -240,7 +242,7 @@ BigscreenUI.ApplicationWindow {
         id: settled
         interval: 250
         onTriggered: {
-            cast.windowState(!!windowWatch.focusWindow, root.onScreen || root.surfaceUp, root.inFront, root.onScreen)
+            cast.windowState(root.awake, root.seen, root.inFront, root.onScreen)
             if (root.inFront && root.surfaceWindow)
                 root.surfaceWindow.content.bringBack()
         }
