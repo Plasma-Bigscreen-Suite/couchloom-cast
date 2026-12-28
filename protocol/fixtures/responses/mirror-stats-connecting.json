@@ -22,6 +22,10 @@
    "renderer": {
     "backpressure": false,
     "restarts": 0
+   },
+   "hold": {
+    "delay": 0.0,
+    "queued": 0
    }
   },
   "audio": {

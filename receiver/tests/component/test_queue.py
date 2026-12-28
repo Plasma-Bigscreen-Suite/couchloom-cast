@@ -164,6 +164,68 @@ async def test_manual_stop_pauses_advancement_until_skip(rx):
     assert rx.now["media"]["title"] == "Violet Hour"
 
 
+def stop_body(rx):
+    return {"command_id": uuid.uuid4().hex, "action": "stop", "item_id": rx.now["item_id"]}
+
+
+@pytest.fixture(params=[False, True], ids=["silent-stop", "tells-of-stop"])
+async def clip(rx, request):
+    """A clip in the direct player over a video it interrupted, or before one that was queued."""
+    fakes_of(rx).players["direct"].tells_of_stop = request.param
+    alex = trust(rx, (await pair(rx))[0], interrupt="play_now")
+
+    async def play(following):
+        if following == "interrupted":
+            await cast(rx, alex, YT)
+            await settle(rx)
+        sent = await cast(rx, alex, "https://media.example/clips/harbour.mp4")
+        await settle(rx)
+        if following == "queued":
+            await cast(rx, alex, YT, action="queue")
+            await settle(rx)
+        assert rx.now["player"]["id"] == "direct" and [q["status"] for q in rx.queue] == ["queued"]
+        detail = rx.queue[0].get("detail") or {}
+        assert (detail.get("code") == "interrupted") is (following == "interrupted")
+        return alex, sent["command_id"]
+
+    return play
+
+
+@pytest.mark.parametrize("following", ["interrupted", "queued"])
+async def test_skip_starts_the_next_item_whenever_the_player_says_it_ended(rx, clip, following):
+    alex, command = await clip(following)
+    await rx.queue_skip(alex)
+    await settle(rx)
+    assert rx.now is not None and rx.now["media"]["title"] == "Alpine Light"
+    assert rx.snapshot(alex)["queue"]["paused_reason"] is None and rx.queue == []
+    status = rx.command_status(alex, command)
+    assert status["status"] == "ended" and status["detail"]["code"] == "skipped"
+
+
+@pytest.mark.parametrize("following", ["interrupted", "queued"])
+async def test_stop_pauses_the_queue_whenever_the_player_says_it_ended(rx, clip, following):
+    alex, command = await clip(following)
+    await rx.control(alex, stop_body(rx))
+    await settle(rx)
+    assert rx.now is None and rx.snapshot(alex)["queue"]["paused_reason"] == "stopped"
+    assert [q["status"] for q in rx.queue] == ["queued"]
+    status = rx.command_status(alex, command)
+    assert status["status"] == "ended" and status["detail"]["code"] == "stopped"
+
+
+async def test_an_end_after_a_refused_stop_is_an_ordinary_end(rx, clip):
+    alex, command = await clip("queued")
+    direct = fakes_of(rx).players["direct"]
+    showing, direct.current = direct.current, None
+    with pytest.raises(ApiError):
+        await rx.control(alex, stop_body(rx))
+    direct.current = showing
+    direct.end()
+    await settle(rx)
+    assert rx.now["media"]["title"] == "Alpine Light"
+    assert (rx.command_status(alex, command).get("detail") or {}).get("code") != "stopped"
+
+
 async def test_skip_roles(rx):
     alex, maya, _items = await setup_queue(rx)
     with pytest.raises(ApiError):

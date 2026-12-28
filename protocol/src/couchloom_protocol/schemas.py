@@ -439,7 +439,13 @@ TRANSFER_CREATE = Obj(
 MIRROR_START = Obj(
     {"command_id": COMMAND_ID},
     # added 2026-12-23; a profile this receiver does not know is ignored, so it is not an enum
-    {"audio": Bool(), "profile": Str(32)},
+    {
+        "audio": Bool(),
+        "profile": Str(32),
+        # added 2026-12-25, only for a receiver whose capabilities.mirror has it: seconds the stamps on
+        # the sound are earlier than those on the picture of the same moment
+        "sound_ahead": Num(-0.5, 0.5),
+    },
 )
 MIRROR_SIGNAL = Obj(
     {"type": Str(enum=("mirror_signal",)), "mirror_id": ID},
@@ -466,7 +472,9 @@ MIRROR_STOP = Obj({}, {"mirror_id": Maybe(ID), "restore_focus": Bool()}, extra=T
 # -- responses ----------------------------------------------------------------------------------------
 
 MIRROR_CAPABILITIES = Obj(  # added 2026-12-23
-    {"audio": Bool(), "video_codecs": Arr(Str(16, 1), 16), "stats": Bool()}, extra=True
+    {"audio": Bool(), "video_codecs": Arr(Str(16, 1), 16), "stats": Bool()},
+    {"sound_ahead": Bool()},  # added 2026-12-25: `POST /mirror` takes it
+    extra=True,
 )
 INFO = Obj(
     {
@@ -852,6 +860,8 @@ MIRROR_STATS = Obj(
                 "longest_stall": _MEASURED,
                 "renderer": Obj({"backpressure": Bool(), "restarts": Int(0)}, extra=True),
             },
+            # added 2026-12-25: what pictures wait for their sound
+            {"hold": Maybe(Obj({"delay": _MEASURED, "queued": Int(0)}, extra=True))},
             extra=True,
         ),
         "audio": Obj(

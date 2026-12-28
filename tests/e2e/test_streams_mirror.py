@@ -113,14 +113,17 @@ class MirroringPhone:
 
         return Screen()
 
-    async def start(self, **wants):
-        from aiortc import RTCConfiguration, RTCPeerConnection, RTCSessionDescription
-        from aiortc.mediastreams import AudioStreamTrack
-
+    async def connect(self) -> None:
         self.socket = await self.client.session.ws_connect(
             self.client.base + "/api/v1/events", headers=self.client.headers("GET"), ssl=self.client.context
         )
         self.reader = asyncio.create_task(self._read())
+
+    async def start(self, **wants):
+        from aiortc import RTCConfiguration, RTCPeerConnection, RTCSessionDescription
+        from aiortc.mediastreams import AudioStreamTrack
+
+        await self.connect()
         started = await self.client.post("/mirror", {"command_id": str(uuid.uuid4()), **wants})
         self.mirror_id = started["mirror_id"]
         self.pc = RTCPeerConnection(RTCConfiguration(iceServers=[]))
@@ -189,6 +192,51 @@ async def test_a_phones_screen_is_mirrored_turned_measured_and_ended(mirroring_w
         log = world.log()
         for line in ("ICE completed", "first picture after", "picture now 360x640", "window blocked"):
             assert line in log, line
+    finally:
+        await phone.close()
+
+
+async def test_a_phone_that_loses_its_control_connection_keeps_its_picture_on_the_tv(
+    mirroring_world, tv_screen
+):
+    """The events socket breaks off while the picture flows, and the phone connects again a second
+    later, as the Android app does: the same mirror, the same window, and it still follows the phone."""
+    world = mirroring_world
+    phone = MirroringPhone(await paired(world))
+    try:
+        await phone.start()
+        await world.until(lambda: [p for p in screen.pictures(tv_screen) if p["frames"] >= 5])
+        phone.socket._response.connection.transport.abort()  # no goodbye, as when Wi-Fi is lost
+        await world.until(lambda: "control connection broke off" in world.log())
+        shown = screen.pictures(tv_screen)[-1]["frames"]
+        await asyncio.sleep(1)
+        assert (await world.ui.state())["mirror"]["mirror_id"] == phone.mirror_id
+        assert screen.pictures(tv_screen)[-1]["frames"] > shown
+        await phone.connect()
+        await world.until(lambda: "control connection is back" in world.log())
+        phone.turned = True
+        await world.until(lambda: phone.blocks[-1] and phone.blocks[-1]["height"] == 640)
+        assert len(screen.windows(tv_screen)) == 1
+        await phone.client.delete(f"/mirror/{phone.mirror_id}")
+        await world.until(lambda: phone.blocks[-1] is None)
+    finally:
+        await phone.close()
+
+
+async def test_a_phone_that_closes_its_control_connection_ends_its_mirror(mirroring_world, tv_screen):
+    """It says goodbye, so it has left, although its picture still comes."""
+    world = mirroring_world
+    phone = MirroringPhone(await paired(world))
+    try:
+        await phone.start()
+        await world.until(lambda: phone.blocks and phone.blocks[-1]["state"] == "live")
+        await phone.socket.close()
+        await world.until(lambda: "the phone disconnected (closed); stopping" in world.log())
+
+        async def ended():
+            return (await world.ui.state())["mirror"] is None
+
+        await world.until(ended, within=3)
     finally:
         await phone.close()
 

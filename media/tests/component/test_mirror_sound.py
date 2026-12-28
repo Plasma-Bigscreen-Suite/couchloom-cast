@@ -127,6 +127,14 @@ def test_what_the_level_asks_for_is_done(bench, caplog):
     assert "ran out 0 time(s), 1 packet(s) left out; splices: 0 removed, 0 repeated" in caplog.text
 
 
+def test_a_latency_that_cannot_be_is_not_told_on(bench):
+    b = bench()
+    b.player.level.believed = lambda latency, now, kept: latency + 0.1
+    b.feed(3)
+    assert b.player.queued == pytest.approx(0.16)
+    assert all(0.1 < ahead <= 0.1401 for _, ahead in b.heard)
+
+
 def test_a_splice_the_level_asks_for_is_done_and_told(bench, caplog):
     caplog.set_level("INFO")
     b = bench()

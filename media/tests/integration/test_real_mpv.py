@@ -44,6 +44,12 @@ def real_media(tmp_path_factory):
          str(root / "index.m3u8")],
         check=True,
     )  # fmt: skip
+    for name, source, seconds in (
+        ("still.png", "testsrc2=size=320x180:rate=1", "1"),
+        ("still.jpg", "testsrc2=size=320x180:rate=1", "1"),
+        ("moving.gif", "testsrc2=size=64x36:rate=10", "0.5"),
+    ):
+        subprocess.run([*FFMPEG, "-f", "lavfi", "-i", source, "-t", seconds, str(root / name)], check=True)
     return root
 
 
@@ -82,6 +88,13 @@ async def wait_for(player: DirectPlayer, check, timeout: float = 20.0):
     return player.state()
 
 
+async def window_closed(player: DirectPlayer) -> None:
+    """mpv answers ``stop`` first and closes its window right after."""
+    async with asyncio.timeout(10):
+        while await player.process.command("get_property", "vo-configured"):
+            await asyncio.sleep(0.05)
+
+
 async def test_plays_through_the_proxy_from_the_start_time(real_player, real_sites):
     player, proxy = real_player
     states = []
@@ -112,6 +125,26 @@ async def test_a_local_transfer_plays_to_its_end_without_the_proxy(real_player, 
     state = await wait_for(player, lambda s: s.status in ("ended", "failed"))
     assert state.status == "ended" and state.problem is None
     assert proxy.decisions == []  # nothing went to the network
+    # Full screen, so its last picture must not stay over everything else on the TV.
+    assert await player.process.command("get_property", "fullscreen") is True
+    await window_closed(player)
+
+
+@pytest.mark.parametrize("name", ["still.png", "still.jpg", "moving.gif"])
+async def test_a_photo_stays_until_it_is_stopped(real_player, real_media, name):
+    player, _proxy = real_player
+    states = []
+    player.listeners.append(states.append)
+    await player.load(str(real_media / name), item_key="photo", network=False, image=True)
+    await wait_for(player, lambda s: s.status == "playing")
+    await asyncio.sleep(6.5)  # mpv's own time for a still picture is 5 seconds
+    assert {s.status for s in states if s} == {"opening", "playing"}
+    state = player.state()
+    assert state.capabilities == ("stop",) and state.duration is None and not state.live
+    assert await player.process.command("get_property", "vo-configured") is True
+    await player.control("stop")
+    assert player.state().status == "ended"
+    await window_closed(player)
 
 
 async def test_the_next_item_is_announced_with_its_own_duration(real_player, real_media):

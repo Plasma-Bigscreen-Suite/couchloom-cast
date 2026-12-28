@@ -102,7 +102,7 @@ async def test_hardening_and_state_mapping(run_dir, fake_mpv, monkeypatch):
     )
     await until(player, lambda s: s.status == "playing" and s.position is not None)
     seen = json.loads((run_dir / "fake-mpv.json").read_text())
-    for arg in ("--no-config", "--ytdl=no", "--load-scripts=no", "--cookies=no", "--vo=null"):
+    for arg in ("--no-config", "--ytdl=no", "--load-scripts=no", "--cookies=no", "--fs", "--vo=null"):
         assert arg in seen["argv"]
     assert "HTTP_PROXY" not in seen["env"] and "SECRET_TOKEN" not in seen["env"]
     assert (process.socket_path.stat().st_mode & 0o777) == 0o600

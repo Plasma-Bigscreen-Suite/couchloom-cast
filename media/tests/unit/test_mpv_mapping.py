@@ -64,6 +64,7 @@ async def test_load_sets_proxy_start_title_and_unpauses():
         ("set_property", "http-proxy", "http://cast:pw@127.0.0.1:1"),
         ("set_property", "start", "734.000"),
         ("set_property", "force-media-title", "Alpine Light"),
+        ("set_property", "loop-file", "no"),
         ("set_property", "pause", False),
         ("loadfile", "https://cast.home.example/alpine.mp4", "replace"),
     ]
@@ -170,6 +171,63 @@ async def test_an_item_that_ends_while_mpv_answers_stays_ended():
     assert direct.status == "ended"
 
 
+async def test_a_picture_stays_with_stop_as_its_only_control():
+    direct, process, states = player()
+    await direct.load("/cache/transfers/ab.jpg", item_key="k1", network=False, image=True)
+    assert ("set_property", "loop-file", "inf") in process.commands  # a GIF goes on moving
+    change(direct, "path", "/cache/transfers/ab.jpg")
+    await opened(direct, duration=0.0, seekable=True)
+    change(direct, "time-pos", 0.0)
+    state = states[-1]
+    assert state.status == "playing" and state.capabilities == ("stop",)
+    assert state.duration is None and state.position is None and state.position_at is None
+    assert not state.live and not any(s.live for s in states)
+    await direct.load("/cache/transfers/cd.mp4", item_key="k2", network=False)
+    assert process.commands[-3] == ("set_property", "loop-file", "no")
+    await opened(direct, duration=5.0, seekable=True)
+    assert states[-1].duration == 5.0 and "seek" in states[-1].capabilities
+
+
+async def test_the_window_closes_when_an_item_has_played_to_its_end():
+    direct, process, _states = player()
+    url = "https://cast.home.example/alpine.mp4"
+    await direct.load(url, item_key="k1")
+    change(direct, "path", url)
+    await opened(direct, duration=5.0, seekable=True)
+    change(direct, "eof-reached", True)
+    change(direct, "time-pos", 5.0)
+    await direct._closing
+    assert process.commands.count(("stop",)) == 1 and direct.status == "ended"
+
+
+async def test_closing_the_window_never_stops_the_next_item():
+    direct, process, _states = player()
+    url = "https://cast.home.example/alpine.mp4"
+    await direct.load(url, item_key="k1")
+    change(direct, "path", url)
+    await opened(direct, duration=5.0, seekable=True)
+    change(direct, "eof-reached", True)
+    direct.item_key = "k2"  # the next item was being loaded, and gets its turn first
+    await direct._closing
+    assert ("stop",) not in process.commands
+
+
+async def test_an_mpv_that_is_gone_at_the_end_has_no_window_to_close():
+    direct, process, _states = player()
+    url = "https://cast.home.example/alpine.mp4"
+    await direct.load(url, item_key="k1")
+    change(direct, "path", url)
+    await opened(direct, duration=5.0, seekable=True)
+
+    async def gone(*_args, **_kw):
+        raise MpvError("mpv is not running")
+
+    process.command = gone
+    change(direct, "eof-reached", True)
+    await direct._closing
+    assert direct.status == "ended"
+
+
 async def test_mpv_that_goes_away_or_does_not_answer_about_the_file():
     direct, _process, _states = player()
     await direct.load("https://cast.home.example/alpine.mp4", item_key="k1")
@@ -251,6 +309,7 @@ def test_problem_mapping_and_hardening():
     assert _problem_for("no codec").message == "The TV cannot play this format"
     assert _problem_for(None).message == "The stream could not be loaded"
     assert any(a.startswith("--demuxer-lavf-o=protocol_whitelist=") and "file" not in a for a in ARGS)
+    assert "--fs" in ARGS and "--image-display-duration=inf" in ARGS
     assert "--ytdl=no" in ARGS and "--load-unsafe-playlists=no" in ARGS
 
 

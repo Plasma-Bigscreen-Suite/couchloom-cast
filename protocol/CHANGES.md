@@ -3,6 +3,35 @@
 Additive changes to `CONTRACT.md` and `ports.py`, newest first. One line each: date, who, what, why.
 Read this before relying on anything not in the base contract.
 
+### 2026-12-27: Skip and Stop with the direct player (`fix/skip-to-paused-cast`)
+
+No new message or field; the protocol stays 1. The receiver now does what CONTRACT sections 6 and 15 say.
+
+- 2026-12-27 receiver: `queue.skip` from a video, song or photo in the direct player starts the next item also when that is a cast it interrupted; before, nothing started and the queue was `stopped`. `stop` there leaves the queue `stopped`; before, a normally queued item started. The ended command's `detail.code` is `skipped` or `stopped`; before, there was none. Why: this player says "ended" before it answers the stop, which was taken for the item's own end.
+
+### 2026-12-27: a shared photo stays on the TV (`fix/photo-cast-shown`)
+
+No new message or field; the protocol stays 1. CONTRACT section 5.
+
+- 2026-12-27 media, adapters: a **photo sent as a file** stays `playing` until it is stopped, skipped or replaced, with `capabilities` `["stop"]`, `position` and `duration` null and `live` false; before, it was `ended` after 5 seconds while the TV still showed it, and could not be stopped. Queued items wait behind it. A client that offers only what `capabilities` lists needs no change.
+- 2026-12-27 media: the direct player is full screen, and its window closes when an item has played to its end; before, the last picture stayed up.
+
+### 2026-12-26: a mirror outlives a broken events socket (`fix/mirror-control-drop-grace`)
+
+No new message or field; the protocol stays 1. CONTRACT section 10.
+
+- 2026-12-26 receiver: a live mirror whose sender's last events socket broke off (no WebSocket close) goes on for up to 15 s while its picture still comes, and the same device's next socket takes it over; before, it ended at once. A socket the phone closes ends the mirror at once, as before. Why: a lost control connection ended mirrors whose picture and sound were fine. Requested of the phone app: when a new snapshot has no `mirror` block with its `mirror_id`, end the session then instead of waiting for the media link to time out.
+
+### 2026-12-25: pictures wait for their sound (`fix/mirror-lip-sync`)
+
+Additive; the protocol stays 1. CONTRACT section 10, "Lip sync".
+
+- `POST /mirror` accepts `sound_ahead` (seconds, −0.5 to 0.5; absent: 0), and `capabilities.mirror` gains `sound_ahead: true`: send the key only then. Why: a phone's stamps on sound and picture need not agree (a Pixel 10: about 54 ms, measured with a flash and a beep), only the phone's side can know, and a constant in the TV would be wrong for every other model. Fixture `requests/mirror-start-sound-ahead.json`.
+- `mirror_stats.video` gains optional `hold {delay, queued}`: what pictures wait for their sound, and how many wait now.
+- `mirror_stats.audio.drift` is less `sound_ahead` when the phone sent it. Unchanged otherwise.
+- `mirror_stats.audio.ran_out` keeps its meaning and is now described as a lower bound: a gap of one block of the sound server (5 ms) may not be seen.
+- `ports.py`: `MirrorReceiver.start` may be given `sound_ahead`, only when the phone sent it.
+
 ### 2026-12-25: an unfinished update is tried again after a start-up
 
 - 2026-12-25 receiver, packaging, tv: **updates tried again after a start-up** (CONTRACT section 12): `update/request` gains optional `auto` (nobody pressed: the receiver asks after its start or the TV's waking because the last run did not finish); a run no updater stands behind is shown as `interrupted` a minute after a start-up. No new result, reason or trigger, so an older receiver still reads `state.json`. Why: systemd's timer catches up on a missed night, not on a run that failed.

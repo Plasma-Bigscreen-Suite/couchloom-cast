@@ -112,12 +112,17 @@ ART_PREFIX = "/api/v1/art/"
 MAX_SOCKET_ART = 2_500_000  # bytes; base64 keeps one answer well under a client's 4 MiB line
 SURFACE_GUARD_TIMEOUT = 3.0  # the coordinator answers within about 1.5 s
 FOCUS_TIMEOUT = 15.0  # giving the focus back waits for the window manager
+SKIPPED = {"code": "skipped", "message": "Skipped"}  # how an item ends when a person ends it
+STOPPED = {"code": "stopped", "message": "Stopped"}
 RECONCILE_DELAYS = (0.0, 0.25, 0.5, 1.0, 2.0, 4.0)  # seconds between asking a player what it shows
 SUBSTITUTE_NOTE = "Found on a different service than the link; check it is the right one."
 CONFIRM_NOTE = "confirm"  # a marker, never shown: a person confirms this match (CHANGES 2026-12-23)
 RESOLVE_LOG_LINES = 30  # per minute; links arrive at a person's pace, a loop must not fill the journal
 FILM_POLL = 5.0  # seconds between looks whether the film a queued item waits for is over
 MIRROR_TITLE = "Screen mirroring with sound"
+# How long a mirror whose picture still comes waits for its phone's control connection. The Android app
+# tries again after 1 second and, when that try gets no answer for 6, 2 seconds later.
+MIRROR_GRACE = 15.0
 PHOTO_DEFAULTS = {"duration": 8, "transition": "crossfade", "loop": True, "fit": "fit", "live": False}
 
 
@@ -234,6 +239,8 @@ class Receiver:
         self.photos_generation = 0
         self.mirror: dict[str, Any] | None = None
         self.mirror_commands: dict[str, dict[str, Any]] = {}
+        # its phone's control connection broke off: until this time (monotonic) it is watched
+        self._mirror_watch: float | None = None
         self.transfers: dict[str, dict[str, Any]] = {}
         self.surfaces: list[dict[str, str]] = []
         self.match: dict[str, Any] | None = None
@@ -241,6 +248,8 @@ class Receiver:
         self.room: dict[str, Any] = {"connected": False, "tv_power": "unknown", "active_source": False}
         self.connection_states: dict[str, str] = {}
         self.controls_seen: OrderedDict[str, tuple[str, dict[str, Any]]] = OrderedDict()
+        # item_id -> how it ends, while its player is being asked to stop (``_ending``)
+        self.endings: dict[str, tuple[dict[str, Any], str | None]] = {}
         self.uncertain: dict[str, dict[str, Any]] = {}
         self.showing: set[str] = set()  # command ids whose app screen is being opened now
         self._resolve_log = [0.0, 0]  # the minute being counted, lines written in it
@@ -529,20 +538,17 @@ class Receiver:
 
     def subscribe(self, principal: Principal, kind: str) -> tuple[Subscriber, dict[str, Any]]:
         sub = Subscriber(principal, kind)
+        if self._mirror_watch is not None and self._mirrors(sub) and not self._mirror_connected():
+            LOG.info("Mirroring %s: the phone's control connection is back", self.mirror["mirror_id"])
         self.subscribers.add(sub)
         return sub, self.snapshot(principal)
 
-    def unsubscribe(self, sub: Subscriber) -> None:
+    def unsubscribe(self, sub: Subscriber, lost: str | None = None) -> None:
+        """``lost``: the connection broke off, nobody closed it; how, for the log."""
         self.subscribers.discard(sub)
         sub.close("closed")
-        if (
-            self.mirror
-            and self.mirror["sender_key"] == sub.principal.key
-            and sub.kind == "ws"
-            and not any(s.principal.key == sub.principal.key and s.kind == "ws" for s in self.subscribers)
-        ):
-            LOG.info("Mirroring sender disconnected; stopping the mirror")
-            self._spawn(self._stop_mirror())
+        if self._mirrors(sub) and not self._mirror_connected():
+            self._mirror_left(sub.close_reason, lost)
         if sub.kind == "ws" and not any(
             s.principal.key == sub.principal.key and s.kind == "ws" for s in self.subscribers
         ):
@@ -2446,6 +2452,10 @@ class Receiver:
             self.paused_reason = None
         if state.status in ("ended", "failed"):
             self._apply_state(current, state)
+            asked = self.endings.get(current["item_id"])
+            if asked is not None:  # its player says so before it answers the stop
+                self._finish_current("ended", asked[0], paused_reason=asked[1])
+                return
             self._finish_current(state.status, current.get("detail") if state.status == "failed" else None)
             return
         if state.status == "opening" and current.get("unconfirmed"):
@@ -2474,6 +2484,16 @@ class Receiver:
         self.emit_queue(changed=False)
         self._kick(after_cast=True)
         self._sound_settled()
+
+    @contextlib.contextmanager
+    def _ending(self, item: dict[str, Any], detail: dict[str, Any], paused_reason: str | None = None):
+        """A person ends ``item``. Whether its player announces the end before or after it answers, the
+        item ends as that person asked, and the queue goes on or waits accordingly."""
+        self.endings[item["item_id"]] = (detail, paused_reason)
+        try:
+            yield
+        finally:
+            self.endings.pop(item["item_id"], None)
 
     def _stays_paused(self, ended: dict[str, Any]) -> bool:
         """What ``ended`` interrupted is next, and the TV's setting keeps it paused until a person
@@ -2610,9 +2630,10 @@ class Receiver:
         if current is not None:
             player = self._player(current)
             if player is not None:
-                await self._quiet(player.control("stop", None, current.get("item_key")))
+                with self._ending(current, SKIPPED):
+                    await self._quiet(player.control("stop", None, current.get("item_key")))
             if self.now is current:
-                self._finish_current("ended", {"code": "skipped", "message": "Skipped"})
+                self._finish_current("ended", SKIPPED)
         else:
             self.paused_reason = None
             for item in [q for q in self.queue if q["status"] == "queued"][:1]:
@@ -2691,14 +2712,16 @@ class Receiver:
         player = self._player(current)
         if player is None:
             raise ApiError("unavailable", "The player is gone")
+        ending = self._ending(current, STOPPED, "stopped") if action == "stop" else contextlib.nullcontext()
         try:
-            result = await asyncio.wait_for(
-                player.control(action, value, current.get("item_key")), CALL_TIMEOUT
-            )
+            with ending:
+                result = await asyncio.wait_for(
+                    player.control(action, value, current.get("item_key")), CALL_TIMEOUT
+                )
         except TimeoutError as error:
             raise ApiError("unavailable", "The app did not answer") from error
         if result.ok and action == "stop" and self.now is current:
-            self._finish_current("ended", {"code": "stopped", "message": "Stopped"}, paused_reason="stopped")
+            self._finish_current("ended", STOPPED, paused_reason="stopped")
         return self._control_done(body, fingerprint, result)
 
     def _control_done(self, body: dict[str, Any], fingerprint: str, result: Any) -> dict[str, Any]:
@@ -3232,9 +3255,11 @@ class Receiver:
             if self.mirror is None or self.mirror["mirror_id"] != mirror_id:
                 self.sound.release("mirror")
                 raise ApiError("conflict", "Mirroring was stopped")
+        told = {key: body[key] for key in ("sound_ahead",) if key in body}  # not every mirror takes it
         try:
             result = await asyncio.wait_for(
-                receiver.start(mirror_id, send_signal, audio=wanted, profile=body.get("profile")), 15.0
+                receiver.start(mirror_id, send_signal, audio=wanted, profile=body.get("profile"), **told),
+                15.0,
             )
         except Exception:
             self.mirror = None
@@ -3359,8 +3384,53 @@ class Receiver:
         message["window"] = int(getattr(state, "window", 0))
         self._spawn(self._mirror_state(str(getattr(state, "mirror_id", "")), message))
 
+    def _mirrors(self, sub: Subscriber) -> bool:
+        """Whether this is a control connection of the phone that mirrors now."""
+        return self.mirror is not None and sub.kind == "ws" and sub.principal.key == self.mirror["sender_key"]
+
+    def _mirror_connected(self) -> bool:
+        return any(self._mirrors(sub) for sub in self.subscribers)
+
+    def _mirror_left(self, reason: str | None, lost: str | None) -> None:
+        """The phone's last control connection is gone. A phone that closed it has left, and so has one the
+        TV shut out (``reason``). When it broke off, picture and sound, which have a connection of their
+        own, may still come: then the mirror waits for the phone to connect again (``_watch_mirror``)."""
+        assert self.mirror is not None
+        mirror_id = self.mirror["mirror_id"]
+        flowing = self.mirror["state"] == "live" and not self.mirror["stalled"]
+        if lost is None or reason != "closed" or not flowing:
+            LOG.info("Mirroring %s: the phone disconnected (%s); stopping", mirror_id, lost or reason)
+            self._spawn(self._stop_mirror())
+            return
+        LOG.info(
+            "Mirroring %s: the phone's control connection broke off (%s) but its picture still comes; it has "
+            "%.0f s to connect again",
+            mirror_id,
+            lost,
+            MIRROR_GRACE,
+        )
+        self._mirror_watch = self.clock.monotonic() + MIRROR_GRACE
+
+    def _watch_mirror(self) -> None:
+        """After its phone's control connection broke off: a mirror ends when nothing comes from the phone
+        any more, also if it is back (an app that was started anew sends no picture), or when the phone
+        stayed away for ``MIRROR_GRACE``."""
+        if self.mirror is None or self._mirror_watch is None:
+            return
+        late = self.clock.monotonic() >= self._mirror_watch
+        if late and self._mirror_connected() and not self.mirror["stalled"]:
+            self._mirror_watch = None
+        elif late or self.mirror["stalled"]:
+            reason = (
+                "nothing comes from the phone any more" if self.mirror["stalled"] else "the phone stayed away"
+            )
+            LOG.info("Mirroring %s: %s; stopping", self.mirror["mirror_id"], reason)
+            self._mirror_watch = None
+            self._spawn(self._stop_mirror())
+
     async def _stop_mirror(self, *, restore_focus: bool = True) -> None:
         mirror, self.mirror = self.mirror, None
+        self._mirror_watch = None
         if mirror is None:
             return
         receiver = self.registry.mirror_receiver
@@ -3682,6 +3752,7 @@ class Receiver:
         if self.match is not None and self.match["expires"] <= now:
             self._finish_match("expired")
         self.airplay.sweep(now)
+        self._watch_mirror()
         for request in self.pairing.sweep():
             self._pair_finished(request)
         had_offer = self.pairing.offer is not None
