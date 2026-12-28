@@ -94,6 +94,7 @@ class MirroringPhone:
         self.blocks = []
         self.answer = asyncio.get_running_loop().create_future()
         self.turned = False
+        self.size = (640, 360)
         self.pc = self.socket = self.reader = self.mirror_id = None
 
     def screen(self):
@@ -105,7 +106,7 @@ class MirroringPhone:
         class Screen(VideoStreamTrack):
             async def recv(self):
                 pts, time_base = await self.next_timestamp()
-                picture = av.VideoFrame(*((360, 640) if phone.turned else (640, 360)), "yuv420p")
+                picture = av.VideoFrame(*(phone.size[::-1] if phone.turned else phone.size), "yuv420p")
                 for plane in picture.planes:
                     plane.update(bytes([pts // 3000 % 200 + 20]) * plane.buffer_size)
                 picture.pts, picture.time_base = pts, time_base
@@ -192,6 +193,37 @@ async def test_a_phones_screen_is_mirrored_turned_measured_and_ended(mirroring_w
         log = world.log()
         for line in ("ICE completed", "first picture after", "picture now 360x640", "window blocked"):
             assert line in log, line
+    finally:
+        await phone.close()
+
+
+async def test_a_long_phone_on_its_side_fills_the_screen_unless_the_tv_says_no(mirroring_world, tv_screen):
+    world = mirroring_world
+    phone = MirroringPhone(await paired(world))
+    phone.size = (1280, 570)
+
+    async def shows(width, height):
+        def now():
+            shown = screen.pictures(tv_screen)
+            return shown and (shown[-1]["width"], shown[-1]["height"]) == (width, height)
+
+        await world.until(now)
+
+    try:
+        await phone.start()
+        await shows(1012, 570)
+        block = (await world.ui.state())["mirror"]
+        assert (block["width"], block["height"]) == (1280, 570)  # still what the phone sends
+        phone.turned = True
+        await shows(570, 1280)
+        phone.turned = False
+        await shows(1012, 570)
+        await world.ui.call("settings.set", key="mirror.fill_landscape", value=False)
+        await shows(1280, 570)
+        await world.ui.call("settings.set", key="mirror.fill_landscape", value=True)
+        await shows(1012, 570)
+        assert len(screen.windows(tv_screen)) == 1  # the same window all the time
+        await phone.client.delete(f"/mirror/{phone.mirror_id}")
     finally:
         await phone.close()
 

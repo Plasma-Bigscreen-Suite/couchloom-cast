@@ -6,6 +6,7 @@
     "cec.wake_and_switch": true,
     "guest.decision": "ask",
     "history.enabled": false,
+    "mirror.fill_landscape": false,
     "artwork.colors": "artwork",
     "setup.done": true,
     "update.auto": false

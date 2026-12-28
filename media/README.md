@@ -63,11 +63,15 @@ option on the television: `webrtcbin`, `nicesrc`, `dtlsdec` and `srtpdec` are no
    mpv pauses until one second *of stream* is queued: 30 pictures, which at 5.9 a second is 5 seconds.
    The window now takes `pgmyuv` pictures and shows each when it comes (`MPV_ARGS`).
 
-**The window** is one mpv per session, opened at the first picture: black, full screen, the whole
+**The window** is one mpv per session, opened at the first picture: black, full screen, the
 picture centred with its shape kept, no text, no keys, no cursor, and the TV does not dim or lock while
 it is there. Each picture carries its own size, so turning the phone changes the picture inside the same
 window. At most one decoded picture waits for the window; a newer one replaces it. With sound, pictures first
 wait until theirs is about to be heard, 0.15 s at most (`PictureQueue`, `LipSync`); without, none does.
+A landscape picture wider than the screen fills it (setting `mirror.fill_landscape`): `sides` leaves the same
+number of columns out on its left and right before it is written, 134 of 1280 for a 1280x570 phone. The
+shape of the screen is mpv's `display-width` and `display-height`, so the desktop's scale does not matter;
+16:9 until mpv has said it. Every other picture is shown whole.
 A window that dies or takes nothing for 8 seconds is replaced once a minute at most; then the session
 ends and the phone is told. A phone that vanishes is `stalled` after 3 seconds without a single packet
 and its session ends after 10. Its Wayland app id is

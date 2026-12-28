@@ -450,6 +450,14 @@ class MirrorDetails(Protocol):
 
 
 @runtime_checkable
+class MirrorFill(Protocol):
+    """Optional extra of a ``MirrorReceiver`` (added 2026-12-27): the setting ``mirror.fill_landscape``,
+    given at start and at every change. A mirror that is running follows."""
+
+    def fill_landscape(self, on: bool) -> None: ...
+
+
+@runtime_checkable
 class SlideshowSession(Protocol):
     """The ``immich_viewer`` adapter's slideshow (added 2026-12-21)."""
 

@@ -5,7 +5,8 @@ import org.kde.kirigami as Kirigami
 import org.kde.bigscreen.ui as BigscreenUI
 
 // T16 TV preferences: this TV's name, waking and switching the TV over HDMI-CEC, what happens
-// when a guest wants to play, whether what a cast paused goes on after it, cast history (off
+// when a guest wants to play, whether what a cast paused goes on after it, whether a mirrored
+// phone on its side fills the screen, cast history (off
 // unless turned on), media colours, the way to
 // Browser access (T23), and updates. Everything is the receiver's setting
 // (settings.set); Update now asks the host's updater through the receiver (update.request,
@@ -144,6 +145,16 @@ SettingsPane {
         valueRole: "value"
         currentIndex: Math.max(0, choices.findIndex(c => c.value === (pane.settings["cast.after"] || "keep_paused")))
         onActivated: (index) => pane.set("cast.after", choices[index].value)
+    }
+    CastSwitchRow {
+        objectName: "fillLandscape"
+        Layout.fillWidth: true
+        Layout.preferredHeight: 64
+        iconName: "view-fullscreen-symbolic"
+        text: i18n("Fill the screen in landscape")
+        description: i18n("Cuts the sides of a mirrored phone")
+        checked: pane.settings["mirror.fill_landscape"] !== false
+        onToggled: pane.set("mirror.fill_landscape", checked)
     }
     CastSwitchRow {
         objectName: "historyEnabled"

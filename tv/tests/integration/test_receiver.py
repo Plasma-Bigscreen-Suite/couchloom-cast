@@ -199,6 +199,17 @@ def test_the_surface_answers_with_the_remote(qapp, castd):
     engine.deleteLater()
 
 
+def test_filling_the_screen_in_landscape_goes_round_through_the_receiver(qapp, castd):
+    receiver = castd("household-owner")
+    model, finished, _ = connect(receiver.socket)
+    assert model.snapshot["settings"]["mirror.fill_landscape"] is True
+    _id, _c, ok, _result, error = result_of(
+        finished, model.send("settings.set", {"key": "mirror.fill_landscape", "value": False})
+    )
+    assert ok, error
+    assert pump(5, lambda: model.snapshot["settings"]["mirror.fill_landscape"] is False)
+
+
 def test_after_a_cast_ends_goes_round_through_the_receiver(qapp, castd):
     receiver = castd("household-owner")
     model, finished, _ = connect(receiver.socket)

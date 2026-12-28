@@ -53,7 +53,7 @@ is expected. That measures the phone, not what the TV showed: V01-V13 are still 
 | V04 | sender | Type in a text field | each letter appears without a noticeable wait | manual, needs hardware |
 | V05 | sender | Leave a still screen for 60 s, then open an app | the picture stays, the change appears at once | manual, needs hardware |
 | V06 | sender | Play a video that allows capture for 5 minutes | smooth | manual, needs hardware |
-| V07 | | Turn the phone to landscape and back | the picture fills the screen as far as its shape allows, centred on black, never stretched or cropped, and the window does not close | manual, needs hardware |
+| V07 | | Turn the phone to landscape and back | portrait: the whole picture, as high as the screen. Landscape: as V15. Never stretched, and the window does not close | manual, needs hardware |
 | V08 | | Turn it ten times, quickly and slowly | as V07 each time | manual, needs hardware |
 | V09 | | Block the renderer for 5 s (`kill -STOP`, then `-CONT`, on the mirror's own mpv process) | after it, the current picture within a second, not 5 s of old ones | manual, needs hardware |
 | V10 | sender | Loss, jitter and a narrow link on the router (for example `tc netem`: 2% loss, 30 ms jitter, 3 Mbit/s) | quality drops, the picture keeps moving, and it recovers when the limits go | manual, needs hardware |
@@ -61,6 +61,7 @@ is expected. That measures the phone, not what the TV showed: V01-V13 are still 
 | V12 | | Turn the phone's Wi-Fi off while mirroring | after 3 s the log says the phone is silent; after 10 the mirror ends and the app from before is back | manual, needs hardware |
 | V13 | | End the renderer (`kill` the mirror's own mpv process) | another window opens by itself; killed again within a minute, the mirror ends and the phone says why; never a black screen that stays | manual, needs hardware |
 | V14 | | While mirroring, reset only the phone's TCP connection to the TV (for example with a firewall rule), let it back after 5 s; then again for 20 s | the short break: the picture never stops and the log says `control connection broke off`, then `is back`; the long one: the mirror ends after 15 s | manual, needs hardware |
+| V15 | | A phone longer than 16:9 on its side: open a film in full screen, then any app with something at its edges; turn **Fill the screen in landscape** (TV preferences) off and on during the mirror; also with the TV at 4K and a desktop scale such as 225% | on: no black bars on any side, circles stay round, a 16:9 film shows whole, and about a tenth of the phone is cut off left and right; off: the whole phone with bars above and below. The change comes within a second, without a new window | manual, needs hardware |
 
 ## Mirroring: sound
 

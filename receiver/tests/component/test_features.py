@@ -443,6 +443,24 @@ async def test_revoked_phone_transfers_are_canceled(rx):
 # -- mirroring --------------------------------------------------------------------------------------
 
 
+async def test_the_mirror_is_told_whether_landscape_fills_the_screen(paths):
+    receiver, fakes = make_receiver(paths)
+    await receiver.start()
+    assert fakes.mirror.fills == [True]  # on, unless somebody turned it off
+    changed = await receiver.settings_set("mirror.fill_landscape", False)
+    assert changed == {"key": "mirror.fill_landscape", "value": False} and fakes.mirror.fills == [True, False]
+    with pytest.raises(ApiError) as refused:
+        await receiver.settings_set("mirror.fill_landscape", "no")
+    assert refused.value.code == "invalid_request"
+    alex, _ = await pair(receiver)
+    assert "settings" not in receiver.snapshot(alex)  # the TV's own business: no phone is told
+    await receiver.stop()
+    again, fakes = make_receiver(paths)
+    await again.start()
+    assert fakes.mirror.fills == [False]
+    await again.stop()
+
+
 async def test_mirror_session_signalling_and_stop(rx):
     alex, _ = await pair(rx)
     sub, _ = rx.subscribe(alex, "ws")

@@ -294,6 +294,7 @@ class Receiver:
         mirror_receiver = self.registry.mirror_receiver
         if mirror_receiver is not None and callable(getattr(mirror_receiver, "subscribe", None)):
             self._unsubscribe.append(mirror_receiver.subscribe(self._on_mirror_state))
+        self._optional(mirror_receiver, "fill_landscape", self.settings["mirror.fill_landscape"])
         if self.registry.transfer_store is not None:
             with contextlib.suppress(Exception):
                 removed = await self.registry.transfer_store.cleanup(startup=True)
@@ -3663,6 +3664,8 @@ class Receiver:
             self.airplay.renamed()
         if airplay:
             await self.airplay.apply()
+        if key == "mirror.fill_landscape":
+            self._optional(self.registry.mirror_receiver, "fill_landscape", checked)
         if key == "history.enabled" and not checked:
             self.fixture_history = None
         return {"key": key, "value": checked}

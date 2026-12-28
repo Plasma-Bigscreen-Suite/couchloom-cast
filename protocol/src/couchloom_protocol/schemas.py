@@ -777,6 +777,7 @@ SETTINGS = Obj(
         "airplay.enabled": Bool(),
         "airplay.access": Str(enum=C.AIRPLAY_ACCESS),
         "cast.after": Str(enum=C.SETTINGS_CHOICES["cast.after"]),
+        "mirror.fill_landscape": Bool(),
         "browser.origin": Maybe(URL),
         "setup.done": Bool(),
         "shortcut.url": Maybe(Str(80, 1, C.SHORTCUT_URL_PATTERN)),

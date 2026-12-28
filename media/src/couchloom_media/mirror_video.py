@@ -10,6 +10,11 @@ YUV behind a tiny header that carries each picture's own size, so turning the ph
 adapts its size changes the picture inside the same window. Converting, copying and writing happen
 in the window's own thread, not on the event loop.
 
+A landscape picture that is wider than the screen fills it: its sides are left out of the image, the
+same on both, and mpv fits what is left (``sides``). Because the cut is part of each picture, turning
+the phone or changing the setting never shows a picture with the cut of another, as changing mpv's
+``panscan`` from outside would. mpv says what shape the screen has, over a private socket pair.
+
 Measured on the television with mpv 0.37 (the README has the numbers): the Y4M pipe used before
 declared 30 frames per second, and mpv pauses on an underrun until a second of *stream* time is
 queued, which is 30 frames: at the 5.9 pictures per second a real session had, the window stood
@@ -23,11 +28,13 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import os
+import socket
 import subprocess
 import time
 from collections import deque
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Protocol
 
@@ -42,7 +49,7 @@ MPV_ARGS = (
     "--msg-level=all=error",
     "--ytdl=no",
     "--load-scripts=no",
-    # the seam with the TV app: a black window with the whole picture, no text, no keys
+    # the seam with the TV app: a black window with all it is given (``sides``), no text, no keys
     "--fs",
     "--keepaspect=yes",
     "--panscan=0",
@@ -72,6 +79,7 @@ MPV_ARGS = (
     "--video-latency-hacks=yes",
     "--hwdec=no",
 )
+DISPLAY = ("display-width", "display-height")  # mpv's properties
 BLOCK = 4096  # FFmpeg reads the pipe in blocks of this size and waits for a whole one
 
 
@@ -155,15 +163,30 @@ class Window(Protocol):
     async def close(self) -> None: ...  # at once, also while ``show`` is blocked
 
 
-def _rows(plane: Any, width: int, height: int) -> list[memoryview]:
+TELEVISION = 16 / 9  # the shape of the screen until mpv has said it
+
+
+def sides(width: int, height: int, screen: float) -> int:
+    """How many columns to leave out on each side so that a landscape picture fills a screen of this
+    shape (width / height): an even number, as two columns share their colour.
+
+    0 for a picture that is not wider than the screen, so nothing is ever cut at the top and bottom,
+    and on a screen that is not wider than tall, where little of the picture would be left."""
+    if screen <= 1 or width <= height * screen:
+        return 0
+    return 2 * round((width - height * screen) / 4)
+
+
+def _rows(plane: Any, width: int, height: int, left: int = 0) -> list[memoryview]:
     data, stride = memoryview(plane), plane.line_size
     if stride == width:
         return [data[: width * height]]
-    return [data[row * stride : row * stride + width] for row in range(height)]
+    return [data[row * stride + left : row * stride + left + width] for row in range(height)]
 
 
-def pgmyuv(frame: Any) -> bytes:
-    """One frame as a ``pgmyuv`` image: the Y rows, then rows of half a U and half a V line.
+def pgmyuv(frame: Any, cut: int = 0) -> bytes:
+    """One frame as a ``pgmyuv`` image: the Y rows, then rows of half a U and half a V line. ``cut``
+    columns, an even number, are left out on each side.
 
     The header is padded with a comment to whole ``BLOCK``s, or the end of a picture would wait in
     FFmpeg's reader for the start of the next one."""
@@ -171,43 +194,68 @@ def pgmyuv(frame: Any) -> bytes:
     if frame.format.name != "yuv420p" or (width, height) != (frame.width, frame.height):
         frame = frame.reformat(width=width, height=height, format="yuv420p")
     y, u, v = frame.planes
+    width -= 2 * cut
     half = [
-        memoryview(plane)[row * plane.line_size : row * plane.line_size + width // 2]
+        memoryview(plane)[row * plane.line_size + cut // 2 : row * plane.line_size + (cut + width) // 2]
         for row in range(height // 2)
         for plane in (u, v)
     ]
     size = f"{width} {height * 3 // 2}\n255\n".encode()
     # "P5\n#" and the comment's own "\n" are 5 bytes
     padding = -(5 + len(size) + width * height * 3 // 2) % BLOCK
-    return b"".join([b"P5\n#", b"." * padding, b"\n", size, *_rows(y, width, height), *half])
+    return b"".join([b"P5\n#", b"." * padding, b"\n", size, *_rows(y, width, height, cut), *half])
 
 
 BT709 = 1  # AVCOL_SPC_BT709
 
 
 class MpvWindow:
-    """One mpv, started once. ``show`` blocks for as long as mpv does not read."""
+    """One mpv, started once. ``show`` blocks for as long as mpv does not read. ``fill`` is asked for
+    every picture: whether a landscape one fills the screen (``sides``)."""
 
     quit_timeout = 0.5  # after SIGTERM, before the child is killed
 
     def __init__(
-        self, binary: str, *, env: Mapping[str, str] | None = None, extra_args: tuple[str, ...] = ()
+        self,
+        binary: str,
+        *,
+        env: Mapping[str, str] | None = None,
+        extra_args: tuple[str, ...] = (),
+        fill: Callable[[], bool] = lambda: False,
     ) -> None:
         self.binary = binary
+        self.fill = fill
         self.extra_args = extra_args
         self.env = {k: os.environ[k] for k in (*ENV_KEEP, "HOME") if k in os.environ} | dict(env or {})
         self.proc: subprocess.Popen | None = None
         self._pipe: int | None = None
+        self._control: socket.socket | None = None  # mpv's JSON IPC
+        self._said = b""  # the start of a line that is still coming
+        self._display: dict[str, Any] = {}
         self._thread = ThreadPoolExecutor(1, thread_name_prefix="mirror-window")
         self._writing: asyncio.Future | None = None
 
     def _start(self, matrix: str) -> None:
         reader, writer = os.pipe()
+        self._control, theirs = socket.socketpair()
+        self._control.setblocking(False)
+        # The screen's own pixels, whatever the desktop's scale; changes are announced as well.
+        for n, name in enumerate(DISPLAY, start=1):
+            self._control.send(json.dumps({"command": ["observe_property", n, name]}).encode() + b"\n")
+        control = f"--input-ipc-client=fd://{theirs.fileno()}"
         try:
             self.proc = subprocess.Popen(
                 # untagged raw pictures: mpv would guess the colour matrix from the size
-                [self.binary, *MPV_ARGS, f"--vf=format:colormatrix={matrix}", *self.extra_args, "-"],
+                [
+                    self.binary,
+                    *MPV_ARGS,
+                    f"--vf=format:colormatrix={matrix}",
+                    control,
+                    *self.extra_args,
+                    "-",
+                ],
                 stdin=reader,
+                pass_fds=(theirs.fileno(),),
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 env=self.env,
@@ -218,13 +266,30 @@ class MpvWindow:
             raise WindowError(f"mpv did not start ({type(error).__name__})") from error
         finally:
             os.close(reader)
+            theirs.close()
         self._pipe = writer
+
+    def _screen(self) -> float:
+        """The shape of the screen the window is on, from what mpv has said about it so far."""
+        assert self._control is not None
+        with contextlib.suppress(OSError):  # nothing new, or mpv is gone: the pipe says so
+            while news := self._control.recv(65536):
+                *whole, self._said = (self._said + news).split(b"\n")
+                for line in whole:
+                    with contextlib.suppress(ValueError, AttributeError):
+                        message = json.loads(line)
+                        if message.get("name") in DISPLAY:
+                            self._display[message["name"]] = message.get("data")
+        width, height = (self._display.get(name) for name in DISPLAY)
+        return width / height if width and height else TELEVISION
 
     def _write(self, frame: Any) -> None:
         """In the window's thread. A picture is written whole or the window is given up."""
-        image = memoryview(pgmyuv(frame))
         if self.proc is None:
             self._start("bt.709" if getattr(frame, "colorspace", None) == BT709 else "bt.601")
+        screen = self._screen()  # also when it is not needed: mpv's news must not pile up
+        cut = sides(frame.width & ~1, frame.height & ~1, screen) if self.fill() else 0
+        image = memoryview(pgmyuv(frame, cut))
         assert self._pipe is not None
         try:
             while image:
@@ -250,6 +315,8 @@ class MpvWindow:
         if self._pipe is not None:
             os.close(self._pipe)
             self._pipe = None
+        if self._control is not None:
+            self._control.close()
         self._thread.shutdown(wait=False)
 
     def _end(self) -> None:

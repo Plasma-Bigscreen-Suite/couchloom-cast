@@ -601,6 +601,10 @@ class FakeMirrorReceiver:
         self.fail_next = False
         self.sound = True  # whether this TV can play the phone's sound
         self.asked: list[tuple[bool, str | None]] = []  # (audio, profile) of every start
+        self.fills: list[bool] = []  # "Fill the screen in landscape", as it was given
+
+    def fill_landscape(self, on: bool) -> None:
+        self.fills.append(on)
 
     def capabilities(self) -> dict[str, Any]:
         return {"audio": self.sound, "video_codecs": ["VP8", "H264"], "stats": True, "sound_ahead": True}
