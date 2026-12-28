@@ -167,6 +167,16 @@ def test_a_still_picture_needs_a_few_repeats():
     assert places[:3] == [CUT] * 3 and abs(places[-1] - 179) <= 2
 
 
+@pytest.mark.parametrize(("apart", "count"), [(0.04, 51), (0.3, 8), (0.7, 4), (1.5, 4), (5.0, 4), (60.0, 4)])
+def test_late_pictures_do_not_put_the_move_off(apart, count):
+    """On a busy television, or from a slow phone: the fourth picture is enough, whenever it comes."""
+    placement, film = Placement(), picture(*FILM)
+    places = [placement.left(film, CUT, 100.0 + n * apart) for n in range(60)]
+    first = next(n for n, place in enumerate(places, start=1) if place != CUT)
+    assert abs(first - count) <= (5 if apart < Placement.EVERY else 0)
+    assert len(set(places[first - 1 :])) == 1
+
+
 @pytest.mark.parametrize(
     ("size", "cut"), [((640, 284), 68), ((1920, 854), 200)], ids=["a slower link", "a faster one"]
 )

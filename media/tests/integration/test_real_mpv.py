@@ -316,6 +316,30 @@ def film_on_a_phone(width: int, height: int, aside: float = 0):
     return frame
 
 
+async def on_the_screen(window: MpvWindow, log, shot) -> tuple[float, float, float, float]:
+    """Where the film is now, in the screen's pixels: its left, the picture's top, the film's width, the
+    picture's height."""
+    import av
+
+    shot.unlink(missing_ok=True)  # never an earlier one
+    # Over the window's own connection: mpv opens no other beside it.
+    ask = {"command": ["screenshot-to-file", str(shot), "video"], "request_id": 7}
+    window._control.send(json.dumps(ask).encode() + b"\n")
+    said = b""
+    while b'"request_id":7' not in said:
+        await asyncio.sleep(0.05)
+        with contextlib.suppress(BlockingIOError):
+            said += window._control.recv(65536)
+    left, top, across, down = places(log)[-1]
+    with av.open(str(shot)) as png:
+        shown = next(png.decode(video=0)).reformat(format="gray")
+    row = bytes(shown.planes[0])[shown.height // 2 * shown.planes[0].line_size :][: shown.width]
+    lit = [n for n, shade in enumerate(row) if shade > 100]
+    # From the picture's own columns to the screen's.
+    scale = across / shown.width
+    return left + lit[0] * scale, top, (lit[-1] + 1 - lit[0]) * scale, down
+
+
 @pytest.mark.parametrize("size", [(1280, 570), (1920, 854)])
 @pytest.mark.parametrize("fill", [True, False], ids=["filled", "whole"])
 @pytest.mark.parametrize("aside", [0, 86 / 2424, -86 / 2424], ids=["centred", "right", "left"])
@@ -323,8 +347,6 @@ async def test_a_film_on_the_phone_fills_a_4k_television(tmp_path, size, fill, a
     """A 3840x2160 screen at a desktop scale of 225 %, 1707x960 to the desktop: a full-screen window on
     it is given all 3840x2160 pixels, which is what this mpv has. With the whole phone shown the film
     has black on all four sides and 63 % of the screen; filled, it has all of it."""
-    import av
-
     log, shot = tmp_path / "mpv.log", tmp_path / "shown.png"
     window = MpvWindow(
         shutil.which("mpv"),
@@ -335,32 +357,33 @@ async def test_a_film_on_the_phone_fills_a_4k_television(tmp_path, size, fill, a
         fill=lambda: fill,
     )  # fmt: skip
     film = film_on_a_phone(*size, aside)
-    began = time.monotonic()
-    async with asyncio.timeout(40):
-        # A film that is not in the middle has to be there for two seconds first.
-        while not (log.exists() and places(log)) or (aside and time.monotonic() < began + 3):
+
+    async def show(seconds: float) -> None:
+        until = time.monotonic() + seconds
+        while time.monotonic() < until or not (log.exists() and places(log)):
             await window.show(film)
             await asyncio.sleep(0.05)
-        # Over the window's own connection: mpv opens no other beside it.
-        ask = {"command": ["screenshot-to-file", str(shot), "video"], "request_id": 7}
-        window._control.send(json.dumps(ask).encode() + b"\n")
-        said = b""
-        while b'"request_id":7' not in said:
-            await asyncio.sleep(0.05)
-            with contextlib.suppress(BlockingIOError):
-                said += window._control.recv(65536)
-    await window.close()
-    left, top, across, down = places(log)[-1]
-    with av.open(str(shot)) as png:
-        shown = next(png.decode(video=0)).reformat(format="gray")
-    row = bytes(shown.planes[0])[shown.height // 2 * shown.planes[0].line_size :][: shown.width]
-    lit = [n for n, shade in enumerate(row) if shade > 100]
-    # From the picture's own columns to the screen's.
-    film_left = left + lit[0] * across / shown.width
-    film_across = (lit[-1] + 1 - lit[0]) * across / shown.width
+
+    def fills(film_left, top, film_across, down) -> bool:
+        return film_left <= 8 and top <= 8 and film_across >= 3840 - 16 and down >= 2160 - 16
+
+    seen = None
+    try:
+        async with asyncio.timeout(60):  # mpv draws this screen as text: it is a second or more behind
+            # One that is not in the middle has to be there for a while first. Uncut, it never moves.
+            await show(3 if aside and not fill else 0)
+            seen = await on_the_screen(window, log, shot)
+            while fill and aside and not fills(*seen):
+                await show(0.3)
+                seen = await on_the_screen(window, log, shot)
+    except TimeoutError:
+        pytest.fail(f"after a minute the film does not fill the screen (left, top, width, height): {seen}")
+    finally:
+        await window.close()
     if fill:
-        assert left <= 8 and top <= 8 and film_left <= 8 and film_across >= 3840 - 16 and down >= 2160 - 16
+        assert fills(*seen), seen
     else:
+        film_left, top, film_across, down = seen
         assert abs(top - 225) <= 3 and abs(film_left - 400 - aside * 3840) <= 5
         assert abs(film_across * down / (3840 * 2160) - 0.63) < 0.01
 
