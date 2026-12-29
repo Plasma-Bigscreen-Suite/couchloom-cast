@@ -129,7 +129,7 @@ that sends `background` (CONTRACT section 16); with an older one, Home ends the 
 | # | Do | Expect | Status |
 |---|---|---|---|
 | B01 | Mirror with sound, press Home, wait a minute | the home screen at once, silence, no `mpv` of the mirror, `couchloom-castd` near what it takes when idle; the phone says "in the background" within 2 s | manual, needs hardware |
-| B02 | From B01, open Couchloom Cast from its tile; again, from "Screen mirroring" in the task list | the picture is back about a second after "Screen mirroring" was chosen and about two after the tile (the program has to start), the sound with it, without a question on the phone, in step; the remote's keys are the mirror's; Home works again | manual, needs hardware |
+| B02 | From B01, open Couchloom Cast from its tile; again, from "Screen mirroring" in the task list | the picture is back about a second after "Screen mirroring" was chosen and about two and a half after the tile (the program has to start; measured at 4K), the sound with it, without a question on the phone, in step; the remote's keys are the mirror's; Home works again | manual, needs hardware |
 | B03 | B01 and B02 with a phone whose screen stands still, and with a film in landscape | the same; the landscape picture fills the screen as before | manual, needs hardware |
 | B04 | From B01, stop on the phone; and close "Screen mirroring" in the task list | the mirror ends on both | manual, needs hardware |
 | B05 | From B01, mirror a second phone; from B01, cast a film | either comes to the front | manual, needs hardware |
@@ -142,12 +142,17 @@ that sends `background` (CONTRACT section 16); with an older one, Home ends the 
 | B12 | On the home screen with nothing cast: a guest's request, a trusted phone's cast, pairing | each comes to the front as always | manual, needs hardware |
 | B13 | From a mirror, press Home twice, a few seconds apart; then with Stremio TV in front and the mirror waiting | the home screen stays both times; nothing comes back into view or can be heard | manual, needs hardware |
 | B14 | From a playing film, press Home twice | the home screen stays; the film is still paused when it is opened | manual, needs hardware |
-| B15 | From a mirror, press Home and at once choose "Screen mirroring" in the task list, as fast as you can | the picture is there, never black with sound | manual, needs hardware |
+| B15 | From a mirror, press Home and at once choose "Screen mirroring" in the task list, as fast as you can; then open the home overlay over the mirror and choose "Screen mirroring", and the same with "Couchloom Cast screen mirroring" | the picture is there within about a second each time, never black with sound | manual, needs hardware |
 | B16 | With the TV app closed, start a mirror and press Home the moment the picture comes | the picture comes back by itself (Home was too early to be noticed), or the mirror waits; never black with sound | manual, needs hardware |
 | B17 | From B01, mirror a second phone, press Home, open Couchloom Cast | the second phone's picture waits and comes back; the remote's keys are the mirror's each time | manual, needs hardware |
 | B18 | After every return in B02, press OK and Back on the remote | the mirror's controls answer | manual, needs hardware |
 | B19 | A film cast to the TV's own player, then mirror a phone; stop the mirror | the film pauses under the mirror and plays on after it; never both at once | manual, needs hardware |
 | B20 | While a mirror runs, `systemctl --user restart` the receiver | it has stopped within about 10 s | manual, needs hardware |
+| B21 | Cast photos over a mirror, with Couchloom Cast open and with it closed; then choose "Screen mirroring" in the task list | the photos are on the screen and change; the mirror waits, and comes back over them | manual, needs hardware |
+| B22 | Cast a film over a mirror; open the task list | "Screen mirroring" is there and brings the mirror back; the film pauses under it, and Play on the phone says why it does not play | manual, needs hardware |
+| B23 | With a mirror shown, and again with it waiting: a cast, a second mirror, and AirPlay with Anyone on this network, from a phone that is set to ask; the same from a trusted phone | the TV asks first and nothing changes until it is answered; the trusted phone goes at once | manual, needs hardware |
+| B24 | A second after a mirror started or came back, open a Glance panel; turn the phone while it is open | the panel has the remote's keys until it closes, then the mirror | manual, needs hardware |
+| B25 | From B01 with a phone that stops capturing while it waits, open "Screen mirroring" | "Waiting for the screen of …" until the picture is there; nothing about the sound before that | manual, needs hardware |
 
 ## Casting
 

@@ -334,7 +334,11 @@ fixture in `fixtures/responses/` (`{"_comment","_schema","value"}`; `value` vali
   `window` in the `mirror` block counts the picture windows that have shown a picture: 0 before the
   first, 1 with it, and one more each time the TV had to replace the window. A new window takes the
   keyboard when it appears, so the TV app takes it back whenever the number grows.
-  An AirPlay session (`kind: "airplay"`) has none of `audio`, `stalled` and `window`, its size is null and
+  In the owner's snapshot only (2026-12-29): `focused`, whether that window has the keyboard (absent when
+  nobody can say); `chosen`, how often it got it back, which it only does when the person chooses the
+  window in the task list; and `resuming`, true from the return from the background (section 16) until the
+  phone's picture comes.
+  An AirPlay session (`kind: "airplay"`) has none of `audio`, `stalled`, `window` and those three, its size is null and
   its `mirror.stats` answers `unavailable`: UxPlay draws the picture and says nothing about it.
   Fixtures `responses/mirror-started.json`, `mirror-stats.json`, `mirror-stats-connecting.json`,
   `requests/mirror-start.json`, `requests/mirror-start-sound.json`, `mirror-start-sound-ahead.json`.
@@ -625,6 +629,12 @@ its events socket are the same in both. While one mirror waits, another phone's 
 `409`: it takes its place, and the first ends. A cast with a picture that opens over a mirror sends the
 mirror to the background too, or ends it when it cannot wait.
 
+**Who may.** A mirror, shown or waiting, counts as something that is on, like a cast. A device that may Play
+now takes the TV from it at once. Everyone else is asked about on the TV first, for a cast, for a mirror that
+would take the place of a waiting one (with sound or without, so `POST /api/v1/mirror` stays open as in
+section 15) and for AirPlay with `anyone`; `will_pause` is then "a phone’s screen". What they put in the
+queue waits with `tv_in_use`. It is no exception that the mirror is the asking phone's own.
+
 A mirror whose phone did not send `background` has no such key, and ends when the person goes to the home
 screen, as before: a phone that cannot say it must not believe that it is shown. The same holds for a mirror
 that is not `live` yet and for AirPlay, where another program draws and plays.
@@ -633,14 +643,18 @@ that is not `live` yet and for AirPlay, where another program draws and plays.
 mirrored screen (they go on when it ends, unless the person went to the home screen from it): `now_playing.status` is
 `paused`, with `background: true` (otherwise the key is absent). A client that does not know the key shows a
 paused cast, which is true. `play` brings a film to the front and plays it on; `pause` keeps it paused, also
-when it is in front again. What a person had paused stays paused. Casts in other apps (Stremio TV, VacuumTube,
+when it is in front again. Under a mirrored screen `play` is `conflict`, with a `message` that says so: the mirror
+is over it. What a person had paused stays paused. Casts in other apps (Stremio TV, VacuumTube,
 Couchside) are those apps' affair.
 
 **How the TV knows.** The TV app sends `mirror.show {mirror_id, shown: false}` when the home screen came up
 over a mirror (`conflict`: this one cannot wait; the app ends it instead), and `shown: true` when Couchloom Cast is in
-front again. `mirror.raise` has the player's window opened anew, in front, when the person was on the home
-screen so shortly that nobody was told; with `covered`, only if that window lost the keyboard longer ago
-than so many seconds, that is, before the TV app was there to notice Home (`conflict`: it cannot be done).
+front again. `mirror.raise` has the player's window opened anew, in front, when the person chose the mirror
+while it was shown, as its window may have been minimized meanwhile without a word; with `covered`, only if
+that window lost the keyboard longer ago than so many seconds, that is, before the TV app was there to notice
+Home, or never had it (`conflict`: it cannot be done). Photos are shown by the TV app itself: when none is
+running the receiver starts one with `--surface photos`, and its window opens. While they are on it, that
+window in front does not bring back a mirror that gave way to them.
 `tv.window {front, shown}` says whether the app's window has the keyboard, and whether it is on the
 screen at all. A film's window that loses the keyboard is only taken to be out of sight when Bigscreen Bridge
 says that another app or none is in front, and no panel (Glance, Ambient, Assist) is open; photos also when no

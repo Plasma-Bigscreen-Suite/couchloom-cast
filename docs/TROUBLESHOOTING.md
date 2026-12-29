@@ -114,6 +114,8 @@ The mirror has the remote's keys until it ends, so nothing behind it moves:
 
 - **Connection details** shows the same numbers as the log (rates, lost packets, pauses, sound), once a
   second while it is open. "Not available" means the TV does not measure that.
+- "Waiting for the screen of …" after a return from the background: the phone had stopped capturing its screen
+  and starts again. If it stays, unlock the phone and look at its Couchloom Cast.
 - "The phone has stopped sending its screen": nothing came for 3 seconds. The mirror ends after 10, or goes
   on when the phone is back.
 - If the receiver stops or restarts, the mirror's controls go away after 3 seconds and the remote works in
