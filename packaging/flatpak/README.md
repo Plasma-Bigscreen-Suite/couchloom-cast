@@ -97,7 +97,7 @@ treats it as a night run: not with automatic updates or the host's timer off, ne
 
 **Busy.** Before installing, the updater asks the receiver over its socket
 (`$XDG_RUNTIME_DIR/app/<app id>/couchloom-cast/ui.sock`, `update.status`) whether something is
-playing, mirroring or receiving a file. A night run waits; Update now while something plays
+playing, mirroring or receiving a file, or a phone's request to the assistant runs. A night run waits; Update now while something plays
 is refused by the receiver until the person confirms on the TV (`force`).
 
 ## Uninstall

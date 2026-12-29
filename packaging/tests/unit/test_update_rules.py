@@ -408,7 +408,7 @@ def test_automatic_updates_off_skips_the_night_run_but_not_update_now(tmp_path):
 def test_the_night_run_waits_while_something_plays(tmp_path, monkeypatch):
     monkeypatch.setattr(up, "MAX_WAITS", 2)
     places = flatpak_places(tmp_path)
-    answers = iter(["playing", "mirroring", None, None, None])  # asked again before installing and restarting
+    answers = iter(["playing", "assistant", None, None, None])  # asked again before installing and restarting
     slept = []
     w = world(flatpak_release(), flatpak_runner(), busy=lambda sock: next(answers))
     w.sleep = slept.append
@@ -424,6 +424,7 @@ def test_the_night_run_waits_while_something_plays(tmp_path, monkeypatch):
     assert "waiting" in phases and sum(slept) == 2 * up.WAIT_SECONDS
     assert state_of(places)["last"]["outcome"] == "updated"
     assert "Something is playing; looking again in 10 minutes" in w.said
+    assert "The assistant is in use; looking again in 10 minutes" in w.said
 
 
 def test_still_playing_after_four_hours_waits_for_the_next_night(tmp_path, monkeypatch):

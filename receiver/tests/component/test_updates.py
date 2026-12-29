@@ -131,6 +131,23 @@ async def test_while_something_plays_update_now_must_be_forced(rx, ui):
     assert json.loads((rx.paths.state_dir / "update" / "request").read_text())["force"] is True
 
 
+async def test_while_a_phone_uses_the_assistant_update_now_must_be_forced(rx, ui):
+    write_state(rx)
+    await settle(rx)
+    rx.voice.running = object()
+    status = await ui.ok("update.status")
+    schemas.validate("update_status", status)
+    assert status["busy"] == "assistant"
+    refused = await ui.call("update.request")
+    assert refused["error"] == {
+        "code": "conflict",
+        "message": "An update now would stop a request to the assistant",
+    }
+    await ui.ok("update.request", force=True)
+    rx.voice.running = None
+    assert (await ui.ok("update.status"))["busy"] is None
+
+
 async def test_mirroring_photos_and_transfers_count_as_busy(rx):
     assert rx.busy_reason() is None
     rx.transfers["t-1"] = {"owner": "x", "info": {"state": "receiving"}}
@@ -144,6 +161,7 @@ async def test_mirroring_photos_and_transfers_count_as_busy(rx):
     rx.mirror = {"mirror_id": "m-1"}
     assert rx.busy_reason() == "mirroring"
     rx.mirror = None
+    assert rx.busy_reason() is None
 
 
 async def test_after_waking_the_receiver_asks_for_the_update_that_failed(rx, ui):

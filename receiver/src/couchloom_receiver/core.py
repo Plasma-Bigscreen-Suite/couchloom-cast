@@ -3592,7 +3592,7 @@ class Receiver:
     # ================================================================================================
 
     def busy_reason(self) -> str | None:
-        """What an update would interrupt now: ``playing``, ``mirroring``, ``transfer`` or None."""
+        """What an update would interrupt now, one of ``UPDATE_BUSY``, or None."""
         if self.mirror is not None:
             return "mirroring"
         if self.now is not None and self.now.get("status") in ACTIVE_STATUSES:
@@ -3601,6 +3601,8 @@ class Receiver:
             return "playing"
         if any(t["info"]["state"] in ("receiving", "validating") for t in self.transfers.values()):
             return "transfer"
+        if self.voice.running is not None:
+            return "assistant"
         return None
 
     def update_status(self) -> dict[str, Any]:
@@ -3613,10 +3615,11 @@ class Receiver:
             raise ApiError("unavailable", "Updates are not set up on this TV")
         busy = self.busy_reason()
         if busy is not None and not force:
-            raise ApiError("conflict", f"An update now would stop what is {busy}")
+            what = "a request to the assistant" if busy == "assistant" else f"what is {busy}"
+            raise ApiError("conflict", f"An update now would stop {what}")
         if force or not self.updates.running:
             self.updates.request(force)
-            LOG.info("Update requested%s", " (stopping what plays)" if busy else "")
+            LOG.info("Update requested%s", " (although busy)" if busy else "")
         self._emit_update()
         return self.updates.view()
 
