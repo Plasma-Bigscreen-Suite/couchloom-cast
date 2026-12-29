@@ -644,6 +644,8 @@ than so many seconds, that is, before the TV app was there to notice Home (`conf
 `tv.window {front, shown}` says whether the app's window has the keyboard, and whether it is on the
 screen at all. A film's window that loses the keyboard is only taken to be out of sight when Bigscreen Bridge
 says that another app or none is in front, and no panel (Glance, Ambient, Assist) is open; photos also when no
-window of the TV app is on the screen. When nobody can tell, nothing changes.
+window of the TV app is on the screen. The bridge does not say how large the other app's window is: under a
+small one a film pauses too, though some of it can be seen (apps for Bigscreen are full screen). When nobody
+can tell, nothing changes.
 
 Fixtures `requests/mirror-start-background.json`, `responses/snapshot-device-background.json`.

@@ -135,6 +135,9 @@ window is on the screen (the home screen) they do not count at all, and Qt draws
 brought up to date the moment the app is in front again. The receiver is told (`tv.window`), so photos
 do not pass by unseen (CONTRACT section 16).
 
+An app that the receiver started for a mirror or a question (`--surface`) stays for 3 seconds after it is
+over: the next mirror may take its place. The receiver starts another app when this one leaves too early.
+
 ## Mirroring and the remote
 
 A mirrored phone is a session, not a question, so T12 holds the screen and every key from its
@@ -163,7 +166,9 @@ A mirrored phone is a session, not a question, so T12 holds the screen and every
   the home screen. The overlay never depends on the picture's size. The player fits the picture.
   Fill and zoom are not offered: they would need the player to crop.
 - **Keyboard.** KWin activates every window that opens, also under an exclusive overlay, so the
-  player's window would get the D-pad. `MirrorGuard` takes the keyboard back within a fifth of a
+  player's window would get the D-pad. It gives the keyboard to no window that asks for it, but to a
+  layer-shell surface that begins to want it. So the overlay stops wanting it for a twentieth of a second
+  (`takeKeys`). `MirrorGuard` takes the keyboard back within a fifth of a
   second, for 5 seconds after the session starts or its state or picture size changes, and whenever
   another window of this app has it. A changed count of the player's windows (`mirror.window`) is
   such a moment too. A receiver that doesn't send the count is asked (`mirror.stats`) when the
@@ -178,6 +183,16 @@ A mirrored phone is a session, not a question, so T12 holds the screen and every
   Otherwise it sends `mirror.stop` with `restore_focus: false`, and the session ends. Closing "Screen
   mirroring" in the task list always ends it. The app of an earlier start stays only for its task
   entry: the one that was opened shows the mirror.
+- **The player's window** goes with Home too, and only the player can open it again: a program cannot
+  raise a window that is minimized. When Home and the way back are so close together that `MirrorTask`
+  has not said it left (a quarter of a second), or Home came before `MirrorTask` was there (the app takes
+  a second or two to start), the picture would stay away and the sound go on. Then the app sends
+  `mirror.raise`, and the player opens a new window. AirPlay's window belongs to UxPlay, so there the
+  first ends the session, and the second is not noticed: Home once more helps.
+- **Home twice.** The home screen (Plasma Bigscreen 6.8.4) toggles each window of its task model, but the
+  model leaves out what is minimized. So a second Home finds nothing, and what waits stays away. A
+  mirror that something does bring back into view is shown and heard again. A film would be in view and
+  stay paused until its window has the keyboard.
 - **Another app over a mirror** without Home (something else opened it) changes nothing: the overlay
   still has the keys, and to it a panel that the person opened looks the same.
 - **Never locked.** The surface goes when `mirror` goes (the phone stops or is lost), at once on

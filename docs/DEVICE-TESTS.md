@@ -129,13 +129,13 @@ that sends `background` (CONTRACT section 16); with an older one, Home ends the 
 | # | Do | Expect | Status |
 |---|---|---|---|
 | B01 | Mirror with sound, press Home, wait a minute | the home screen at once, silence, no `mpv` of the mirror, `couchloom-castd` near what it takes when idle; the phone says "in the background" within 2 s | manual, needs hardware |
-| B02 | From B01, open Couchloom Cast from its tile; again, from "Screen mirroring" in the task list | picture and sound are back within about a second, without a question on the phone, in step; the remote's keys are the mirror's; Home works again | manual, needs hardware |
+| B02 | From B01, open Couchloom Cast from its tile; again, from "Screen mirroring" in the task list | the picture is back about a second after "Screen mirroring" was chosen and about two after the tile (the program has to start), the sound with it, without a question on the phone, in step; the remote's keys are the mirror's; Home works again | manual, needs hardware |
 | B03 | B01 and B02 with a phone whose screen stands still, and with a film in landscape | the same; the landscape picture fills the screen as before | manual, needs hardware |
 | B04 | From B01, stop on the phone; and close "Screen mirroring" in the task list | the mirror ends on both | manual, needs hardware |
 | B05 | From B01, mirror a second phone; from B01, cast a film | either comes to the front | manual, needs hardware |
 | B06 | A film cast to the TV's own video player, then Home; back through the task list; again, back by opening Couchloom Cast | paused within about 2 s and shown as paused on the phone; it plays on from there, in front | manual, needs hardware |
 | B07 | The film, then open and close a Glance panel | it plays on under it | manual, needs hardware |
-| B08 | The film, then the power menu, and the home overlay (Meta) | known: the bridge does not know these, so the film may pause while they are open; it plays on after | manual, needs hardware |
+| B08 | The film, then the power menu, and the home overlay (Meta) | known: the bridge does not know these, so the film may pause while they are open, and so it does under a small window of another program; it plays on after | manual, needs hardware |
 | B09 | The film, then open Stremio TV from a phone; close it | the film pauses while Stremio TV is in front | manual, needs hardware |
 | B10 | Photos in the slideshow, Home for a minute, and back | the same photo, and the slideshow goes on | manual, needs hardware |
 | B11 | Pause the film by hand, Home, and back | it is still paused | manual, needs hardware |

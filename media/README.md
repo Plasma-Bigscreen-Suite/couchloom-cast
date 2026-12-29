@@ -89,7 +89,12 @@ and its session ends after 10. Its Wayland app id is
 packets of sound are dropped before the decoder. What comes before that stays: connection checks, counting,
 feedback about bitrate and losses, so the phone's estimate of the link is as good as before when it returns.
 Then a new window and output are opened and a whole picture is asked for; the cut and the wait for lip sync
-start anew.
+start anew, without the phone's old sender reports: the stamps of a sound that was not recorded stood still.
+A phone may say goodbye to its senders (RTCP BYE) while it waits; the tracks are kept.
+
+**A minimized window** cannot be raised by its program. `raise_window` closes it and opens another, which the
+compositor puts in front, and shows the last picture in it at once. mpv tells when its window loses the
+keyboard (`lost`), so that this can be left when the window was only covered.
 
 **Network.** UDP both ways on one port per home address of the TV, no STUN or TURN. The port is any the
 system picks (`/proc/sys/net/ipv4/ip_local_port_range`), or one of a range for a firewall between
