@@ -12,6 +12,8 @@ Additive; the protocol stays 1. CONTRACT section 17. Why: a phone is the microph
 - `GET /api/v1/assist` [`assist_status`] and the WebSocket `GET /api/v1/assist/session`: one socket for each turn, audio up and events down. Requests [`assist_start`, `assist_audio_end`, `assist_cancel`]; answers [`assist_ready`, `assist_state`, `assist_transcript`, `assist_response`, `assist_result`, `assist_cancelled`, `assist_error`].
 - Snapshot key and event `assist {available, reason}`, only for devices with `assist_use`. Transcripts, answers and `busy` are never on the events socket.
 - `cancelled` says `revoked` when the device is gone (close 4401) and `permission` when only the right was taken (close 4403). A `429` from a limit on tries (this socket, pairing) now has a `Retry-After` header.
+- `update.status` has the `busy` value `assistant` while a phone's request runs, so an update waits for it (section 12).
+- Every network listener closes a connection that sends no whole request within 10 s, and keeps at most 128 that never carried a valid credential (section 2). Clients that ask as soon as they connect see no difference.
 - `ports.py`: `Assistant` (`state`, `subscribe`, `refresh`, `open`) with `AssistState`, `AssistRequest`, `AssistRefused`, `AssistTurn`; optional `Registry.set_assistant`.
 - Constants `ASSIST_*`; fixtures `responses/info-assist.json`, `assist-status*.json`, `snapshot-device-assist.json`, `event-assist.json`, and the folder `voice/` with messages, refused messages (`invalid/`), whole sessions (`flows/`, schema `assist_flow`) and a tone.
 

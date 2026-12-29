@@ -35,6 +35,10 @@ With no `browser_origin` configured, the browser listener serves only a page tha
 enable browser pairing; nothing is ever served that asks a person to bypass a certificate warning.
 The bridge's bearer token and the Immich, Music Assistant and Home Assistant credentials never leave the receiver.
 
+On each network listener the TLS handshake and then the first whole request have 10 s each, and at most 128
+connections that never carried a valid credential are open: one more closes another, idle ones first. A
+connection that carried a valid credential has no such limit.
+
 Discovery: mDNS `_couchloom-cast._tcp`, TXT `tv_id`, `name`, `protocol=1`, `fp=<first 16 chars of the pin>`. Never a secret.
 
 ## 3. Identities and roles
@@ -415,10 +419,11 @@ and when the TV asks (`couchloom-cast-update.path`). The receiver never installs
 - **Local socket.** `update.request {force?: bool}` → the `update` object. `unavailable` without an
   updater; `conflict` while something would be interrupted (`busy` below) unless `force` is true,
   so the TV app asks the person first. A request while one is under way changes nothing unless
-  `force`. `update.status` → [`update_status`] `{"busy": "playing"|"mirroring"|"transfer"|null,
+  `force`. `update.status` → [`update_status`] `{"busy": "playing"|"mirroring"|"transfer"|"assistant"|null,
   "update"}`: the updater asks this before it installs. `busy`: `playing` while `now_playing` is
   `opening`, `ready`, `playing` or `paused` or a slideshow plays; `mirroring` while a mirror is
-  open; `transfer` while a file is `receiving` or `validating`.
+  open; `transfer` while a file is `receiving` or `validating`; `assistant` while a phone's
+  request to the assistant runs (section 17).
 - **After a start-up (2026-12-25).** 60 s after the receiver starts or the TV wakes from sleep, when
   the last result is `failed` or `skipped` or the run was interrupted, `update.auto` is true and no
   updater runs, the receiver writes `request` with `"auto": true` by itself: once for each start-up, at
@@ -672,7 +677,7 @@ unknown keys; a client ignores unknown types and keys from the TV.
 
 | Key | Rule |
 |---|---|
-| `command_id` | 16 to 64 of `[A-Za-z0-9_-]`, made once for each press or sent text. Used again, it is `conflict`/`duplicate` and nothing runs. |
+| `command_id` | 16 to 64 of `[A-Za-z0-9_-]`, made once for each press or sent text. Used again within 10 minutes, it is `conflict`/`duplicate` and nothing runs; the receiver keeps every one for that long. |
 | `source` | Needs its permission. |
 | `mode` | Audio only, required. `tap`: Home Assistant hears when the speech ends. `hold`: the phone says so with `audio_end`. |
 | `audio` | Audio only, required. These values are the only ones. |
@@ -721,12 +726,12 @@ Texts are at most 4000 characters.
 | `invalid_request` | `malformed`, `unexpected` | Bad JSON, an unknown key or type, a bad frame size; a message that does not belong here. |
 | `forbidden` | `permission` | The permission of this `source` is missing. |
 | `conflict` | `busy` | Another turn runs on this TV, or this device has another session. |
-| `conflict` | `duplicate` | This device used this `command_id` before. |
+| `conflict` | `duplicate` | This device used this `command_id` in the last 10 minutes. |
 | `unavailable` | `not_installed`, `outdated`, `not_configured`, `disconnected`, `locked` | As in the status. |
 | `unavailable` | `assist_gone` | The assistant stopped during the turn. |
 | `unavailable` | `stalled` | No audio for 3 s while listening, or the TV could not take it on. |
 | `unsupported` | `source`, `destination`, `encoding` | Not offered by this TV. |
-| `too_large` | `too_long`, `overflow` | More audio than a turn may have; audio faster than allowed, or Home Assistant taking more than about a second to start on speech that was sent at once. |
+| `too_large` | `too_long`, `overflow` | More audio than a turn may have; audio faster than allowed, or Home Assistant taking more than about three seconds to start while the speech waits on the TV. |
 | `expired` | `no_speech`, `timeout` | Nothing was heard; no answer in time. |
 | `internal` | `speech`, `intent`, `internal` | Recognition failed, the agent failed, anything else. |
 
@@ -740,7 +745,8 @@ phone does not read what it is sent; 1009 after a message of more than 8192 byte
 One turn for each TV, whoever started it, and one session socket for each device. 12 sockets a minute for each
 device. Audio comes at the speed of speech: 32 000 bytes/s, with 96 000 bytes of slack, so the first 2 s may be
 sent at once. A turn takes at most `hold_seconds` + 2 s of audio with `hold`, `listen_seconds` + 60 s with
-`tap`, and never more than 90 s. Three seconds without a frame while listening end the turn. A session ends 200 s
+`tap`, and never more than 90 s. On its way to the assistant at most 160 000 bytes (5 s) wait: a full start buffer
+and three seconds of live audio. Three seconds without a frame while listening end the turn. A session ends 200 s
 after `start`. A text message has at most 8192 bytes. The receiver pings every 10 s.
 
 ### 17.5 When the socket breaks

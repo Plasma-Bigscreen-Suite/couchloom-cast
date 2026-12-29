@@ -113,7 +113,7 @@ options (v0.13.1) get the older forms and an explicit `pause`. `testing.FakeBrid
 owns `org.bigscreen.Cast`, and gives back an `AssistTurn` or an `AssistRefused` with the reason for the phone.
 
 On the socket a frame is a type byte (1 audio, 2 JSON), two bytes of length (big endian) and the payload. At most
-96 000 bytes wait for Assist; a turn that Assist does not read for 3 s fails. A cancel overtakes audio that
+160 000 bytes (5 s of audio) wait for Assist; a turn for which no more fits for a second fails. A cancel overtakes audio that
 still waits. The passed end is closed only once dbus-next has written the message, and descriptors
 that others send to this connection are closed. Nothing of a turn is logged.
 

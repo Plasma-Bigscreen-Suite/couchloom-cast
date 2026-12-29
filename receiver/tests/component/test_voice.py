@@ -512,6 +512,23 @@ async def test_a_receiver_without_the_plugin(paths, aiohttp_client):
     await receiver.stop()
 
 
+async def test_an_update_waits_for_a_turn(rx, tv, phone):
+    assert rx.busy_reason() is None
+    ws = await phone.ready()
+    assert rx.busy_reason() == "assistant"
+    tv.turns[0].say("state", state="responding")
+    assert rx.busy_reason() == "assistant"
+    tv.turns[0].answer()
+    await rest(ws)
+    assert rx.busy_reason() is None
+    ws = await phone.ready(typed())  # its phone goes away, and it runs on
+    await ws.close()
+    await until(lambda: not rx.voice.slots)
+    assert rx.busy_reason() == "assistant"
+    tv.turns[1].answer()
+    await until(lambda: rx.busy_reason() is None)
+
+
 # -- limits -------------------------------------------------------------------------------------------------
 
 

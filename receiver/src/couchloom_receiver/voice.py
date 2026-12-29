@@ -110,8 +110,6 @@ class Seen:
         if command_id in used:
             return False
         used[command_id] = now
-        while len(used) > LIMITS["command_ids"]:
-            used.popitem(last=False)
         return True
 
     def forget(self, device: str) -> None:

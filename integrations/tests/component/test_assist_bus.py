@@ -331,10 +331,10 @@ async def test_the_last_word_is_read_while_we_still_send(tv, fake):
 
 
 async def test_a_full_start_buffer_and_live_audio_wait_for_a_slow_assistant(tv, fake):
-    """Two seconds at once, then live frames, while Assist does not read yet (its run is still opening)."""
+    """Two seconds at once, then almost three of live frames, while Assist does not read yet."""
     fake.reads = False
     turn = await tv.open(SPEAK)
-    start, live = os.urandom(64000), os.urandom(640 * 25)
+    start, live = os.urandom(64000), os.urandom(640 * 140)
     for at in range(0, len(start), 3200):
         assert await turn.audio(start[at : at + 3200])
     for at in range(0, len(live), 640):
@@ -356,7 +356,7 @@ async def test_an_assistant_that_takes_nothing_is_noticed(tv, fake):
     while await turn.audio(bytes(3200)):
         taken += 3200
         assert taken < 1_000_000
-    assert taken >= 90_000 and turn.waiting <= assist.ASSIST_LIMITS["buffer"]
+    assert taken >= 150_000 and turn.waiting <= assist.ASSIST_LIMITS["buffer"]
     turn.cancel()  # with audio on its way the closed stream is the word
     assert turn._gone
     await turn.close()

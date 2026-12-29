@@ -259,7 +259,7 @@ UPDATE_REASONS = (
     "interrupted",  # the updater stopped in the middle (it was stopped or the TV turned off)
 )
 # Why the receiver counts as busy: an update would interrupt it.
-UPDATE_BUSY = ("playing", "mirroring", "transfer")
+UPDATE_BUSY = ("playing", "mirroring", "transfer", "assistant")
 
 # Browser access (CONTRACT section 13, added 2026-12-23).
 BROWSER_STATES = ("off", "set_up", "problem")  # "set_up": see `last` for whether it was tested
@@ -345,13 +345,12 @@ ASSIST_LIMITS = {
     "audio_seconds": 90,
     "stall": 3,
     "session": 200,
-    "buffer": 96000,  # receiver to assistant: a full start buffer and a second of live audio
+    "buffer": 160000,  # receiver to assistant: a full start buffer and three seconds of live audio
     "buffer_full": 1,
     "events": 64,
     "message_max": 8192,
     "heartbeat": 10,
-    "command_ids": 64,
-    "command_id_age": 600,
+    "command_id_age": 600,  # and never fewer: `starts_per_minute` bounds how many there are
     "message_text": 4000,  # a transcript or an answer
 }
 
