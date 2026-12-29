@@ -42,6 +42,10 @@ class FakeWindow:
         self.open.set()
         self.broken = False
         self.closed = False
+        self.prepared: list[tuple[int, int]] = []
+
+    def prepare(self, like) -> None:
+        self.prepared.append((like.width, like.height))
 
     async def show(self, frame) -> None:
         await self.open.wait()
@@ -935,6 +939,8 @@ async def test_behind_something_else_a_mirror_costs_nothing_and_comes_back(need,
     )
     assert time.monotonic() - began < 2  # with a whole picture that was asked for, on the same connection
     assert len(windows.made) == len(outputs) == 2 and windows.made[1].shown[0][0] - began < 1.5
+    # it opens while the picture is still asked for, which only the first window has to wait for
+    assert [window.prepared for window in windows.made] == [[], [(320, 240)]]
     assert session.stats.longest_stall < 2 and session.stats.restarts == 0  # not the time in the background
     assert await receiver.background("m1", False)
     await phone.close()
