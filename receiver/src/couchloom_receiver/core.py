@@ -25,6 +25,7 @@ from typing import Any
 from couchloom_protocol import schemas
 from couchloom_protocol.constants import (
     ACTIVE_STATUSES,
+    ASSIST_PROTOCOL,
     CAPABILITIES,
     DEVICE_SETTINGS,
     MIRROR_AUDIO,
@@ -84,6 +85,7 @@ from .util import (
     write_private,
 )
 from .views import PHOTO_TYPES, view_item, view_mirror, view_photos, view_request, view_you
+from .voice import Voice
 from .webapp import WebApp
 
 LOG = logging.getLogger(__name__)
@@ -219,6 +221,7 @@ class Receiver:
         )
         self.airplay = AirPlay(self)
         self.sound = Sound(self)
+        self.voice = Voice(self)
         self.sweep_interval = sweep_interval
         self.text_poll = 1.0  # seconds between "is a text field focused on the TV?" checks
         self.text_focused = False
@@ -312,6 +315,7 @@ class Receiver:
         self._spawn(self._refresh_room(), loop=True)
         self._spawn(self._watch_text_input(), loop=True)
         self._spawn(self._watch_updates(), loop=True)
+        self.voice.start_watching()
         LOG.info("Receiver ready (protocol %d, %d player(s))", PROTOCOL, len(self.registry.players))
 
     async def stop(self) -> None:
@@ -324,6 +328,7 @@ class Receiver:
                 unsubscribe()
         for sub in list(self.subscribers):
             sub.close("shutdown")
+        self.voice.close()
         coordinator = self.registry.surface_coordinator
         if coordinator is not None:
             # end every guard without moving the focus; later surface closes have nothing to do
@@ -509,10 +514,19 @@ class Receiver:
         text_input = self._view_text_input(viewer)
         if text_input is not HIDE:
             out["text_input"] = text_input
+        assist = self._view_assist(viewer)
+        if assist is not HIDE:
+            out["assist"] = assist
         if viewer.is_owner:
             out.update(self._owner_extras())
         out["you"] = view_you(viewer)
         return out
+
+    def _view_assist(self, viewer: Principal) -> Any:
+        """Whether the TV's assistant can be used, for the phones that may use it."""
+        if viewer.role != "device" or viewer.publisher or not viewer.perm("assist_use"):
+            return HIDE
+        return self.voice.available()
 
     def _owner_extras(self) -> dict[str, Any]:
         offer = self.pairing.current_offer()
@@ -572,6 +586,9 @@ class Receiver:
                 )
                 sub.close(reason)
                 self.subscribers.discard(sub)
+        role, _, ident = key.partition(":")
+        if role == "device":
+            self.voice.device_gone(ident, reason)
 
     def _end_transfers(self, key: str) -> None:
         """A session ended: drop its unqueued transfers (optional ``TransferStore.end_owner``)."""
@@ -800,6 +817,7 @@ class Receiver:
             "mirror": describe() if callable(describe) else None,
             "command_progress": True,
             "player_availability": True,
+            "assist": {"protocol": ASSIST_PROTOCOL},
         }
 
     def _airplay_status(self) -> dict[str, Any]:
@@ -973,6 +991,9 @@ class Receiver:
         self._emit(
             "permissions", lambda v: {"permissions": permissions} if v.key == f"device:{device_id}" else HIDE
         )
+        self.voice.permissions_changed(device_id, permissions)
+        if key == "assist_use" and value:
+            self._emit("assist", lambda v: self._view_assist(v) if v.key == f"device:{device_id}" else HIDE)
         self._emit_devices()
         self.emit_queue(changed=False)
         return permissions
@@ -3756,6 +3777,7 @@ class Receiver:
             self._finish_match("expired")
         self.airplay.sweep(now)
         self._watch_mirror()
+        self.voice.sweep()
         for request in self.pairing.sweep():
             self._pair_finished(request)
         had_offer = self.pairing.offer is not None

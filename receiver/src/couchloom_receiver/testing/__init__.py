@@ -9,6 +9,7 @@ from couchloom_protocol.ports import PhotoItem, Problem
 from ..core import Receiver, Subscriber
 from ..util import ApiError
 from .fakes import (
+    FakeAssistant,
     FakeConnection,
     FakeMirrorReceiver,
     FakePhotoSource,
@@ -22,6 +23,7 @@ from .fakes import (
 )
 
 __all__ = [
+    "FakeAssistant",
     "FakeConnection",
     "FakeMirrorReceiver",
     "FakePhotoSource",

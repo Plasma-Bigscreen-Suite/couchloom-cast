@@ -16,6 +16,9 @@ NO_PERMISSIONS = {
     "private_albums": False,
     "history": False,
     "configure": False,
+    "assist_use": False,
+    "assist_remote_audio": False,
+    "assist_text": False,
 }
 
 

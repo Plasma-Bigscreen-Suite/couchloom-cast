@@ -27,13 +27,14 @@ from urllib.parse import urlsplit
 
 from aiohttp import WSCloseCode, WSMsgType, web
 from couchloom_protocol import schemas
-from couchloom_protocol.constants import CSRF_HEADER, SESSION_COOKIE
+from couchloom_protocol.constants import ASSIST_LIMITS, CSRF_HEADER, SESSION_COOKIE
 from couchloom_protocol.schemas import SchemaError
 
 from .browser_access import request_host
 from .core import Receiver
 from .principal import Principal
 from .util import ApiError, same
+from .voice import Session
 
 LOG = logging.getLogger(__name__)
 SAFE_METHODS = ("GET", "HEAD")
@@ -48,6 +49,9 @@ CLOSE_CODES = {
     "overflow": 4409,
     "shutdown": 1001,
 }
+
+VOICE_SEND_TIMEOUT = 10.0  # a phone that takes nothing for this long is not there
+VOICE_CLOSE_TIMEOUT = 2.0  # for its answer to our close
 
 SETUP_PAGE = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -122,6 +126,8 @@ class Gateway:
             ("POST", "/commands/{command_id}/show", self.commands_show),
             ("GET", "/state", self.state),
             ("GET", "/events", self.events),
+            ("GET", "/assist", self.assist_get),
+            ("GET", "/assist/session", self.assist_session),
             ("GET", "/queue", self.queue_get),
             ("POST", "/queue/move", self.queue_move),
             ("POST", "/queue/skip", self.queue_skip),
@@ -156,6 +162,12 @@ class Gateway:
         ]
         for method, path, handler in routes:
             r.add_route(method, api + path, handler)
+        if not self.lan:  # that one also closes when the owner changes a setting
+
+            async def end_voice(_: web.Application) -> None:
+                self.receiver.voice.close()  # now: the server waits for its open sockets
+
+            app.on_shutdown.append(end_voice)
         if self.listener == "browser":
             # the web app and /downloads/ (browser listener only; see webapp.py)
             r.add_get("/{tail:.*}", self.receiver.webapp.handle)  # GET and HEAD
@@ -188,6 +200,8 @@ class Gateway:
             response = await handler(request)
         except ApiError as error:
             response = web.json_response(error.body(), status=error.http_status)
+            if error.retry_after is not None:
+                response.headers["Retry-After"] = str(error.retry_after)
         except SchemaError as error:
             response = web.json_response(ApiError("invalid_request", str(error)).body(), status=400)
         except web.HTTPNotFound:
@@ -423,6 +437,50 @@ class Gateway:
                 await asyncio.wait_for(sender, 2.0)
             sender.cancel()
         return ws
+
+    # -- the assistant (voice.py) --------------------------------------------------------------------
+
+    async def assist_get(self, request: web.Request) -> web.StreamResponse:
+        return _json(self.receiver.voice.status(self.auth(request)))
+
+    async def assist_session(self, request: web.Request) -> web.StreamResponse:
+        principal = self.auth(request)
+        ws = web.WebSocketResponse(
+            heartbeat=ASSIST_LIMITS["heartbeat"], max_msg_size=ASSIST_LIMITS["message_max"], compress=False
+        )
+        if not ws.can_prepare(request):
+            raise ApiError("invalid_request", "This address is a WebSocket")
+        session = self.receiver.voice.open(principal)
+        sender = None
+        try:
+            await ws.prepare(request)
+            sender = asyncio.ensure_future(self._assist_out(request, ws, session))
+            async for message in ws:
+                if message.type == WSMsgType.TEXT:
+                    session.text(message.data)
+                elif message.type == WSMsgType.BINARY:
+                    await session.audio(message.data)
+        finally:
+            session.lost()
+            if sender is not None:
+                sender.cancel()
+        return ws
+
+    @staticmethod
+    async def _assist_out(request: web.Request, ws: web.WebSocketResponse, session: Session) -> None:
+        try:
+            while (message := await session.outbox.get()) is not None:
+                async with asyncio.timeout(VOICE_SEND_TIMEOUT):
+                    await ws.send_json(message)
+            # Not ``ws.close``: that closes the connection under audio still on its way, and the phone would
+            # get a reset instead of the last message. The reader takes the audio until the phone closes too.
+            async with asyncio.timeout(VOICE_SEND_TIMEOUT):
+                await ws.send_frame(session.close_code.to_bytes(2, "big"), WSMsgType.CLOSE)
+            await asyncio.sleep(VOICE_CLOSE_TIMEOUT)
+        except OSError:  # it does not read, or is gone
+            LOG.info("A phone's voice socket broke")
+        if request.transport is not None:
+            request.transport.abort()
 
     # -- queue, control, remote ---------------------------------------------------------------------
 

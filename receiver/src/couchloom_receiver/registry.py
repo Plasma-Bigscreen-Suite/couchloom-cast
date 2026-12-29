@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from couchloom_protocol.ports import (
+    Assistant,
     Connection,
     MirrorReceiver,
     PhotoSource,
@@ -43,6 +44,7 @@ class Registry:
         self.tv_name: str | Callable[[], str] | None = None
         self.surface_coordinator: Any = None  # optional SurfaceCoordinator (focus guard and restore)
         self.sound_output: SoundOutput | None = None
+        self.assistant: Assistant | None = None
 
     def add_player(self, adapter: PlayerAdapter) -> None:
         self.players[adapter.id] = adapter
@@ -77,6 +79,9 @@ class Registry:
 
     def set_sound_output(self, output: SoundOutput) -> None:
         self.sound_output = output
+
+    def set_assistant(self, assistant: Assistant) -> None:
+        self.assistant = assistant
 
     def set_fetcher(self, fetcher: SafeFetcher) -> None:
         self.fetcher = fetcher
