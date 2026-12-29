@@ -6,9 +6,9 @@ another phone app. It restates the voice part of the contract
 for iOS and for browsers.
 
 **Status.** There is no iOS client and no web voice client. Nothing in this document was run on iOS
-hardware, in an iOS simulator, in a browser, or against a television. Section 17 and its fixtures
-are being written on the `feat/voice` branch. This page was compared with an uncommitted draft of
-them on 2026-12-29: where they differ, the contract wins and this page needs a fix.
+hardware, in an iOS simulator, in a browser, or against a television or the receiver. This page was
+checked against contract section 17 and `protocol/fixtures/voice/` as committed at `d3019eb` on the
+`feat/voice` branch: where they differ, the contract wins and this page needs a fix.
 
 Sections 1 to 8 are the protocol and the rules every client follows. Sections 9 to 11 are platform
 notes: advice, not contract. Section 13 lists what nobody has verified yet.
@@ -70,6 +70,9 @@ Check in this order.
 | `conversation` | This device's own open conversation. There is no id. |
 | `live_transcription` | `true` only if partial transcripts will come. |
 
+A turn can still end in `unavailable`/`disconnected` just after status said it was available, while
+the assistant on the TV is starting. Show it like any other unavailability; a later press works.
+
 Permissions are `assist_use` (needed for anything), `assist_remote_audio` (microphone) and
 `assist_text` (typed requests). All are off until the owner of the TV turns them on **on the TV**
 (Couchloom Cast, Phones, this phone). There is no request for them from the client: say where the owner
@@ -89,7 +92,8 @@ device, so abandoned presses count too).
 Text frames are JSON objects with `type`; binary frames are audio. The TV refuses unknown types and
 keys from a client (`error` `invalid_request`, close 1008). **A client ignores unknown types and keys
 from the TV.** The TV pings every 10 s; a client must answer pings. Messages from the client may be at
-most 8192 bytes. Messages from the TV can be larger than that (two texts of up to 4000 characters):
+most 8192 bytes: a longer one closes the socket with 1009 and no terminal message. Messages from the
+TV can be larger than that (two texts of up to 4000 characters):
 set the client's receive limit to at least 64 KiB.
 
 ### 3.1 Client to TV
@@ -113,7 +117,7 @@ set the client's receive limit to at least 64 KiB.
 | `source` | Required. `phone_microphone` or `text`. |
 | `mode` | Audio only, required there. `tap`: Home Assistant decides when speech ends. `hold`: the client decides, with `audio_end`. |
 | `audio` | Audio only, required there. Exactly the three values above. |
-| `text` | Text only, required there. 1 to 500 characters after trimming, no control characters (so no newlines). |
+| `text` | Text only, required there. 1 to 500 Unicode code points after trimming, one line, no control characters. |
 | `destination` | Optional, default `tv`. `tv`: the TV shows and may speak the answer. `silent`: the TV's assistant shows and says nothing; the action still happens. |
 | `new_conversation` | Optional, default `false`. `true` drops this device's open conversation first. |
 
@@ -157,7 +161,8 @@ otherwise.
  "action": true, "follow_up": false, "reply_seconds": 0, "spoken": "tv"}
 ```
 
-`action`: something was done, not only answered. `follow_up`: the assistant asked a question back;
+For a typed request `transcript` is the text that was sent. `action`: something was done, not only
+answered. `follow_up`: the assistant asked a question back;
 for `reply_seconds` offer "tap to answer". **Never open the microphone by itself.** `spoken`: `tv` or
 `none`. The result comes when the answer text is known; the TV may still be speaking it.
 
@@ -165,8 +170,11 @@ for `reply_seconds` offer "tap to answer". **Never open the microphone by itself
 {"type": "cancelled", "reason": "client"}
 ```
 
-`reason`: `client`, `tv` (someone at the TV cancelled or took over), `locked`, `revoked` (close 4401
-or 4403), `shutdown` (close 1001).
+`reason`: `client`, `tv` (someone at the TV cancelled or took over), `locked`, `revoked` (this device
+was removed, signed out or got a new token; close 4401), `permission` (`assist_use` or the source's
+permission was withdrawn; close 4403), `shutdown` (close 1001). **Act on the `reason`**: some platforms
+cannot read close codes from 4000 up. On `revoked` treat the device as unpaired; on `permission` keep
+the pairing and read status again.
 
 ```json
 {"type": "error", "code": "conflict", "reason": "busy", "message": "The assistant is in use",
@@ -180,13 +188,13 @@ a plain failure. When `action_may_have_run` is `true`, say so.
 | --- | --- | --- |
 | `invalid_request` | `malformed`, `unexpected` | A client bug. Close 1008. |
 | `forbidden` | `permission` | The permission for this source is missing. Point to the TV. |
-| `conflict` | `busy` | Another turn is running, or this device has another session. Offer to try again. |
+| `conflict` | `busy` | Another turn is running, or this device has another session. This includes the TV still speaking the last answer, so an early "tap to answer" can get it. Offer to try again. |
 | `conflict` | `duplicate` | This `command_id` was used before. Nothing runs. |
 | `unavailable` | `not_installed`, `outdated`, `not_configured`, `disconnected`, `locked` | As in status. |
 | `unavailable` | `assist_gone` | The assistant stopped during the turn. |
 | `unavailable` | `stalled` | No audio for 3 s while listening, or the TV could not take it on. |
 | `unsupported` | `source`, `destination`, `encoding` | The TV does not offer it. |
-| `too_large` | `too_long`, `overflow` | Too much audio, or too fast. Close 4409. |
+| `too_large` | `too_long`, `overflow` | `too_long`: more audio than a turn may have. `overflow`: audio faster than allowed, **or** Home Assistant took too long to start taking the speech. Show `message`, or words that fit both, such as "The TV could not take the audio. Try again". Close 4409. |
 | `expired` | `no_speech` | Nothing was heard. |
 | `expired` | `timeout` | Home Assistant did not answer in time. |
 | `internal` | `speech`, `intent`, `internal` | Recognition, the agent or something else failed. |
@@ -200,12 +208,12 @@ a plain failure. When `action_may_have_run` is `true`, say so.
 | 1008 | The client broke the protocol. |
 | 4401 | Device revoked, signed out or token rotated. Treat as unpaired. |
 | 4403 | The permission was withdrawn during the turn. Read status again. |
+| 1009 | The client sent a message over 8192 bytes. No terminal message. |
 | 4408 | No `start` within 5 s. No terminal message. |
 | 4409 | After `overflow` or `too_long`, or the client does not read what it is sent. |
 
 Some platform WebSocket APIs cannot report codes from 4000 up (see section 9.5). Decide from the
-terminal message first; after `cancelled` `revoked`, `GET /api/v1/assist` tells the two apart (`401`:
-revoked; `403` or `allowed.use: false`: permission).
+terminal message; use the close code only when no message came.
 
 ## 4. States
 
@@ -248,7 +256,10 @@ still down at 400 ms > a hold: send start{mode: "hold"}; on ready send the buffe
   the buffer and then `audio_end`.
 - Cancel before `start` was sent: close the socket and discard the audio. Nothing ran.
 - If `ready` has not come when the buffer is full, do not drop the oldest audio: that sends a request
-  with its first words missing. Cancel and say the TV did not answer.
+  with its first words missing. Stop recording, close the socket and say the TV did not answer.
+- A buffer that stopped filling because the button was released, and typed text, need their own limit
+  on the wait for `ready` (the Android app uses 10 s). For text, say the request may have been carried
+  out: it left with `start`.
 - In tap mode the recorder stops when the state leaves `listening`.
 - `hold_seconds` bounds a hold and `listen_seconds` the TV's wait for speech. At `hold_seconds` in
   hold mode, send `audio_end` and stop.
@@ -263,7 +274,7 @@ Typed requests need no recorder: open the socket, send `start` with `text`, wait
 | Session sockets per device | 1; a second gets `conflict`/`busy` |
 | Session sockets opened per device | 12 a minute, then `429` |
 | Upgrade to `start` | 5 s |
-| Text | 500 characters |
+| Text | 500 Unicode code points after trimming |
 | Audio frame | 320 to 3200 bytes, even |
 | Audio rate | burst 96 000 bytes, then 32 000 bytes/s |
 | Audio per turn | hold mode `hold_seconds` + 2 s; tap mode `listen_seconds` + 60 s; never more than 90 s |
@@ -287,7 +298,8 @@ Must:
 - Stop the recorder and cancel a turn that is still listening when the app is left, the device is
   locked, a call or another interruption takes the microphone, or the permission is lost.
 - Stop as soon as the state leaves `listening`, and on every error, close or cancel.
-- Show a cancel control in every state. Say that cancel cannot undo something already done.
+- Show a cancel control in every state. After a cancel once listening has ended, say that the request
+  may already have been carried out.
 - Pin the TV's key on every connection, and keep the token in the platform's secure storage.
 
 Must not:
@@ -337,11 +349,11 @@ built or run.**
   ([docs](https://developer.apple.com/documentation/avfaudio/avaudiosession/category-swift.struct/record)).
   That is acceptable for a turn of a few seconds; deactivate with `.notifyOthersOnDeactivation` so
   other audio can resume. `.playAndRecord` is not needed: version 1 plays nothing on the phone.
-- Options: [`.allowBluetoothHFP`](https://developer.apple.com/documentation/avfaudio/avaudiosession/categoryoptions-swift.struct/allowbluetoothhfp)
-  (allowed with `.record`; older SDKs call it `.allowBluetooth`) so a headset in use is the microphone.
-  A Bluetooth route can take noticeably long to start and can lose the first word; if tests show that,
-  prefer the built-in microphone with `setPreferredInput`. Do not use `.defaultToSpeaker`: it is for
-  `.playAndRecord` only.
+- No Bluetooth headset microphone in the first version, as in the Android app: do not set
+  [`.allowBluetoothHFP`](https://developer.apple.com/documentation/avfaudio/avaudiosession/categoryoptions-swift.struct/allowbluetoothhfp)
+  (older SDKs: `.allowBluetooth`), and offer no setting for it. A Bluetooth link takes a while to set up
+  and can cost the first words. The built-in, wired or USB microphone is used. Do not use
+  `.defaultToSpeaker`: it is for `.playAndRecord` only.
 - `setAllowHapticsAndSystemSoundsDuringRecording(true)`, or haptics may be muted while recording.
 
 ### 9.3 Capture
@@ -372,7 +384,7 @@ recorder is already off: keep the socket if the app can, else section 4 applies.
 | Event | How |
 | --- | --- |
 | Phone or FaceTime call, alarm, Siri | `AVAudioSession.interruptionNotification` `.began`; on the 27 releases and later, the session's life-cycle notifications ([docs](https://developer.apple.com/documentation/avfaudio/handling-audio-interruptions)). Never resume a turn afterwards. |
-| Headset removed or connected | `routeChangeNotification`. `oldDeviceUnavailable` while listening cancels. A change during start-up (Bluetooth coming up) is normal: start capture after it settles. |
+| Headset removed or connected | `routeChangeNotification`. `oldDeviceUnavailable` while listening cancels. A change during start-up is normal: start capture after it settles. |
 | App backgrounded, screen locked | Scene phase leaving the foreground. Cancel while listening. Use a short `beginBackgroundTask` so `cancel` gets out; if it does not, the broken socket cancels anyway. |
 | Permission changed in Settings | iOS ends the app's process; nothing to handle beyond checking at start. |
 
@@ -424,7 +436,7 @@ it gives no HTTP status for a refused upgrade, and `/info` and `/assist` need th
   2 s of audio, the link is too slow: cancel.
 - Set `maximumMessageSize` to at least 64 KiB (the default is larger).
 - Invalidate the session when done; it holds its delegate.
-- Time out yourself as well: no `ready` within a few seconds, or nothing for longer than 200 s.
+- Time out yourself as well: no `ready` (section 5), or nothing for longer than 200 s.
 
 ### 9.6 Feedback and text
 
@@ -495,7 +507,7 @@ the other messages is not.
 | `follow-up.json` | It offers "tap to answer" for `reply_seconds`, keeps the microphone closed until the tap, then opens a new socket with a new `command_id` and no `new_conversation`. |
 | `cancel.json` | It sends `cancel`, stops recording at once without waiting for the answer, and ends on `cancelled` `client`. |
 | `busy.json` | On `conflict`/`busy` it stops recording, discards the buffer, says the assistant is in use and does not retry. |
-| `revoke.json` | It stops recording, ends on `cancelled` `revoked`, and on close 4401 forgets the token and asks to pair again (4403: reads status again). |
+| `revoke.json` | It stops recording, ends on `cancelled` `revoked`, forgets the token and asks to pair again (close 4401). |
 
 ### Messages
 
@@ -506,7 +518,7 @@ the other messages is not.
 - [ ] Parses `ready-listening.json`, `ready-processing.json`, `state.json`,
   `transcript-partial.json`, `transcript-final.json`, `response.json`, `result.json`,
   `result-follow-up.json`, `result-silent.json`, `cancelled-client.json`, `cancelled-tv.json`,
-  `cancelled-revoked.json`, `error-busy.json`, `error-no-speech.json`, `error-permission.json`,
+  `cancelled-revoked.json`, `cancelled-permission.json`, `error-busy.json`, `error-no-speech.json`, `error-permission.json`,
   `error-unavailable.json`, `error-assist-gone.json`, `error-overflow.json`, `error-duplicate.json`,
   also with an extra unknown key.
 - [ ] Parses `responses/info-assist.json`, `assist-status.json`, `assist-status-not-allowed.json`,
@@ -519,6 +531,9 @@ the other messages is not.
 - [ ] No recorder without the opt-in and the system permission (section 7).
 - [ ] No frame after `audio_end`, after the state left `listening`, or after a terminal message.
 - [ ] A release before `ready` still delivers buffer and `audio_end`.
+- [ ] A full buffer before `ready`: nothing dropped, socket closed, "the TV did not answer".
+- [ ] `cancelled` `permission` keeps the token; `cancelled` `revoked` removes it, also when the platform
+  reports no close code.
 - [ ] Socket lost while listening: recorder off, nothing sent again. Lost after `audio_end`: "may
   already have been carried out", nothing sent again.
 - [ ] Background, lock, call, permission loss: recorder off, turn cancelled.
@@ -533,11 +548,12 @@ the other messages is not.
   same with Network framework.
 - Whether `URLSessionWebSocketTask` delivers the `Authorization` header, what `task.response` holds
   after a refused upgrade, and what `closeCode` shows for 4000-range codes.
-- Audio: capture start time, Bluetooth HFP behaviour with `.record` and `.measurement`, recognition
-  quality by mode, haptics while recording, route and interruption order.
+- Audio: capture start time, recognition
+  quality by mode, haptics while recording, route and interruption order, and that `.record` without the
+  Bluetooth option keeps a connected headset's microphone out.
 - Local network prompt for a TV on another VLAN.
 - From general knowledge, not checked against documentation: `.notifyOthersOnDeactivation`,
   `setPreferredInput`, `AVAudioConverter` draining, the engine configuration change behaviour, the
   haptics default, process restart on a permission change, App Intents, Control Center and widget
   limits, Android tile and widget limits, browser resampling and iOS web app behaviour.
-- The committed form of contract section 17 and the fixtures (see Status).
+- No client has been run against the fixtures or the receiver.
