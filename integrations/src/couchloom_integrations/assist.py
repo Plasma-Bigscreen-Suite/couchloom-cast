@@ -153,7 +153,9 @@ class Turn:
         sock.setblocking(False)
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, SEND_BUFFER)
         self._sock = sock
-        self._out = bytearray()  # what the kernel has not taken yet
+        self._out: deque[bytes] = deque()  # whole frames that the kernel has not taken yet
+        self.waiting = 0  # their bytes
+        self._sending = False
         self._space = asyncio.Event()
         self._writer: asyncio.Task[None] | None = None
         self._frames = Frames()
@@ -163,7 +165,8 @@ class Turn:
     def _write(self, data: bytes) -> None:
         if self._gone:
             return  # ``receive`` tells
-        self._out += data
+        self._out.append(data)
+        self.waiting += len(data)
         if self._writer is None or self._writer.done():
             self._writer = asyncio.ensure_future(self._drain())
 
@@ -171,19 +174,28 @@ class Turn:
         loop = asyncio.get_running_loop()
         try:
             while self._out:
-                chunk = bytes(self._out[:SEND_BUFFER])
+                frames = [self._out.popleft()]
+                while self._out and sum(map(len, frames)) < SEND_BUFFER:
+                    frames.append(self._out.popleft())
+                chunk = b"".join(frames)
+                self._sending = True
                 await loop.sock_sendall(self._sock, chunk)
-                del self._out[: len(chunk)]
+                self._sending = False
+                self.waiting -= len(chunk)
                 self._space.set()
         except OSError:  # Assist closed its end; what it said before that can still be read
-            self._gone = True
-            self._out.clear()
-            self._space.set()
+            self._drop()
+
+    def _drop(self) -> None:
+        self._gone = True
+        self._out.clear()
+        self.waiting = 0
+        self._space.set()
 
     async def audio(self, data: bytes) -> bool:
         try:
             async with asyncio.timeout(self.buffer_full_s):
-                while len(self._out) + HEADER + len(data) > ASSIST_LIMITS["buffer"]:
+                while self.waiting + HEADER + len(data) > ASSIST_LIMITS["buffer"]:
                     self._space.clear()
                     await self._space.wait()
         except TimeoutError:
@@ -212,13 +224,13 @@ class Turn:
         return self._events.popleft()
 
     def cancel(self) -> None:
+        self._drop()
         with contextlib.suppress(OSError):
-            # With audio still on its way the end of the stream says the same: ``end`` was not read yet.
-            if not self._out:
+            # In the middle of a frame the end of the stream says the same: ``end`` was not read yet.
+            if not self._sending:
                 self._sock.send(CANCEL)
         with contextlib.suppress(OSError):
             self._sock.shutdown(socket.SHUT_RDWR)
-        self._gone = True
 
     async def close(self) -> None:
         self._gone = True

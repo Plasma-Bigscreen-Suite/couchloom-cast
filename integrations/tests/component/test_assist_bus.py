@@ -339,7 +339,7 @@ async def test_a_full_start_buffer_and_live_audio_wait_for_a_slow_assistant(tv, 
         assert await turn.audio(start[at : at + 3200])
     for at in range(0, len(live), 640):
         assert await turn.audio(live[at : at + 640])
-    assert len(turn._out) <= assist.ASSIST_LIMITS["buffer"]
+    assert turn.waiting <= assist.ASSIST_LIMITS["buffer"]
     behind = fake.turns[0]
     behind.tasks.append(asyncio.ensure_future(behind._read()))
     turn.end()
@@ -356,7 +356,7 @@ async def test_an_assistant_that_takes_nothing_is_noticed(tv, fake):
     while await turn.audio(bytes(3200)):
         taken += 3200
         assert taken < 1_000_000
-    assert taken >= 90_000 and len(turn._out) <= assist.ASSIST_LIMITS["buffer"]
+    assert taken >= 90_000 and turn.waiting <= assist.ASSIST_LIMITS["buffer"]
     turn.cancel()  # with audio on its way the closed stream is the word
     assert turn._gone
     await turn.close()
@@ -375,6 +375,16 @@ async def test_a_cancel_reaches_the_assistant_in_every_state(tv, fake):
         assert fake.turns[-1].outcome == "cancelled/caller"
         await turn.close()
         turn.cancel()  # again, late: nothing
+
+
+async def test_a_cancel_overtakes_audio_that_still_waits(tv, fake):
+    turn = await tv.open(SPEAK)
+    await turn.audio(bytes(640))
+    turn.end()
+    turn.cancel()
+    await until(lambda: fake.turns[0].outcome is not None)
+    assert fake.turns[0].outcome == "cancelled/caller" and not fake.turns[0].audio
+    await turn.close()
 
 
 async def test_closing_after_the_end_lets_the_turn_run_on(tv, fake):
