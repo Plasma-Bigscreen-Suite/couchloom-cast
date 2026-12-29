@@ -7,8 +7,8 @@ for iOS and for browsers.
 
 **Status.** There is no iOS client and no web voice client. Nothing in this document was run on iOS
 hardware, in an iOS simulator, in a browser, or against a television. Section 17 and its fixtures
-were being written on the `feat/voice` branch at the same time as this page, and this page was not
-checked against them: where they differ, the contract wins and this page needs a fix.
+are being written on the `feat/voice` branch. This page was compared with an uncommitted draft of
+them on 2026-12-29: where they differ, the contract wins and this page needs a fix.
 
 Sections 1 to 8 are the protocol and the rules every client follows. Sections 9 to 11 are platform
 notes: advice, not contract. Section 13 lists what nobody has verified yet.
@@ -65,7 +65,7 @@ Check in this order.
 | `available`, `reason` | `reason` when unavailable: `not_installed` (no assistant on the TV), `outdated` (assistant too old), `not_configured`, `disconnected` (from Home Assistant), `locked` (TV screen). |
 | `busy` | A turn is running on the TV, from any source. It is not broadcast; read it when you need it. |
 | `allowed` | What **this device** may do. |
-| `sources`, `destinations` | What the TV offers. Offer only these. |
+| `sources`, `destinations` | What the TV offers now; empty while unavailable. Offer only these. |
 | `limits` | Use these numbers, not constants of your own. |
 | `conversation` | This device's own open conversation. There is no id. |
 | `live_transcription` | `true` only if partial transcripts will come. |
@@ -83,8 +83,8 @@ turns them on. Guests never have them. They appear in `you.permissions` in the s
 One turn per socket; the TV closes it after the terminal message. A follow-up is a new socket.
 
 Refused before the upgrade, as an ordinary HTTP status: `401 unauthorized`; `403 forbidden` (guest,
-or no `assist_use`); `429 rate_limited` with `Retry-After` (more than 12 starts in a minute from this
-device).
+or no `assist_use`); `429 rate_limited` with `Retry-After` (more than 12 sockets in a minute from this
+device, so abandoned presses count too).
 
 Text frames are JSON objects with `type`; binary frames are audio. The TV refuses unknown types and
 keys from a client (`error` `invalid_request`, close 1008). **A client ignores unknown types and keys
@@ -125,9 +125,11 @@ only after `ready` and only while the state is `listening`. Frames that arrive a
 `listening` are dropped without an error. A last piece shorter than 320 bytes is padded with zero
 bytes to 320 (or dropped): a shorter frame ends the turn with an error.
 
-`{"type": "audio_end"}`: no more audio. Valid once, while `listening`.
+`{"type": "audio_end"}`: no more audio, in either mode. Once. One that crosses the end of `listening`
+on its way is ignored.
 
-`{"type": "cancel"}`: stop the turn. Valid at any time after `start`, more than once too.
+`{"type": "cancel"}`: stop the turn. Valid at any time after `start`, more than once too. It also stops
+the TV speaking the answer. It cannot undo what has already been done.
 
 ### 3.2 TV to client
 
@@ -145,7 +147,7 @@ device's conversation.
 | --- | --- |
 | `{"type": "state", "state": …}` | `listening`, `processing`, `executing`, `responding`. Sent on change. **Leaving `listening` means: stop the recorder now** and discard unsent audio. |
 | `{"type": "transcript", "text", "final"}` | What was heard; the whole text so far, at most 4000 characters. `final: false` only with `live_transcription`. Not sent for typed requests. |
-| `{"type": "response", "text", "final": false}` | The answer so far (whole text, not a delta), at most 4000 characters. May never be sent. |
+| `{"type": "response", "text", "final"}` | The answer so far (whole text, not a delta), at most 4000 characters. May never be sent. |
 
 Exactly one **terminal message** ends a turn, then the TV closes with 1000 unless a code below says
 otherwise.
@@ -178,11 +180,11 @@ a plain failure. When `action_may_have_run` is `true`, say so.
 | --- | --- | --- |
 | `invalid_request` | `malformed`, `unexpected` | A client bug. Close 1008. |
 | `forbidden` | `permission` | The permission for this source is missing. Point to the TV. |
-| `conflict` | `busy` | Another turn is running. Offer to try again. |
+| `conflict` | `busy` | Another turn is running, or this device has another session. Offer to try again. |
 | `conflict` | `duplicate` | This `command_id` was used before. Nothing runs. |
 | `unavailable` | `not_installed`, `outdated`, `not_configured`, `disconnected`, `locked` | As in status. |
 | `unavailable` | `assist_gone` | The assistant stopped during the turn. |
-| `unavailable` | `stalled` | No audio for 3 s while listening. |
+| `unavailable` | `stalled` | No audio for 3 s while listening, or the TV could not take it on. |
 | `unsupported` | `source`, `destination`, `encoding` | The TV does not offer it. |
 | `too_large` | `too_long`, `overflow` | Too much audio, or too fast. Close 4409. |
 | `expired` | `no_speech` | Nothing was heard. |
@@ -198,8 +200,8 @@ a plain failure. When `action_may_have_run` is `true`, say so.
 | 1008 | The client broke the protocol. |
 | 4401 | Device revoked, signed out or token rotated. Treat as unpaired. |
 | 4403 | The permission was withdrawn during the turn. Read status again. |
-| 4408 | No `start` within 5 s. |
-| 4409 | Overflow: audio or waiting events. |
+| 4408 | No `start` within 5 s. No terminal message. |
+| 4409 | After `overflow` or `too_long`, or the client does not read what it is sent. |
 
 Some platform WebSocket APIs cannot report codes from 4000 up (see section 9.5). Decide from the
 terminal message first; after `cancelled` `revoked`, `GET /api/v1/assist` tells the two apart (`401`:
@@ -259,7 +261,7 @@ Typed requests need no recorder: open the socket, send `start` with `text`, wait
 | --- | --- |
 | Turns per TV | 1, whoever started it |
 | Session sockets per device | 1; a second gets `conflict`/`busy` |
-| Starts per device | 12 a minute, then `429` |
+| Session sockets opened per device | 12 a minute, then `429` |
 | Upgrade to `start` | 5 s |
 | Text | 500 characters |
 | Audio frame | 320 to 3200 bytes, even |
@@ -270,7 +272,8 @@ Typed requests need no recorder: open the socket, send `start` with `text`, wait
 
 Conversations are kept by the TV, one per device, for a few minutes (the assistant's setting, 300 s by
 default). The next turn from the same device continues it unless it says `new_conversation`. No
-conversation id ever reaches a client.
+conversation id ever reaches a client. The TV also forgets the conversation when the assistant
+restarts, the device is removed or `assist_use` is withdrawn.
 
 ## 7. What a client must and must not do
 
@@ -478,7 +481,9 @@ None is part of version 1 and none needs a protocol change. Each uses the same s
 
 The shared fixtures are in `protocol/fixtures/` in the `{"_comment", "_schema", "value"}` shape. Test
 against them with a fake TV that replays the flows. A flow is an ordered list of
-`{"from": "phone" | "tv", "message" | "binary_bytes" | "close"}`; here "phone" means your client.
+`{"from": "phone" | "tv", "message" | "binary_bytes" | "close", "note"?}`; here "phone" means your
+client. How many frames there are and how `state` and `response` are split is an example; the order of
+the other messages is not.
 
 ### Flows (`voice/flows/`)
 
@@ -496,8 +501,8 @@ against them with a fake TV that replays the flows. A flow is an ordered list of
 
 - [ ] Sends exactly the shape of `voice/start-tap.json`, `start-hold.json`, `start-text.json`,
   `audio-end.json`, `cancel.json`.
-- [ ] Never produces anything in `voice/invalid/` (unknown key, `text` with `audio`, `mode` with text,
-  501 characters, wrong sample rate).
+- [ ] Never produces anything in `voice/invalid/`: `unknown-key`, `text-and-audio`, `text-with-mode`,
+  `text-too-long`, `empty-text`, `control-character`, `short-command-id`, `wrong-sample-rate`.
 - [ ] Parses `ready-listening.json`, `ready-processing.json`, `state.json`,
   `transcript-partial.json`, `transcript-final.json`, `response.json`, `result.json`,
   `result-follow-up.json`, `result-silent.json`, `cancelled-client.json`, `cancelled-tv.json`,
@@ -505,7 +510,7 @@ against them with a fake TV that replays the flows. A flow is an ordered list of
   `error-unavailable.json`, `error-assist-gone.json`, `error-overflow.json`, `error-duplicate.json`,
   also with an extra unknown key.
 - [ ] Parses `responses/info-assist.json`, `assist-status.json`, `assist-status-not-allowed.json`,
-  `assist-status-unavailable.json`, `snapshot-device-assist.json`.
+  `assist-status-unavailable.json`, `snapshot-device-assist.json`, `event-assist.json`.
 - [ ] `voice/tone-1s.pcm` (32 000 bytes) goes out as 50 frames of 640 bytes, byte for byte.
 
 ### Behaviour
@@ -535,4 +540,4 @@ against them with a fake TV that replays the flows. A flow is an ordered list of
   `setPreferredInput`, `AVAudioConverter` draining, the engine configuration change behaviour, the
   haptics default, process restart on a permission change, App Intents, Control Center and widget
   limits, Android tile and widget limits, browser resampling and iOS web app behaviour.
-- The fixtures and contract section 17 themselves (see Status).
+- The committed form of contract section 17 and the fixtures (see Status).
