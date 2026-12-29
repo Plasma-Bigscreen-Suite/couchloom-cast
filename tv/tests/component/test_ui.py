@@ -152,7 +152,7 @@ WALKS = [
     ("photos", "T09", ["down", "right", "right", "down", "left", "up", "up"]),
     ("household-owner", "T13", ["down", "down", "right", "down", "down", "left", "down"]),
     ("household-owner", "T14", ["right", "down", "down", "down"]),
-    ("household-owner", "T15", ["down", "down", "right", "down", "down", "down"]),
+    ("household-owner", "T15", ["down", "down", "right", *["down"] * 8, "up", "left"]),
     # every row of TV preferences, down to Automatic updates and Update now at the bottom
     ("household-owner", "T16", ["down", "down", "down", "right", *["down"] * 9, "up", "left"]),
     # every row of Browser access, down to Turn off
@@ -1160,6 +1160,76 @@ def test_a_phone_may_be_allowed_to_set_up_browser_access(run):
     press_on(app, "permConfigure")
     message = app.sent("devices.set_permission")[-1]
     assert (message["key"], message["value"]) == ("configure", True)
+
+
+def assistant_row(app, name: str) -> tuple[bool, bool]:
+    item = app.find(name)
+    return item.property("checked"), item.isEnabled()
+
+
+def permissions_sent(app) -> list[tuple]:
+    return [(m["key"], m["value"]) for m in app.sent("devices.set_permission")]
+
+
+def test_a_phone_paired_before_the_assistant_has_no_part_of_it(run):
+    app = run("household-owner", "T15")
+    assert "assist_use" not in app.model.snapshot["devices"][0]["permissions"]  # an older pairing
+    assert assistant_row(app, "permAssistUse") == (False, True)
+    for name in ("permAssistSpeak", "permAssistType"):
+        assert assistant_row(app, name) == (False, False)
+        assert app.find(name).isVisible()
+    # the remote passes the two it cannot use
+    app.find("permAssistUse").forceActiveFocus()
+    app.press("down")
+    assert app.focus_name() == "removeAccess"
+    app.press("up")
+    assert app.focus_name() == "permAssistUse"
+    assert permissions_sent(app) == []
+
+
+def test_allowing_the_assistant_allows_speaking_and_typing_too(run):
+    app = run("household-owner", "T15")
+    press_on(app, "permAssistUse")
+    allowed = [("assist_use", True), ("assist_remote_audio", True), ("assist_text", True)]
+    assert permissions_sent(app) == allowed
+    # the receiver's answer turns the other two on, and each can be taken away by itself
+    devices = json.loads(json.dumps(app.model.snapshot["devices"]))
+    devices[0]["permissions"].update(dict(allowed))
+    app.backend.message.emit(
+        {
+            "type": "event",
+            "event": "devices",
+            "revision": app.model.snapshot["revision"] + 1,
+            "data": {"devices": devices},
+        }
+    )
+    pump(0.3)
+    for name in ("permAssistUse", "permAssistSpeak", "permAssistType"):
+        assert assistant_row(app, name) == (True, True)
+    press_on(app, "permAssistSpeak")
+    press_on(app, "permAssistType")
+    assert permissions_sent(app)[3:] == [("assist_remote_audio", False), ("assist_text", False)]
+    # taking the assistant away is one change, and leaves nothing on
+    press_on(app, "permAssistUse")
+    assert permissions_sent(app)[5:] == [("assist_use", False)]
+    assert not app.find("permAssistSpeak").isEnabled() and not app.find("permAssistType").isEnabled()
+
+
+def test_the_owner_reads_that_muting_the_tv_does_not_stop_a_phone(run):
+    from PySide6.QtCore import QPointF
+
+    app = run("household-owner", "T15")
+    note = app.find("assistMicrophoneNote")
+    assert note.property("text") == "Muting the TV’s microphone does not stop a phone you allow here."
+    # it is in view by the time the remote reaches the first of the three switches
+    app.press(*["down"] * 5)
+    pump(0.5)
+    assert app.focus_name() == "permAssistUse"
+    use = app.find("permAssistUse")
+    view = note.parentItem().parentItem().parentItem()  # the rows, what scrolls, the view
+    top = note.mapToItem(view, QPointF(0, 0)).y()
+    assert top >= 0 and top + note.height() <= use.mapToItem(view, QPointF(0, 0)).y() < view.height()
+    assert not note.property("truncated")
 
 
 def test_every_reason_of_the_receiver_has_its_own_words(run):

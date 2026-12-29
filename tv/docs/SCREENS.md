@@ -35,7 +35,7 @@ Fixtures named without a folder are looked up in `tests/fixtures/` first, then i
 | T12 | Screen mirror | `MirrorView.qml`, `MirrorDetails.qml` | `mirror-frame` (also `mirror-landscape`, `mirror-connecting`, `airplay-mirror`) | `test_mirror.py`: nothing over the picture, OK, D-pad, Back and volume with the controls shown and hidden, sound and details, rotation, a lost phone or receiver; real receiver test |
 | T13 | Connections | `ConnectionsPane.qml` | `household-owner` + `responses.json` (also `airplay-ready`, `airplay-problem`) | D-pad walk; real receiver list shapes; who can use AirPlay, its password, the question while a phone uses it, every reason it does not work; since when it runs, its restarts and version |
 | T14 | Default players | `PlayersPane.qml` | `household-owner` + `responses.json` | D-pad walk; real receiver list shapes |
-| T15 | Phone permissions | `PermissionsPane.qml` | `household-owner` | D-pad walk |
+| T15 | Phone permissions | `PermissionsPane.qml` | `household-owner` | D-pad walk; the three assistant switches, off for a phone paired before them; real receiver grant and withdrawal |
 | T16 | TV preferences | `PreferencesPane.qml` | `household-owner` (also `update-idle`, `update-running`, `update-off`, `update-unavailable`) | D-pad walk to Update now, long strings, Update now (asks while something plays), the 1080p picture |
 | T17 | Pairing request | `PairingRequestView.qml` | `pairing-pending` | allow, Back declines; real receiver `pairing.decide` |
 | T18 | Couchside hand-off | `CouchsidePage.qml` | `music` | D-pad walk |
@@ -102,6 +102,11 @@ States with a way forward:
   type in its group. "Web pages" is a sixth row, below the five in the reference (the list
   scrolls). The photo player's name is the receiver's ("Immich").
 - **T15, T16.** The rows sit a few units lower in the panel, to leave room for the focus ring.
+- **T15 the assistant (not in the reference).** Three switches after "Set up browser access": **Use the
+  assistant**, **Speak through this phone** and **Type requests** (`assist_use`, `assist_remote_audio`,
+  `assist_text`), all off for every phone until the owner turns them on here. The last two are dimmed
+  while the first is off; turning the first on turns both on, and each can be turned off by itself.
+  One line above them says that muting the TV's microphone does not stop a phone allowed here.
 - **T16 Fill the screen in landscape (not in the reference).** A switch after "After a cast ends", on by
   default (`mirror.fill_landscape`): a mirrored phone on its side fills the TV and loses its sides.
 - **T16 updates (not in the reference).** Two rows after Cast history: **Automatic updates** (the
