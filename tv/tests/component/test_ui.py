@@ -1222,7 +1222,7 @@ def test_the_owner_reads_that_muting_the_tv_does_not_stop_a_phone(run):
     note = app.find("assistMicrophoneNote")
     assert note.property("text") == "Muting the TV’s microphone does not stop a phone you allow here."
     # it is in view by the time the remote reaches the first of the three switches
-    app.press("down", "down", "right", *["down"] * 5)
+    app.press(*["down"] * 5)
     pump(0.5)
     assert app.focus_name() == "permAssistUse"
     use = app.find("permAssistUse")
