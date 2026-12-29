@@ -26,8 +26,8 @@ def coordinator(rx):
     return fake
 
 
-async def mirroring(rx, *, live: bool = True, **body):
-    alex, _ = await pair(rx)
+async def mirroring(rx, *, live: bool = True, by=None, **body):
+    alex = by or (await pair(rx))[0]
     started = await rx.mirror_start(alex, {"command_id": uuid.uuid4().hex, "background": True} | body)
     if live:
         fakes_of(rx).mirror.publish(started["mirror_id"], "live", 1080, 2400)
@@ -147,6 +147,208 @@ async def test_another_mirror_takes_the_place_of_one_nobody_sees(rx, coordinator
     await settle(rx)
     assert fakes_of(rx).mirror.stopped == [first] and rx.mirror["mirror_id"] == second["mirror_id"]
     assert rx._top_surface() == {"kind": "mirror", "id": second["mirror_id"]}  # in front, as always
+
+
+# -- the TV app, without which nobody notices Home ------------------------------------------------
+
+
+@pytest.fixture
+async def phone(rx):
+    return (await pair(rx))[0]
+
+
+@pytest.fixture
+def launched(rx, phone):
+    kinds = []
+
+    async def launch(kind):
+        kinds.append(kind)
+
+    rx.launch_tv_app = launch
+    return kinds
+
+
+async def leaves(rx, tv, *, after: float = 60) -> None:
+    rx._tv_since = rx.clock.monotonic() - after
+    rx.unsubscribe(tv.sub)
+    await settle(rx)
+
+
+async def test_a_mirror_that_replaces_a_waiting_one_gets_a_tv_app(rx, phone, launched, tmp_path):
+    """The app that was started for the first mirror quits with it, just when the second one starts."""
+    _, first = await mirroring(rx, by=phone)
+    assert launched == ["mirror"]
+    app = Tv(rx, tmp_path)
+    assert (await app("hello", client="tv"))["ok"]
+    assert (await app("mirror.show", mirror_id=first, shown=False))["ok"]
+    _, second = await mirroring(rx, by=phone)
+    assert second != first and launched == ["mirror"]  # one is there
+    await leaves(rx, app)
+    assert launched == ["mirror", "mirror"] and rx._top_surface()["id"] == second
+
+
+async def test_a_second_mirror_soon_after_the_first_gets_a_tv_app(rx, phone, launched, tmp_path):
+    await mirroring(rx, by=phone)
+    app = Tv(rx, tmp_path)
+    assert (await app("hello", client="tv"))["ok"]
+    await rx.mirror_stop(phone)
+    await leaves(rx, app)
+    assert launched == ["mirror"]  # nothing is left to show
+    await mirroring(rx, by=phone)
+    assert launched == ["mirror", "mirror"]
+
+
+async def test_a_tv_app_that_does_not_come_is_started_again_later(rx, phone, launched, tmp_path):
+    await mirroring(rx, by=phone)
+    await rx.mirror_stop(phone)
+    await mirroring(rx, by=phone)
+    rx.sweep()
+    await settle(rx)
+    assert launched == ["mirror"]  # the first may still come
+    rx._last_launch -= 15
+    rx.sweep()
+    await settle(rx)
+    assert launched == ["mirror", "mirror"]
+    app = Tv(rx, tmp_path)
+    assert (await app("hello", client="tv"))["ok"]
+    await leaves(rx, app, after=0.5)  # it breaks at once: not one after the other
+    rx.sweep()
+    await settle(rx)
+    assert launched == ["mirror", "mirror"]
+    await rx.mirror_stop(phone)
+    rx._last_launch -= 15
+    rx.sweep()
+    await settle(rx)
+    assert launched == ["mirror", "mirror"] and rx._launch_due is None  # and nobody needs it any more
+
+
+async def test_no_tv_app_is_started_for_a_receiver_that_stops(rx, phone, launched, tmp_path):
+    await mirroring(rx, by=phone)
+    app = Tv(rx, tmp_path)
+    assert (await app("hello", client="tv"))["ok"]
+    rx.hang_up()
+    await leaves(rx, app)
+    assert launched == ["mirror"]
+
+
+async def test_another_local_program_is_no_tv_app(rx, phone, launched, tmp_path):
+    other = Tv(rx, tmp_path)
+    other.sub.tv_app = False
+    assert (await other("hello", client="glance"))["ok"]
+    await mirroring(rx, by=phone)
+    assert launched == ["mirror"]
+
+
+# -- the player's window --------------------------------------------------------------------------
+
+
+async def test_the_tv_app_has_the_players_window_opened_anew(rx, coordinator, tv):
+    alex, mirror_id = await mirroring(rx)
+    mirror = fakes_of(rx).mirror
+    assert (await tv("mirror.raise", mirror_id=mirror_id))["ok"]
+    assert (await tv("mirror.raise", mirror_id=mirror_id, covered=0.4))["ok"]
+    assert mirror.raised == [(mirror_id, None), (mirror_id, 0.4)]
+    for wrong in ("0.4", True):
+        refused = await tv("mirror.raise", mirror_id=mirror_id, covered=wrong)
+        assert refused["error"]["code"] == "invalid_request"
+    assert (await tv("mirror.raise", mirror_id="m-other"))["error"]["code"] == "not_found"
+    with pytest.raises(ApiError):
+        await rx.mirror_raise(alex, mirror_id)  # the TV's to say
+    mirror.can_raise = False
+    assert (await tv("mirror.raise", mirror_id=mirror_id))["error"]["code"] == "conflict"
+    rx.mirror["kind"] = "airplay"  # its window is another program's
+    assert (await tv("mirror.raise", mirror_id=mirror_id))["error"]["code"] == "conflict"
+    assert len(mirror.raised) == 3
+    rx.mirror["kind"] = "webrtc"
+
+
+# -- a mirror and what plays ------------------------------------------------------------------------
+
+
+async def test_a_film_rests_under_a_mirror_and_goes_on_after_it(rx, coordinator):
+    alex, direct = await film(rx)
+    started = await rx.mirror_start(alex, {"command_id": uuid.uuid4().hex, "background": True, "audio": True})
+    await settle(rx)
+    assert turns(direct) == []  # the mirror shows nothing yet
+    fakes_of(rx).mirror.publish(started["mirror_id"], "live", 1080, 2400)
+    direct.focus(False)
+    await until(lambda: rx.now.get("background"))
+    direct.focus(True)  # windows change places
+    await asyncio.sleep(0.05)
+    assert turns(direct) == [True] and rx.now["status"] == "paused"
+    await rx.mirror_stop(alex)
+    await until(lambda: rx.now["status"] == "playing")
+    assert turns(direct) == [True, False]
+
+
+@pytest.mark.parametrize("ends", [True, False])
+async def test_a_film_under_a_mirror_stays_paused_on_the_home_screen(rx, coordinator, tv, ends):
+    alex, direct = await film(rx)
+    _, mirror_id = await mirroring(rx, background=not ends)
+    direct.focus(False)
+    await until(lambda: rx.now.get("background"))
+    if ends:
+        assert (await tv("mirror.stop", mirror_id=mirror_id, restore_focus=False))["ok"]
+    else:
+        assert (await tv("mirror.show", mirror_id=mirror_id, shown=False))["ok"]
+    await settle(rx)
+    await asyncio.sleep(0.05)
+    assert turns(direct) == [True] and rx.now["status"] == "paused"
+    direct.focus(True)  # the person opens the film
+    await until(lambda: rx.now["status"] == "playing")
+    if not ends:  # and then the mirror, over it
+        assert (await tv("mirror.show", mirror_id=mirror_id, shown=True))["ok"]
+        await until(lambda: rx.now["status"] == "paused")
+        assert turns(direct) == [True, False, True]
+    assert alex
+
+
+async def test_the_tv_app_brings_the_mirror_back_and_not_the_film_under_it(rx, coordinator, tv):
+    _, direct = await film(rx)
+    _, mirror_id = await mirroring(rx)
+    direct.focus(False)
+    await until(lambda: rx.now.get("background"))
+    assert (await tv("mirror.show", mirror_id=mirror_id, shown=False))["ok"]
+    await tv.window(True)
+    await asyncio.sleep(0.05)
+    assert turns(direct) == [True]
+
+
+async def test_a_film_that_is_in_front_when_the_mirror_goes_plays_on(rx, coordinator, tv):
+    """It was opened from the task list: the film has the keyboard before the mirror is said to be away."""
+    _, direct = await film(rx)
+    _, mirror_id = await mirroring(rx)
+    direct.focus(False)
+    await until(lambda: rx.now.get("background"))
+    direct.focus(True)
+    assert (await tv("mirror.show", mirror_id=mirror_id, shown=False))["ok"]
+    await until(lambda: rx.now["status"] == "playing")
+
+
+@pytest.mark.parametrize("waits", [True, False])
+async def test_a_cast_that_opens_over_a_mirror_puts_it_away(rx, coordinator, tv, waits):
+    alex, mirror_id = await mirroring(rx, background=waits)
+    trust(rx, alex, interrupt="play_now")
+    await cast(rx, alex, FILM)
+    await settle(rx)
+    assert rx.now["player"]["id"] == "direct" and "background" not in rx.snapshot(alex)["now_playing"]
+    if waits:
+        assert rx.mirror["background"] is True and fakes_of(rx).mirror.turns == [(mirror_id, True)]
+    else:
+        assert rx.mirror is None and fakes_of(rx).mirror.stopped == [mirror_id]
+    assert rx._top_surface() is None
+
+
+async def test_music_and_a_mirror_that_shows_nothing_yet_change_nothing(rx, coordinator, tv):
+    _, mirror_id = await mirroring(rx, live=False)
+    await rx._over_mirror({"media": {"type": "stream"}})
+    fakes_of(rx).mirror.publish(mirror_id, "live", 1080, 2400)
+    await settle(rx)
+    await rx._over_mirror({"media": {"type": "music_track"}})
+    assert rx.mirror["background"] is False
+    assert (await tv("mirror.show", mirror_id=mirror_id, shown=False))["ok"]
+    await rx._over_mirror({"media": {"type": "stream"}})
+    assert fakes_of(rx).mirror.turns == [(mirror_id, True)]
 
 
 # -- what plays in our own windows --------------------------------------------------------------------------

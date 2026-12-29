@@ -615,6 +615,8 @@ class FakeMirrorReceiver:
         self.asked: list[tuple[bool, str | None]] = []  # (audio, profile) of every start
         self.turns: list[tuple[str, bool]] = []  # to the background, and back
         self.can_turn: bool | None = True  # None: it breaks
+        self.raised: list[tuple[str, float | None]] = []  # the window opened anew
+        self.can_raise = True
         self.fills: list[bool] = []  # "Fill the screen in landscape", as it was given
 
     def fill_landscape(self, on: bool) -> None:
@@ -634,6 +636,10 @@ class FakeMirrorReceiver:
         if self.can_turn is None:
             raise RuntimeError("the window did not close")
         return self.can_turn
+
+    async def raise_window(self, mirror_id: str, covered: float | None = None) -> bool:
+        self.raised.append((mirror_id, covered))
+        return self.can_raise
 
     async def stats(self, mirror_id: str) -> dict[str, Any] | None:
         if mirror_id not in self.senders:

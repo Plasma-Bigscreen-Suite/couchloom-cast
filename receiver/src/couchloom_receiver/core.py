@@ -124,6 +124,9 @@ MIRROR_TITLE = "Screen mirroring with sound"
 # How long a mirror whose picture still comes waits for its phone's control connection. The Android app
 # tries again after 1 second and, when that try gets no answer for 6, 2 seconds later.
 MIRROR_GRACE = 15.0
+MUSIC = ("music_track", "music_album", "music_playlist")  # nothing of it covers a mirror
+LAUNCH_WAIT = 15.0  # seconds for the TV app to start and connect
+TV_APP_TRUST = 3.0  # one that leaves sooner did not work
 PHOTO_DEFAULTS = {"duration": 8, "transition": "crossfade", "loop": True, "fit": "fit", "live": False}
 
 
@@ -272,9 +275,13 @@ class Receiver:
         self._tasks: set[asyncio.Task[Any]] = set()
         self._work: set[asyncio.Task[Any]] = set()
         self._unsubscribe: list[Callable[[], None]] = []
+        self._leaving = False
         self._publish_handle: asyncio.TimerHandle | None = None
         self._publish_order = asyncio.Lock()
-        self._last_launch = -1e9
+        self._last_launch = -1e9  # until the TV app that was started says that it is there
+        self._launch_due: str | None = None  # it was too early to start it again; for this surface
+        self._tv_since = -1e9  # when a TV app connected last
+        self._no_launch: set[tuple[str, str]] = set()  # surfaces that start no TV app
 
     # ================================================================================================
     # lifecycle
@@ -322,6 +329,13 @@ class Receiver:
         self._spawn(self._watch_updates(), loop=True)
         LOG.info("Receiver ready (protocol %d, %d player(s))", PROTOCOL, len(self.registry.players))
 
+    def hang_up(self) -> None:
+        """Everyone who is connected is told that the receiver stops. The web server waits for its open
+        connections when it closes, so this comes before that."""
+        self._leaving = True
+        for sub in list(self.subscribers):
+            sub.close("shutdown")
+
     async def stop(self) -> None:
         if self.state == "stopped":
             return  # idempotent: a second stop has nothing left to do
@@ -330,8 +344,7 @@ class Receiver:
         for unsubscribe in self._unsubscribe:
             with contextlib.suppress(Exception):
                 unsubscribe()
-        for sub in list(self.subscribers):
-            sub.close("shutdown")
+        self.hang_up()
         coordinator = self.registry.surface_coordinator
         if coordinator is not None:
             # end every guard without moving the focus; later surface closes have nothing to do
@@ -566,6 +579,7 @@ class Receiver:
                     self._resolve_request(request["request_id"], "canceled")
         if sub.tv_app and not any(s.tv_app for s in self.subscribers):
             self._release_surface_guards()
+            self._tv_app_left()
         self.background.tv_changed()
 
     def _close_principal(self, key: str, reason: str) -> None:
@@ -637,6 +651,8 @@ class Receiver:
         new = not any(s["kind"] == kind and s["id"] == ident for s in self.surfaces)
         if new:
             self.surfaces.append({"kind": kind, "id": ident})
+        if not launch:
+            self._no_launch.add((kind, ident))
 
         def emit_open() -> None:
             top = self._top_surface()
@@ -671,6 +687,7 @@ class Receiver:
         """``restore_focus=False`` when the answer starts something on the TV (Play now, a chosen
         match, a recovery that opens a player): the new application keeps the focus."""
         before = len(self.surfaces)
+        self._no_launch.discard((kind, ident))
         self.surfaces = [s for s in self.surfaces if not (s["kind"] == kind and s["id"] == ident)]
         if len(self.surfaces) != before:
             top = self._top_surface()
@@ -724,12 +741,33 @@ class Receiver:
             self._spawn(self._close_tickets(coordinator, last or first, first if last else None, True))
 
     async def _launch(self, kind: str) -> None:
-        """Start the TV app as ``<tv_app_command> --surface <kind>`` (CONTRACT section 8)."""
-        now = self.clock.monotonic()
-        if now - self._last_launch < 15 or self.launch_tv_app is None:
+        """Start the TV app as ``<tv_app_command> --surface <kind>`` (CONTRACT section 8). One that was
+        started has ``LAUNCH_WAIT`` to connect before another one is."""
+        if self.launch_tv_app is None:
             return
-        self._last_launch = now
+        now = self.clock.monotonic()
+        if now - self._last_launch < LAUNCH_WAIT:
+            self._launch_due = kind
+            return
+        self._last_launch, self._launch_due = now, None
         await self.launch_tv_app(kind)
+
+    def _launch_again(self) -> None:
+        """The TV app is needed and is not there: it left, or the one that was started never came."""
+        wanted = [s["kind"] for s in self.surfaces if (s["kind"], s["id"]) not in self._no_launch]
+        self._launch_due = None
+        if wanted and not self._leaving and not any(s.tv_app for s in self.subscribers):
+            self._spawn(self._launch(min(wanted, key=SURFACE_ORDER.index)))
+
+    def tv_app_here(self, sub: Subscriber) -> None:
+        sub.tv_app = True
+        self._tv_since, self._last_launch = self.clock.monotonic(), -1e9
+
+    def _tv_app_left(self) -> None:
+        now = self.clock.monotonic()
+        if now - self._tv_since < TV_APP_TRUST:  # it cannot run: not one after the other
+            self._last_launch = now
+        self._launch_again()
 
     # ================================================================================================
     # authentication helpers
@@ -2220,6 +2258,7 @@ class Receiver:
             LOG.info("Command %s: %s opened it, %s", item["command_id"], player.id, result.status)
             cmd["shown"] = result.shown
             self._become_current(item, cmd, result.status, result.item_key, show_next=result.show_next)
+            await self._over_mirror(item)
             return True
 
     def _fail_open(
@@ -2416,6 +2455,7 @@ class Receiver:
             state.item_key,
             show_next=state.status != "ready" and hasattr(player, "show"),
         )
+        self._spawn(self._over_mirror(item))
 
     def _apply_state(self, item: dict[str, Any], state: PlaybackState) -> bool:
         changed_status = state.status != item["status"]
@@ -3384,6 +3424,7 @@ class Receiver:
             mirror["background"] = not shown
             LOG.info("Mirroring %s: %s", mirror_id, "in front again" if shown else "in the background")
             self._emit("mirror", lambda v: view_mirror(self.mirror, v) if v.role != "guest" else None)
+            self.background.mirror_changed()
             if shown:
                 self._open_surface("mirror", mirror_id)
                 if mirror.get("sounds"):  # (a sample household has no such key)
@@ -3406,6 +3447,38 @@ class Receiver:
                 self.sound.release("mirror")
         return {"ok": True}
 
+    async def mirror_raise(self, p: Principal, mirror_id: str, covered: Any = None) -> dict[str, Any]:
+        """The TV app: Home may have minimized the player's window, and is over again. ``covered``: the
+        TV app's own windows are over it only since so many seconds; it matters what happened before."""
+        p.require_role("owner")
+        if covered is not None and (isinstance(covered, bool) or not isinstance(covered, int | float)):
+            raise ApiError("invalid_request", "covered is a number of seconds")
+        async with self._mirror_turn:
+            if self.mirror is None or self.mirror["mirror_id"] != mirror_id:
+                raise ApiError("not_found", "No such mirroring session")
+            raise_window = getattr(self.registry.mirror_receiver, "raise_window", None)
+            raised = False
+            if self.mirror["kind"] == "webrtc" and callable(raise_window):
+                with contextlib.suppress(Exception):
+                    raised = await asyncio.wait_for(raise_window(mirror_id, covered), CALL_TIMEOUT)
+            if not raised:
+                raise ApiError("conflict", "This mirroring session cannot be brought to the front")
+        return {"ok": True}
+
+    async def _over_mirror(self, item: dict[str, Any]) -> None:
+        """A cast that shows a picture has opened over a mirror: that one waits, or ends if it cannot."""
+        mirror = self.mirror
+        if mirror is None or mirror["kind"] != "webrtc" or mirror["state"] != "live":
+            return
+        if mirror.get("background") or item["media"]["type"] in MUSIC:
+            return
+        LOG.info("Mirroring %s: a cast opened over it", mirror["mirror_id"])
+        if "background" in mirror:
+            with contextlib.suppress(ApiError):  # it ended meanwhile
+                await self.mirror_show(self.owner(), mirror["mirror_id"], False)
+        else:
+            await self._stop_mirror(restore_focus=False)
+
     async def mirror_stats(self, p: Principal, mirror_id: str | None) -> dict[str, Any]:
         """What the running mirror measures (for the phone that sends it, and the TV)."""
         p.require_role("owner", "device")
@@ -3426,6 +3499,7 @@ class Receiver:
         if message.get("state") in ("connecting", "live"):
             self.mirror.update({k: message[k] for k in _MIRROR_KEYS if k in message})
             self._emit("mirror", lambda v: view_mirror(self.mirror, v) if v.role != "guest" else None)
+            self.background.mirror_changed()
         elif message.get("state") in ("ended", "failed"):
             await self._stop_mirror()
 
@@ -3494,6 +3568,7 @@ class Receiver:
         LOG.info("Mirroring %s stopped", mirror["mirror_id"])
         self._emit("mirror", lambda v: None)
         self._close_surface("mirror", mirror["mirror_id"], restore_focus=restore_focus)
+        self.background.mirror_changed(over=restore_focus)
 
     # ================================================================================================
     # history (opt-in, refs only)
@@ -3809,6 +3884,8 @@ class Receiver:
             self._finish_match("expired")
         self.airplay.sweep(now)
         self._watch_mirror()
+        if self._launch_due is not None:
+            self._launch_again()
         for request in self.pairing.sweep():
             self._pair_finished(request)
         had_offer = self.pairing.offer is not None

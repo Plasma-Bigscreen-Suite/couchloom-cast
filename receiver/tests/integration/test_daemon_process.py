@@ -523,3 +523,23 @@ async def test_browser_access_through_a_proxy_on_another_machine(tmp_path):
         if daemon.proc is not None and daemon.proc.returncode is None:
             await daemon.stop()
         shutil.rmtree(root, ignore_errors=True)
+
+
+async def test_the_receiver_stops_soon_while_a_phone_keeps_its_connection(root, http):
+    """A phone that does not answer our goodbye (it sleeps, or is out of reach) is not waited for."""
+    daemon = await Daemon(root, "--fakes").start()
+    ui = await daemon.ui()
+    token = await pair_phone(daemon, ui, http, "Alex")
+    reader, writer = await asyncio.open_connection(
+        "127.0.0.1", daemon.ready["native_port"], ssl=insecure_context()
+    )
+    writer.write(
+        f"GET /api/v1/events HTTP/1.1\r\nHost: tv\r\nAuthorization: Bearer {token}\r\n"
+        "Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\n"
+        f"Sec-WebSocket-Key: {base64.b64encode(os.urandom(16)).decode()}\r\n\r\n".encode()
+    )
+    assert b"101" in await asyncio.wait_for(reader.readline(), 5)
+    began = asyncio.get_running_loop().time()
+    await daemon.stop()
+    assert asyncio.get_running_loop().time() - began < 8
+    writer.close()

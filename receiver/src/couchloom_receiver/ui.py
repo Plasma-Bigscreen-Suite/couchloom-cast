@@ -151,7 +151,8 @@ class UiServer:
         r = self.receiver
 
         async def hello(sub: Subscriber, d: dict[str, Any]) -> Any:
-            sub.tv_app = d.get("client") == "tv"
+            if d.get("client") == "tv":
+                r.tv_app_here(sub)
             return {"tv_id": r.identity.tv_id, "session_id": r.session_id}
 
         async def window(sub: Subscriber, d: dict[str, Any]) -> Any:
@@ -268,6 +269,7 @@ class UiServer:
                 restore_focus=d.get("restore_focus", True),
             ),
             "mirror.show": lambda s, d: r.mirror_show(p(s), _arg(d, "mirror_id"), _arg(d, "shown", bool)),
+            "mirror.raise": lambda s, d: r.mirror_raise(p(s), _arg(d, "mirror_id"), d.get("covered")),
             "mirror.stats": lambda s, d: r.mirror_stats(p(s), d.get("mirror_id")),
             "airplay.close_pin": sync(lambda s, d: r.airplay.close_pin(_arg(d, "pin_id"))),
             "airplay.log": sync(lambda s, d: r.airplay.log()),

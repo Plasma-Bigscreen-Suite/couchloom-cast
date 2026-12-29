@@ -9,7 +9,9 @@ A window that lost the keyboard is not proof: a panel, the power menu or a decis
 well. So a cast only rests once something says that it cannot be seen:
 
 - Bigscreen Bridge says that another app, or none, is in front, and no panel it knows is open;
-- for photos, also: no window of the TV app is on the screen.
+- for photos, also: no window of the TV app is on the screen;
+- a phone's mirrored screen is shown, over everything else. What rested for it goes on when it ends, but not
+  when the person went to the home screen from it.
 
 Without either, everything stays as it is. Only a cast that has been in front since it started can go to
 the background: one that is still opening its window has not lost anything.
@@ -41,6 +43,8 @@ class Background:
         self._turning = asyncio.Lock()
         self._front = False  # a window of the TV app has the keyboard
         self._film_lost = False  # the film's window had it, and has not any more
+        self._film_front = False  # it has it
+        self._mirrored = False  # a mirror is shown over everything
 
     def start(self) -> None:
         film = self.rx.registry.players.get(FILM)
@@ -48,7 +52,7 @@ class Background:
             film.on_focus(self._film_focus)
 
     def _film_focus(self, focused: bool) -> None:
-        self._film_lost = not focused
+        self._film_lost, self._film_front = not focused, focused
         if focused:
             self._seen(FILM)
         else:
@@ -61,12 +65,35 @@ class Background:
             return
         self._front = front
         if front:
+            if self.rx.mirror is not None and self.rx.mirror.get("background"):
+                return  # the mirror comes back with the TV app, over what plays
             self._seen(FILM)
             self._seen(PHOTOS)
         else:
             self._lost(PHOTOS)
             if self._film_lost:
                 self._lost(FILM)
+
+    def mirror_changed(self, *, over: bool = False) -> None:
+        """``over``: it ended, and what was in front before it is again."""
+        mirror = self.rx.mirror
+        shown = (
+            mirror is not None
+            and mirror["kind"] == "webrtc"  # AirPlay's is what plays now, in the film's place
+            and mirror["state"] == "live"
+            and not mirror.get("background")
+        )
+        if shown == self._mirrored:
+            return
+        self._mirrored = shown
+        if shown:
+            for player_id in (FILM, PHOTOS):
+                self.rx._spawn(self._turn(player_id, True))
+            return
+        if over or self._film_front:
+            self._seen(FILM)
+        if over or self._front:
+            self._seen(PHOTOS)
 
     def _seen(self, player_id: str) -> None:
         if (watch := self._watches.pop(player_id, None)) is not None:
@@ -99,6 +126,8 @@ class Background:
 
     async def _behind(self, player_id: str) -> bool | None:
         """Whether the TV shows something else; None when nobody can say."""
+        if self._mirrored:
+            return True
         apps = [sub for sub in self.rx.subscribers if sub.tv_app]
         if self.rx.surfaces or any(sub.front for sub in apps):
             return False
@@ -124,7 +153,7 @@ class Background:
                 or not self._playing(player_id)
             ):
                 return
-            if now.get("background", False) == behind:
+            if now.get("background", False) == behind or (self._mirrored and not behind):
                 return
             if not behind and getattr(player, "makes_sound", False):
                 await self.take_sound("cast")
