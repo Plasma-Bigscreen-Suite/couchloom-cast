@@ -13,7 +13,8 @@ session bus only. The suite-side changes it relies on are listed in [UPSTREAM.md
 | `glance.py` | `GlanceToasts`, a `StatePublisher`: "Added to queue by Jules" as a passive Glance notification |
 | `focus.py` | `SurfaceCoordinator`: guard the player and give focus back around T05, T08, T12, T17 and T20 |
 | `screensaver.py` | `ScreenSaver`: while a `mirror` surface is open, an idle inhibition through the desktop portal, and `stop` on Couchloom Ambient (`org.bigscreen.Ambient`) when it opens |
-| `testing/` | `PrivateBus` and fakes of Remote, the bridge's local interfaces, Glance, Ambient and the desktop portal, for private buses only |
+| `assist.py` | `Assistant`, the `Assistant` port: Couchloom Assist's state, and turns handed to it over a passed socket |
+| `testing/` | `PrivateBus` and fakes of Remote, the bridge's local interfaces, Glance, Ambient, Assist and the desktop portal, for private buses only |
 
 ## Room control (Couchloom Remote)
 
@@ -102,6 +103,23 @@ let go of the output, or the bridge gave up waiting (3 s); `release(hold, resume
 `playing()` names the apps that play, for the question on the TV. Bridges from before `resume` (v0.14.0) or before
 options (v0.13.1) get the older forms and an explicit `pause`. `testing.FakeBridge` plays all three:
 `begin_options`, and `film(…)` for what holds the output.
+
+### The TV's assistant
+
+`Assistant` (`assist.py`) is the bus side of CONTRACT section 17; the plugin gives it to the receiver with
+`registry.set_assistant(assistant)` when the registry has that method. `state()` is what `get_state` of
+`org.bigscreen.Assist` said last (`remote_input`); it is read again when the name's owner or Assist's state changes.
+`open(request)` makes a socket pair, passes one end with `org.bigscreen.Assist.Input.Open`, from the connection that
+owns `org.bigscreen.Cast`, and gives back an `AssistTurn` or an `AssistRefused` with the reason for the phone.
+
+On the socket a frame is a type byte (1 audio, 2 JSON), two bytes of length (big endian) and the payload. At most
+96 000 bytes wait for Assist; a turn that Assist does not read for 3 s fails. A cancel overtakes audio that
+still waits. The passed end is closed only once dbus-next has written the message, and descriptors
+that others send to this connection are closed. Nothing of a turn is logged.
+
+`testing.FakeAssist` is the other side for tests, with a `Script` for each turn. It and `assist.py` are checked
+against `tests/fixtures/assist-input`, an unchanged copy of `tests/fixtures/input` in plasma-assist, with
+`SHA256SUMS`: copy the folder again and renew the sums (`shasum -a 256`) when it changes there.
 
 ### Passive notices
 

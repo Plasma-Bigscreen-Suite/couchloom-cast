@@ -146,6 +146,36 @@ changes that.
 receiver restarts it when it ends or stops answering. `journalctl --user -t couchloom-uxplay` is its log.
 Ports and problems: [DIAGNOSTICS](packaging/docs/DIAGNOSTICS.md#airplay).
 
+## The TV's assistant from a phone
+
+A paired phone can be the microphone and the keyboard of the TV's assistant, Couchloom Assist (plasma-assist): hold or
+tap the microphone in the app and speak, or type. The TV shows and speaks the answer, or only the phone
+shows it. The TV needs no microphone of its own. It needs Couchloom Assist, set up with Home Assistant,
+in a version that takes requests from Couchloom Cast; until then the app says why it cannot.
+
+**Off until you allow it**, for each phone, on the TV under the phone's permissions. An update gives no phone
+anything, and guests never have it:
+
+| Permission | Allows |
+|---|---|
+| `assist_use` | Using the assistant at all. The other two do nothing without it. |
+| `assist_remote_audio` | Sending what this phone's microphone hears while its button is in use. |
+| `assist_text` | Sending typed requests. |
+
+Whoever has them can ask for anything the TV's own assistant can do in your home. Home Assistant decides that, by what
+you expose to it, not Couchloom Cast.
+
+**What happens to what is said**: it goes over the paired, encrypted connection to the TV and from there to your Home
+Assistant, like the TV's own microphone. The phone gets no Home Assistant credential. The receiver holds
+speech, transcripts, typed text and answers in memory for that one request only: never on disk, in the history, in
+the log or in Home Assistant's view of Couchloom Cast, and only the phone that asked gets them. The log has
+one line for each request: the device's id, how it was sent, how long it took and how it ended. Taking the
+permission away or removing the phone stops a running request at once. What Home Assistant and
+its speech services keep is set there.
+
+How a client speaks to it: [protocol/CONTRACT.md](protocol/CONTRACT.md), section 17. When it does not work:
+[docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md#the-assistant-from-a-phone).
+
 ## Share links from a phone
 
 On Android, share a link from any app (IMDb, Netflix, Spotify, YouTube, a podcast app, a web

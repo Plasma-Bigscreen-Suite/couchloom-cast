@@ -55,6 +55,7 @@ The **rendered** and **emulator** columns belong to the TV, web and Android suit
 | Focus restore of the previous app when a TV surface closes | integrations unit and component tests of the helper only | | | | the receiver does not call the helper yet (integrations/README.md) |
 | Install, uninstall, doctor, privacy check | `packaging/tests` (stub `systemctl`, private HOME) | | | | a real `systemctl --user` session on the TV |
 | KDE Bigscreen UI at `ef7d939b…` in a private prefix | `packaging/bigscreen-ui/build-private-prefix.sh` on the TV box: two builds in different folders gave identical bytes (78 files); `qml6` offscreen loaded the module's `qmldir` and plugin from the private prefix (strace) | | | | |
+| The assistant from a phone (added 2026-12-29): speech and typed text, answer only to the phone that asked, one turn for the TV, permissions off until granted and withdrawn mid-turn, broken connections, nothing kept or logged | `test_voice` (private-bus `FakeAssist`); by hand on macOS also the real `plasma-assist-voice` (its `feat/voice`, b78922e) with its fake Home Assistant: every `voice/flows` fixture | | | | a real phone, microphone and Home Assistant: A01-A11 in `docs/DEVICE-TESTS.md` |
 
 ## Needs the owner (exact steps)
 

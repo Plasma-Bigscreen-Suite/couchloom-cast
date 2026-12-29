@@ -135,6 +135,15 @@ Without a fetcher plugin the receiver's own `SafeFetcher` is used: public addres
 after DNS and on every redirect, the connection pinned to the checked address, no credentials,
 bounded bodies.
 
+## The assistant from a phone
+
+`voice.py` is the receiver's side of CONTRACT section 17: `GET /api/v1/assist` and one WebSocket for each turn
+(`/api/v1/assist/session`). It checks the device, its permissions, the message and audio limits, keeps one turn for
+the TV and one conversation for each device (in memory, 300 s), and passes the turn to the plugin's `Assistant`
+port (integrations). A turn whose phone has gone after the request was complete runs to its end; removing the
+device or taking its permission cancels it in any state. The log line of a turn has the device id, source, mode,
+destination, duration, bytes and outcome, and no word of it.
+
 ## Diagnosing pairing
 
 Log lines never contain codes, tokens, pins, URLs with credentials or cookies. What to look for:

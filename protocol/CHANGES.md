@@ -11,6 +11,8 @@ Additive; the protocol stays 1. CONTRACT section 17. Why: a phone is the microph
 - Permissions `assist_use`, `assist_remote_audio`, `assist_text`, all false for every device, paired before or after. **Nobody gains anything by the update:** the owner grants them on the TV. Guests never have them.
 - `GET /api/v1/assist` [`assist_status`] and the WebSocket `GET /api/v1/assist/session`: one socket for each turn, audio up and events down. Requests [`assist_start`, `assist_audio_end`, `assist_cancel`]; answers [`assist_ready`, `assist_state`, `assist_transcript`, `assist_response`, `assist_result`, `assist_cancelled`, `assist_error`].
 - Snapshot key and event `assist {available, reason}`, only for devices with `assist_use`. Transcripts, answers and `busy` are never on the events socket.
+- `cancelled` says `revoked` when the device is gone (close 4401) and `permission` when only the right was taken (close 4403). A `429` from a limit on tries (this socket, pairing) now has a `Retry-After` header.
+- `ports.py`: `Assistant` (`state`, `subscribe`, `refresh`, `open`) with `AssistState`, `AssistRequest`, `AssistRefused`, `AssistTurn`; optional `Registry.set_assistant`.
 - Constants `ASSIST_*`; fixtures `responses/info-assist.json`, `assist-status*.json`, `snapshot-device-assist.json`, `event-assist.json`, and the folder `voice/` with messages, refused messages (`invalid/`), whole sessions (`flows/`, schema `assist_flow`) and a tone.
 
 ### 2026-12-27: a landscape phone fills the screen (`feat/mirror-fill-landscape`)
