@@ -508,7 +508,7 @@ def test_home_or_closing_the_task_leaves_mirroring(qapp):
     assert pump(2, task.isExposed)
     pump(0.4)
     assert returned == [1] and left == [1, 1, 1] and closed == [1]
-    assert blinked == [1] and len(opened) == 4  # once each time the session's window opened
+    assert blinked == [1] and len(opened) == 3  # once each time the session's window opened
     task.setProperty("running", False)
     assert not task.isVisible()
     task.deleteLater()

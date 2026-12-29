@@ -185,7 +185,8 @@ the owner snapshot on connect and then the same events plus owner-only ones
 `guest.extend`, `guest.end`, `request.decide {request_id, decision: "play_now"|"queue"|"decline"}`,
 `match.choose {command_id, candidate}`/`match.cancel`, `queue.*`, `control.*`, `photos.*`,
 `mirror.stop {mirror_id?, restore_focus?: bool}`, `mirror.stats {mirror_id}`,
-`mirror.show {mirror_id, shown: bool}`, `tv.window {front: bool, shown: bool}` (section 16),
+`mirror.show {mirror_id, shown: bool}`, `mirror.raise {mirror_id, covered?: seconds}`,
+`tv.window {front: bool, shown: bool}` (section 16),
 `commands.show {command_id}`, `recovery.choose`, `settings.get`, `settings.set {key, value}`,
 `devices.list`, `devices.set_permission`, `devices.revoke`, `connections.list`,
 `connections.test {connection}`, `connections.configure {connection, values}`,
@@ -611,20 +612,25 @@ what the TV says. Its `mirror` block then has `background`:
 - `false`: shown, as always.
 - `true`: connected (`state` stays `live`), but neither shown nor heard; `audio` is `off`. The phone says so,
   for example "In the background on the TV". It should stop sending pictures and sound meanwhile (keep the
-  connection and its senders, with their tracks off): the TV drops them undecoded. Nothing needs to be
-  agreed again.
+  connection and its senders, with their tracks off): the TV drops them undecoded. It may stop capturing the
+  screen and recording the sound altogether, as long as it can begin again without asking its person.
+  Nothing needs to be agreed again. An RTCP BYE of a sender does not end anything.
 - back to `false`: the TV asks for a whole picture (a PLI). The phone sends its present screen at once, also
-  when nothing on it moves, and its sound.
+  when nothing on it moves, and its sound. A phone whose events socket is down at that moment learns it from
+  the snapshot when it has connected again, and only then resumes: the TV waits for it as long as the
+  connection of the mirror itself lives, and shows black until its picture comes.
 
 The phone never asks its person for the screen again for this. `DELETE /api/v1/mirror/{id}` and the rules for
 its events socket are the same in both. While one mirror waits, another phone's `POST /api/v1/mirror` is not
-`409`: it takes its place, and the first ends.
+`409`: it takes its place, and the first ends. A cast with a picture that opens over a mirror sends the
+mirror to the background too, or ends it when it cannot wait.
 
 A mirror whose phone did not send `background` has no such key, and ends when the person goes to the home
 screen, as before: a phone that cannot say it must not believe that it is shown. The same holds for a mirror
 that is not `live` yet and for AirPlay, where another program draws and plays.
 
-**Films and photos** in the TV's own players (`direct`, `immich_viewer`) are paused: `now_playing.status` is
+**Films and photos** in the TV's own players (`direct`, `immich_viewer`) are paused, also under a phone's
+mirrored screen (they go on when it ends, unless the person went to the home screen from it): `now_playing.status` is
 `paused`, with `background: true` (otherwise the key is absent). A client that does not know the key shows a
 paused cast, which is true. `play` brings a film to the front and plays it on; `pause` keeps it paused, also
 when it is in front again. What a person had paused stays paused. Casts in other apps (Stremio TV, VacuumTube,
@@ -632,7 +638,10 @@ Couchside) are those apps' affair.
 
 **How the TV knows.** The TV app sends `mirror.show {mirror_id, shown: false}` when the home screen came up
 over a mirror (`conflict`: this one cannot wait; the app ends it instead), and `shown: true` when Couchloom Cast is in
-front again. `tv.window {front, shown}` says whether the app's window has the keyboard, and whether it is on the
+front again. `mirror.raise` has the player's window opened anew, in front, when the person was on the home
+screen so shortly that nobody was told; with `covered`, only if that window lost the keyboard longer ago
+than so many seconds, that is, before the TV app was there to notice Home (`conflict`: it cannot be done).
+`tv.window {front, shown}` says whether the app's window has the keyboard, and whether it is on the
 screen at all. A film's window that loses the keyboard is only taken to be out of sight when Bigscreen Bridge
 says that another app or none is in front, and no panel (Glance, Ambient, Assist) is open; photos also when no
 window of the TV app is on the screen. When nobody can tell, nothing changes.

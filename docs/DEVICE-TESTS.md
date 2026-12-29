@@ -140,6 +140,14 @@ that sends `background` (CONTRACT section 16); with an older one, Home ends the 
 | B10 | Photos in the slideshow, Home for a minute, and back | the same photo, and the slideshow goes on | manual, needs hardware |
 | B11 | Pause the film by hand, Home, and back | it is still paused | manual, needs hardware |
 | B12 | On the home screen with nothing cast: a guest's request, a trusted phone's cast, pairing | each comes to the front as always | manual, needs hardware |
+| B13 | From a mirror, press Home twice, a few seconds apart; then with Stremio TV in front and the mirror waiting | the home screen stays both times; nothing comes back into view or can be heard | manual, needs hardware |
+| B14 | From a playing film, press Home twice | the home screen stays; the film is still paused when it is opened | manual, needs hardware |
+| B15 | From a mirror, press Home and at once choose "Screen mirroring" in the task list, as fast as you can | the picture is there, never black with sound | manual, needs hardware |
+| B16 | With the TV app closed, start a mirror and press Home the moment the picture comes | the picture comes back by itself (Home was too early to be noticed), or the mirror waits; never black with sound | manual, needs hardware |
+| B17 | From B01, mirror a second phone, press Home, open Couchloom Cast | the second phone's picture waits and comes back; the remote's keys are the mirror's each time | manual, needs hardware |
+| B18 | After every return in B02, press OK and Back on the remote | the mirror's controls answer | manual, needs hardware |
+| B19 | A film cast to the TV's own player, then mirror a phone; stop the mirror | the film pauses under the mirror and plays on after it; never both at once | manual, needs hardware |
+| B20 | While a mirror runs, `systemctl --user restart` the receiver | it has stopped within about 10 s | manual, needs hardware |
 
 ## Casting
 

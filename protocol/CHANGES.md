@@ -3,6 +3,15 @@
 Additive changes to `CONTRACT.md` and `ports.py`, newest first. One line each: date, who, what, why.
 Read this before relying on anything not in the base contract.
 
+### 2026-12-29: after the first look at it on a screen (`feat/background-rest`)
+
+Additive; the protocol stays 1, and no fixture changes. CONTRACT section 16.
+
+- UI socket: `mirror.raise {mirror_id, covered?}` opens the player's window anew. `ports.py`: a mirror receiver may have `raise_window`.
+- **Behaviour:** a film or slideshow of the TV's own players pauses under a mirrored phone and goes on after it; both used to be heard. A cast with a picture that opens over a mirror sends the mirror to the background, or ends it when its phone cannot wait.
+- A phone may stop capturing and recording altogether while it waits, and resume late. An RTCP BYE no longer ends a mirror's sound.
+- The receiver says goodbye to everyone who is connected before it stops, and waits 3 s for an answer.
+
 ### 2026-12-28: what nobody sees waits (`feat/background-rest`)
 
 Additive; the protocol stays 1. CONTRACT section 16. Why: the owner asked that casting costs nothing while the TV shows something else, and comes back by itself.
