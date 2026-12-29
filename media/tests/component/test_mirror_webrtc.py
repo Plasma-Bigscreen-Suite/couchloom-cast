@@ -1044,22 +1044,148 @@ async def test_a_picture_whose_window_is_minimized_gets_a_new_one_in_front(need,
     await until_state(receiver, lambda: receiver.state("m1").state == "live")
     first, live = session.window, session.state
     session.state = replace(live, state="connecting")
-    assert await receiver.raise_window("m1") and session.window is first  # there is nothing to raise yet
+    for covered in (None, 2.0):  # there is nothing to raise yet
+        assert await receiver.raise_window("m1", covered) and session.window is first
     session.state = live
     made = len(windows.made)
     now = time.monotonic()
     for lost in (None, now - 1):  # it has the keyboard, or lost it to what came over it 2 s ago
         first.lost = lost
-        assert await receiver.raise_window("m1", 2.0) and session.window is first and not first.closed
+        assert await receiver.raise_window("m1", 2.0)
+        await asyncio.sleep(0.1)
+        assert session.window is first and not first.closed
     first.lost = now - 5
     assert await receiver.raise_window("m1", 2.0)  # it was minimized before anything came over it
-    assert first.closed and len(windows.made) == made + 1
     await until_state(receiver, lambda: receiver.state("m1").window == 2)
+    assert first.closed and len(windows.made) == made + 1
     assert await receiver.raise_window("m1")  # Home, and back at once
     await until_state(receiver, lambda: receiver.state("m1").window == 3)
     assert session.stats.restarts == 0 and "the window failed" not in caplog.text
     assert await receiver.background("m1", True)
-    assert not await receiver.raise_window("m1") and len(windows.made) == made + 2
+    assert not await receiver.raise_window("m1") and not await receiver.raise_window("m1", 2.0)
+    assert len(windows.made) == made + 2
+    await phone.close()
+    await receiver.stop("m1")
+
+
+class KeyWindow(FakeWindow):
+    """One that says whether it has the keyboard, as mpv does."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.had, self.lost, self.opened = False, None, None
+        self.told = lambda _focused, _again: None
+
+    def focus(self, on: bool, again: bool = False) -> None:
+        self.opened = self.opened or time.monotonic()
+        self.had = self.had or on
+        self.lost = None if on else time.monotonic()
+        self.told(on, again)
+
+
+async def mirrored(need):
+    need(aiortc_available(), "aiortc is not installed")
+    made: list[KeyWindow] = []
+
+    def window() -> KeyWindow:
+        made.append(KeyWindow())
+        return made[-1]
+
+    receiver = WebRTCMirrorReceiver(window, connect_timeout=20)
+    receiver.keys_wait, receiver.open_wait = 0.1, 0.4
+    phone, *_ = await connect_phone(receiver, "m1", pictures(lambda _n: (320, 240)), need)
+    await until_state(receiver, lambda: receiver.state("m1").state == "live")
+    return receiver, phone, made
+
+
+async def test_a_window_that_never_had_the_keyboard_was_minimized_as_it_opened(need):
+    """Home in the very moment the player's window appears: it did not come to have the keyboard."""
+    receiver, phone, made = await mirrored(need)
+    assert await receiver.raise_window("m1", 0.2)
+    await asyncio.sleep(0.2)
+    assert len(made) == 1  # it is not open yet
+    made[0].opened = time.monotonic()
+    await until_state(receiver, lambda: receiver.state("m1").window == 2)
+    assert made[0].closed
+    # one that gets it a moment after it opened is fine, and so is one of which nothing is known
+    for opens in (True, False):
+        assert await receiver.raise_window("m1", 0.2)
+        if opens:
+            made[1].opened = time.monotonic()
+            await asyncio.sleep(0.05)
+            made[1].focus(True)
+        else:
+            made[1].had, made[1].opened = False, None
+        await asyncio.sleep(0.6)
+        assert len(made) == 2 and not made[1].closed
+    await phone.close()
+    await receiver.stop("m1")
+
+
+async def test_a_new_window_that_does_not_come_to_the_front_is_tried_once_more(need):
+    receiver, phone, made = await mirrored(need)
+    assert await receiver.raise_window("m1")
+    made[1].opened = time.monotonic()
+    await until_state(receiver, lambda: len(made) == 3)
+    made[2].opened = time.monotonic()
+    await asyncio.sleep(0.3)
+    assert len(made) == 3  # not for ever
+    assert await receiver.raise_window("m1")
+    made[3].focus(True)
+    made[3].focus(False)  # the overlay takes the keys
+    await asyncio.sleep(0.3)
+    assert len(made) == 4
+    # it is looked at while the mirror goes to the background
+    assert await receiver.raise_window("m1")
+    assert await receiver.background("m1", True)
+    await asyncio.sleep(0.6)
+    assert len(made) == 5
+    await phone.close()
+    await receiver.stop("m1")
+
+
+async def test_who_has_the_keyboard_is_told(need):
+    receiver, phone, made = await mirrored(need)
+
+    def says() -> tuple[bool | None, int]:
+        state = receiver.state("m1")
+        return state.focused, state.chosen
+
+    assert says() == (False, 0)
+    made[0].focus(True)
+    assert says() == (True, 0)
+    made[0].focus(False)
+    assert says() == (False, 0)
+    made[0].focus(True, again=True)  # chosen in the task list
+    assert says() == (True, 1)
+    assert await receiver.raise_window("m1")
+    assert says() == (False, 1)
+    made[0].focus(True, again=True)  # the last words of the one before
+    assert says() == (False, 1)
+    made[1].focus(True)
+    assert await receiver.background("m1", True)
+    assert says() == (False, 1)
+    await phone.close()
+    await receiver.stop("m1")
+
+
+async def test_a_mirror_that_is_back_waits_for_the_phones_picture(need):
+    """A phone that stopped capturing takes its time. What was shown last is not passed off as its screen."""
+    receiver, phone, made = await mirrored(need)
+    session = receiver.sessions["m1"]
+    assert not receiver.state("m1").resuming
+    assert await receiver.background("m1", True)
+    assert not receiver.state("m1").resuming
+    decode = session.video._handle_encoded_frames
+    assert await receiver.background("m1", False)
+    session.video._handle_encoded_frames = decode  # nothing comes yet
+    assert receiver.state("m1").resuming and receiver.state("m1").state == "live"
+    assert await receiver.raise_window("m1")
+    await asyncio.sleep(0.3)
+    assert receiver.state("m1").resuming and made[-1].shown == []
+    del session.video._handle_encoded_frames
+    await until_state(receiver, lambda: not receiver.state("m1").resuming)
+    assert made[-1].shown
     await phone.close()
     await receiver.stop("m1")
 

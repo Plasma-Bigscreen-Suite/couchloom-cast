@@ -68,6 +68,10 @@ CONNECT_TIMEOUT = 20.0
 WINDOW_TIMEOUT = 8.0  # a window that takes no picture for this long is replaced
 WINDOW_TRUST = 60.0  # a window replaced this long ago may be replaced again
 LONG_STALL = 1.0
+# KWin gives the keyboard to every window that opens. One that has not had it so long after it opened was
+# minimized in that moment.
+KEYS_WAIT = 0.5
+OPEN_WAIT = 5.0  # for the window itself: mpv has to start
 # A phone that is there is heard at least every second and a half, also with a still screen: reports,
 # connection checks. (aioice only notices after half a minute that one is gone.)
 SILENT = 3.0  # nothing at all for this long: the state says ``stalled``
@@ -225,6 +229,7 @@ class WebRTCMirrorReceiver:
     reports = REPORTS
     report_every = REPORT_EVERY
     silent, gone = SILENT, GONE
+    keys_wait, open_wait = KEYS_WAIT, OPEN_WAIT
 
     def __init__(
         self,
@@ -366,6 +371,7 @@ class WebRTCMirrorReceiver:
         )
         session.sync.ahead = sound_ahead
         self.sessions[mirror_id] = session
+        self._listen_to(session)
         gc.collect()
         gc.freeze()
 
@@ -546,9 +552,15 @@ class WebRTCMirrorReceiver:
                     session.sync.sound_ended()
                     session.delay.ended()
                 await session.window.close()
-                if session.state.audio == "playing":
-                    self._set(mirror_id, audio="off")
+                state = session.state
+                self._set(
+                    mirror_id,
+                    audio="off" if state.audio == "playing" else state.audio,
+                    resuming=False,
+                    focused=None if state.focused is None else False,
+                )
             elif self.sessions.get(mirror_id) is session:  # else: ended while it waited for its turn
+                self._set(mirror_id, resuming=True)
                 self._new_window(session)
                 session.stats.resumed()
                 session.sync.restart()
@@ -562,29 +574,74 @@ class WebRTCMirrorReceiver:
     async def raise_window(self, mirror_id: str, covered: float | None = None) -> bool:
         """The picture's window may have been minimized, and a program cannot raise its own: a new one, in
         front. ``covered``: only if the window lost the keyboard longer ago than so many seconds, when the
-        TV app's windows came over it and took it. False when nothing is shown."""
+        TV app's windows came over it and took it, or never had it; that is found out meanwhile. False when
+        nothing is shown."""
         session = self.sessions.get(mirror_id)
         if session is None:
             return False
+        if covered is not None:
+            if session.behind:
+                return False
+            if session.state.state == "live":  # else it has no window yet
+                self._work(session, self._look(mirror_id, session, time.monotonic() - covered))
+            return True
         async with session.turning:
             if session.behind or self.sessions.get(mirror_id) is not session:
                 return False
             if session.state.state != "live":
                 return True  # it has no window yet
-            lost = getattr(session.window, "lost", None)
-            if covered is not None and (lost is None or lost >= time.monotonic() - covered):
-                return True
-            LOG.info("Mirror %s: a new window, in front", mirror_id)
-            old = session.window
-            self._new_window(session)
-            await old.close()
-            if session.last is not None and not session.slot.pending:
-                session.slot.put(session.last)  # a still screen sends no other
+            await self._open_anew(mirror_id, session)
+            self._work(session, self._look(mirror_id, session, None))
         return True
+
+    async def _open_anew(self, mirror_id: str, session: Session) -> None:
+        LOG.info("Mirror %s: a new window, in front", mirror_id)
+        old = session.window
+        self._new_window(session)
+        await old.close()
+        if session.last is not None and not session.slot.pending and not session.state.resuming:
+            session.slot.put(session.last)  # a still screen sends no other
+
+    async def _look(self, mirror_id: str, session: Session, since: float | None) -> None:
+        """Whether the window is minimized, though nobody said so, and then another one, once. Its program
+        does not learn it. But every window gets the keyboard when it opens: one that never had it, or lost
+        it before ``since``, when there was nothing else to take it, went with the others at Home."""
+        window: Any = session.window
+        late = time.monotonic() + self.open_wait
+        while window is session.window and not getattr(window, "had", True):
+            now = time.monotonic()
+            if now >= (late if window.opened is None else window.opened + self.keys_wait):
+                break
+            await asyncio.sleep(0.02)
+        async with session.turning:
+            if session.behind or window is not session.window or self.sessions.get(mirror_id) is not session:
+                return
+            if getattr(window, "had", True):
+                lost = getattr(window, "lost", None)
+                if since is None or lost is None or lost >= since:
+                    return
+            elif window.opened is None:
+                return  # nothing is known about it
+            await self._open_anew(mirror_id, session)
+
+    def _listen_to(self, session: Session) -> None:
+        """The TV app is told whether the picture's window has the keyboard, if the window can say it."""
+        window: Any = session.window
+        if not hasattr(window, "told"):
+            return
+        mirror_id = session.state.mirror_id
+        self._set(mirror_id, focused=False)
+
+        def told(focused: bool, again: bool) -> None:
+            if window is session.window:
+                self._set(mirror_id, focused=focused, chosen=session.state.chosen + again)
+
+        window.told = told
 
     def _new_window(self, session: Session) -> None:
         assert self.window is not None
         session.window = self.window()
+        self._listen_to(session)
         if session.last is not None and (prepare := getattr(session.window, "prepare", None)) is not None:
             prepare(session.last)
 
@@ -662,7 +719,9 @@ class WebRTCMirrorReceiver:
             LOG.info("Mirror %s: picture now %dx%d", mirror_id, *size)
         windows = previous.window + (session.window is not session.counted)
         session.counted = session.window
-        self._set(mirror_id, state="live", width=frame.width, height=frame.height, window=windows)
+        self._set(
+            mirror_id, state="live", width=frame.width, height=frame.height, window=windows, resuming=False
+        )
         recent = session.stall_logged is not None and now - session.stall_logged < 10
         if stall > LONG_STALL and previous.state == "live" and not recent:
             session.stall_logged = now

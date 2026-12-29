@@ -431,6 +431,10 @@ class MirrorState:
     problem: Problem | None = None
     stalled: bool = False  # added 2026-12-23: live, and nothing at all has come from the phone for seconds
     window: int = 0  # added 2026-12-23: how many picture windows have shown a picture so far
+    # Added 2026-12-29, all about the TV's own windows, which the TV app needs to know:
+    resuming: bool = False  # back from the background, and the phone's picture has not come yet
+    focused: bool | None = None  # whether the picture's window has the keyboard; None: nobody can say
+    chosen: int = 0  # how often that window got it back, which only a person who chooses the window does
 
 
 @runtime_checkable

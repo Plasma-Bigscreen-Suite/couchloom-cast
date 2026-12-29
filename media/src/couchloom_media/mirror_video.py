@@ -166,8 +166,9 @@ class Window(Protocol):
     async def show(self, frame: Any) -> None: ...  # returns once the window took the whole picture
     async def close(self) -> None: ...  # at once, also while ``show`` is blocked
 
-    # Optional: ``prepare(like)`` gets it ready for a picture like this one, and ``lost`` says since
-    # when (``time.monotonic()``) it has not had the keyboard that it had, None while it has.
+    # Optional: ``prepare(like)`` gets it ready for a picture like this one. ``opened`` says since when
+    # (``time.monotonic()``) it is there, ``had`` whether it ever had the keyboard, ``lost`` since when it
+    # has not had it any more. ``told(focused, again)`` is called when it gets the keyboard or loses it.
 
 
 TELEVISION = 16 / 9  # the shape of the screen until mpv has said it
@@ -365,7 +366,9 @@ class MpvWindow:
         self._pipe: int | None = None
         self._control: socket.socket | None = None  # mpv's JSON IPC
         self._said = b""  # the start of a line that is still coming
-        self._had = False  # the keyboard, at some time
+        self.had = False  # the keyboard, at some time
+        self.opened: float | None = None  # since when there is a window
+        self.told: Callable[[bool, bool], None] = lambda _focused, _again: None
         self._display: dict[str, Any] = {}
         self.lost: float | None = None  # since when the window has not had the keyboard that it once had
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -432,10 +435,14 @@ class MpvWindow:
                 name, data = message.get("name"), message.get("data")
                 if name in DISPLAY:
                     self._display[name] = data
+                    if data and self.opened is None:
+                        self.opened = time.monotonic()
                 elif name == FOCUS and data is True:
-                    self.lost, self._had = None, True
-                elif name == FOCUS and self._had and self.lost is None:
+                    again, self.lost, self.had = self.lost is not None, None, True
+                    self.told(True, again)
+                elif name == FOCUS and self.had and self.lost is None:
                     self.lost = time.monotonic()
+                    self.told(False, False)
 
     def _screen(self) -> float:
         """The shape of the screen the window is on, from what mpv has said about it so far."""

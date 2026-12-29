@@ -93,8 +93,11 @@ start anew, without the phone's old sender reports: the stamps of a sound that w
 A phone may say goodbye to its senders (RTCP BYE) while it waits; the tracks are kept.
 
 **A minimized window** cannot be raised by its program. `raise_window` closes it and opens another, which the
-compositor puts in front, and shows the last picture in it at once. mpv tells when its window loses the
-keyboard (`lost`), so that this can be left when the window was only covered.
+compositor puts in front, and shows the last picture in it at once. mpv is not told that it was minimized, so
+the keyboard has to tell: KWin gives it to every window that opens. One that lost it before the TV app's own
+windows came (`lost`), or has not had it half a second after it opened (`had`, `opened`), went with the others
+at Home and is replaced; one that was only covered is left alone. The new window is looked at in the same way,
+once.
 
 **Network.** UDP both ways on one port per home address of the TV, no STUN or TURN. The port is any the
 system picks (`/proc/sys/net/ipv4/ip_local_port_range`), or one of a range for a firewall between

@@ -252,6 +252,7 @@ async def test_the_window_asks_mpv_for_the_screens_shape(tmp_path, stub_binary, 
     await until(lambda: lines(out))  # it has said what it says
     await window.show(picture(1280, 570))
     assert (await sizes_shown(out, 2))[-1] == [width, 570]
+    assert (window.opened is None) is ("null" in said)  # once mpv knows its screen, there is a window
     await window.close()
 
 
@@ -270,13 +271,18 @@ async def test_since_when_the_window_has_not_had_the_keyboard(tmp_path, stub_bin
     out = tmp_path / "pictures"
     env = {"PICTURES": str(out), "SCREEN": ";".join(screen_says(focused=value) for value in said)}
     window = MpvWindow(str(stub_binary("mpv", READER)), env=env)
-    before = time.monotonic()
+    before, told = time.monotonic(), []
+    window.told = lambda *news: told.append(news)
     window.prepare(picture(64, 48))  # it starts without a picture
     await until(lambda: lines(out))
     await asyncio.sleep(0.05)
     window._hear()  # woken for nothing
     assert len(lines(out)) == 1
     assert before < window.lost < time.monotonic() if lost else window.lost is None
+    assert window.had is (True in said) and window.opened is None  # nothing was said of a screen
+    again = said == [True, False, True]  # nothing but a person does that
+    assert told[:1] == ([(True, False)] if window.had else []) and ((True, True) in told) is again
+    assert (told[-1] == (False, False)) is lost if told else not lost
     pid = window.proc.pid
     await window.show(picture(64, 48))
     assert await sizes_shown(out, 1) == [[64, 48]] and window.proc.pid == pid
