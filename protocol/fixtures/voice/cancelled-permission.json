@@ -1,0 +1,8 @@
+{
+ "_comment": "The owner took away `assist_use` or the permission of the source. Then close 4403.",
+ "_schema": "assist_cancelled",
+ "value": {
+  "type": "cancelled",
+  "reason": "permission"
+ }
+}

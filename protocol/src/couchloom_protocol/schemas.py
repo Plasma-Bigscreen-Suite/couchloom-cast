@@ -1007,7 +1007,8 @@ def _assist_text_check(value, path):
 
 # One line: no control characters, tabs and line breaks included, and nothing UTF-8 cannot carry.
 ASSIST_REQUEST_TEXT = Check(
-    Str(C.ASSIST_LIMITS["message_max"], 1, r"[^\x00-\x1f\x7f-\x9f\ud800-\udfff]+"), _assist_text_check
+    Str(C.ASSIST_LIMITS["message_max"], 1, r"[^\x00-\x1f\x7f-\x9f\u2028\u2029\ud800-\udfff]+"),
+    _assist_text_check,
 )
 _ASSIST_START = {"type": Str(enum=("start",)), "command_id": ASSIST_COMMAND_ID}
 _ASSIST_START_OPTIONS = {"destination": Str(enum=C.ASSIST_DESTINATIONS), "new_conversation": Bool()}

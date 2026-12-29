@@ -66,10 +66,22 @@ def test_the_refused_text_is_one_character_too_long():
     schemas.validate("assist_start", {**long, "text": "  " + long["text"][:-1] + "  "})
 
 
-@pytest.mark.parametrize("text", ["a\x85b", "a\tb", "a\ud800b"])
+@pytest.mark.parametrize("text", ["a\x85b", "a\tb", "a\u2028b", "a\ud800b"])
 def test_a_text_is_one_line_that_utf8_can_carry(text):
     with pytest.raises(schemas.SchemaError):
         schemas.validate("assist_start", {**value("voice/start-text"), "text": text})
+
+
+def test_a_text_is_counted_in_code_points_after_trimming():
+    lamp = "\U0001f4a1"  # two UTF-16 units and four bytes, one code point
+    schemas.validate("assist_start", {**value("voice/start-text"), "text": f"  {lamp * 500}  "})
+    with pytest.raises(schemas.SchemaError):
+        schemas.validate("assist_start", {**value("voice/start-text"), "text": lamp * 501})
+
+
+def test_a_removed_phone_and_a_withdrawn_permission_are_told_apart():
+    assert value("voice/cancelled-revoked")["reason"] == "revoked"
+    assert value("voice/cancelled-permission")["reason"] == "permission"
 
 
 @pytest.mark.parametrize("name", FLOWS)

@@ -520,6 +520,65 @@ class SoundOutput(Protocol):
 
 
 @dataclass(frozen=True, slots=True)
+class AssistState:
+    """What the TV's assistant takes from a phone now (added 2026-12-29, CONTRACT section 17)."""
+
+    reason: str | None = "not_installed"  # one of ASSIST_UNAVAILABLE, or None: it takes requests
+    audio: bool = False
+    text: bool = False
+    destinations: tuple[str, ...] = ()  # of ASSIST_DESTINATIONS
+    busy: bool = False
+    live_transcription: bool = False
+    listen_seconds: float = 15.0
+    hold_seconds: float = 30.0
+    reply_seconds: float = 30.0  # how long an answer to a question back is expected
+    conversation_seconds: float = 300.0
+    instance: str | None = None  # another one: the assistant restarted, its conversations may be gone
+
+
+@dataclass(frozen=True, slots=True)
+class AssistRequest:
+    """One turn. Its text and conversation are private: they are not in the ``repr``."""
+
+    source: str  # one of ASSIST_SOURCES
+    destination: str
+    label: str  # the device's name, for the TV
+    mode: str | None = None  # one of ASSIST_MODES, for phone_microphone
+    text: str | None = field(default=None, repr=False)
+    conversation_id: str | None = field(default=None, repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class AssistRefused:
+    reason: str  # one of the reasons in ASSIST_ERRORS
+    action_may_have_run: bool = False
+
+
+@runtime_checkable
+class AssistTurn(Protocol):
+    """A running turn. ``receive`` gives what the assistant says (its own objects, with
+    ``conversation_id``; the receiver decides what a phone sees), then None when it is gone.
+    ``cancel`` takes effect at once and does not wait. ``close`` without ``cancel`` lets a turn whose
+    audio has ended run on."""
+
+    async def audio(self, data: bytes) -> bool: ...  # False: the assistant did not take it in time
+    def end(self) -> None: ...
+    async def receive(self) -> Mapping[str, Any] | None: ...
+    def cancel(self) -> None: ...
+    async def close(self) -> None: ...
+
+
+@runtime_checkable
+class Assistant(Protocol):
+    """The TV's assistant (added 2026-12-29). ``state`` is what was last seen; listeners hear changes."""
+
+    def state(self) -> AssistState: ...
+    def subscribe(self, listener: Callable[[AssistState], None]) -> Callable[[], None]: ...
+    async def refresh(self) -> None: ...
+    async def open(self, request: AssistRequest) -> AssistTurn | AssistRefused: ...
+
+
+@dataclass(frozen=True, slots=True)
 class ServiceStatus:
     id: str  # immich | music_assistant | home_assistant | airplay
     name: str
@@ -643,3 +702,5 @@ class Registry(Protocol):
     def set_surface_coordinator(self, coordinator: SurfaceCoordinator) -> None: ...
     # Optional (added 2026-12-23), the same way.
     def set_sound_output(self, output: SoundOutput) -> None: ...
+    # Optional (added 2026-12-29), the same way.
+    def set_assistant(self, assistant: Assistant) -> None: ...

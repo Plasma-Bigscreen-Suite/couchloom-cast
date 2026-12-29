@@ -309,7 +309,7 @@ ASSIST_UNAVAILABLE = (
     "disconnected",  # Home Assistant does not answer
     "locked",  # the TV's screen is locked
 )
-ASSIST_CANCEL_REASONS = ("client", "tv", "locked", "revoked", "shutdown")
+ASSIST_CANCEL_REASONS = ("client", "tv", "locked", "revoked", "permission", "shutdown")
 # Every `error` message of a session: its code and the precise reasons that come with it.
 ASSIST_ERRORS = {
     "invalid_request": ("malformed", "unexpected"),
@@ -345,7 +345,7 @@ ASSIST_LIMITS = {
     "audio_seconds": 90,
     "stall": 3,
     "session": 200,
-    "buffer": 64000,  # receiver to assistant
+    "buffer": 96000,  # receiver to assistant: a full start buffer and a second of live audio
     "buffer_full": 1,
     "events": 64,
     "message_max": 8192,

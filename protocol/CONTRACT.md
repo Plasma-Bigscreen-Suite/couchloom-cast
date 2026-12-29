@@ -650,7 +650,8 @@ not answer; the TV's screen is locked. Ignore sources, destinations and keys you
 
 `GET /api/v1/assist/session` upgrades to a WebSocket: **one socket, one turn**. Everything about the turn
 stays on it. Authentication is that of `GET /api/v1/events`: the bearer token in the `Authorization` header
-on the native listener; cookie, `Host` and `Origin` on the browser listener. Never put a token or text in the
+on the native listener; the cookie and an exact `Host` and `Origin` on the browser listener, without the CSRF
+header, which a browser cannot send with a WebSocket. Never put a token or text in the
 URL. Refused before the upgrade with an ordinary error body: `401 unauthorized`; `403 forbidden` (a guest, or
 no `assist_use`); `429 rate_limited` with `Retry-After` (more than 12 sockets in a minute from this device).
 
@@ -675,13 +676,14 @@ unknown keys; a client ignores unknown types and keys from the TV.
 | `source` | Needs its permission. |
 | `mode` | Audio only, required. `tap`: Home Assistant hears when the speech ends. `hold`: the phone says so with `audio_end`. |
 | `audio` | Audio only, required. These values are the only ones. |
-| `text` | Text only, required. 1 to 500 characters after trimming, one line, no control characters. |
+| `text` | Text only, required. 1 to 500 Unicode code points after trimming, one line, no control characters. |
 | `destination` | Optional, `tv`. `tv`: the TV shows and speaks the answer, and ducks what plays as for its own remote. `silent`: the TV shows and says nothing; the answer is text on the phone. What the request does happens either way. |
 | `new_conversation` | Optional, false. True forgets this device's open conversation first. |
 
 Binary frames: only after `ready`, only for `phone_microphone`, only while the state is `listening`. Raw PCM,
 signed 16-bit little-endian, 16 kHz, mono; an even number of bytes from 320 to 3200 (10 to 100 ms); 640
-(20 ms) is best. A frame that comes after the state left `listening` was on its way and is dropped.
+(20 ms) is best. The phone fills a last piece shorter than 320 bytes with zero bytes up to 320, or drops it: a
+shorter frame ends the turn. A frame that comes after the state left `listening` was on its way and is dropped.
 
 `{"type":"audio_end"}` [`assist_audio_end`]: no more audio, in either mode. Once. One that crosses the end
 of `listening` on its way is ignored.
@@ -705,7 +707,9 @@ stops the TV speaking the answer. It cannot undo what Home Assistant has already
     answer" for `reply_seconds`. The TV never opens the phone's microphone. `spoken` `tv`|`none`. It comes when
     the answer is known: the TV may still be speaking.
   - `cancelled` [`assist_cancelled`] `{"reason"}`: `client`, `tv` (somebody at the TV cancelled or took over),
-    `locked`, `revoked`, `shutdown`.
+    `locked`, `revoked` (this device was removed, signed out or got a new token; close 4401), `permission`
+    (`assist_use` or the permission of the source was taken away; close 4403), `shutdown` (close 1001). Act on the
+    reason: some platforms cannot read close codes from 4000 up.
   - `error` [`assist_error`] `{"code","reason","message","action_may_have_run"}`. `message` is for a person and
     never holds what was said. `action_may_have_run`: the request had reached the agent, so say that it may
     have been carried out.
@@ -729,7 +733,7 @@ Texts are at most 4000 characters.
 Close codes: 1000 after a terminal message; 1001 the receiver stops; 1008 after `invalid_request`; 4401 the
 device was removed, signed out or got a new token; 4403 `assist_use` or the permission of the source was taken
 away; 4408 no `start` in 5 s (without a terminal message); 4409 after `overflow` and `too_long`, or when the
-phone does not read what it is sent.
+phone does not read what it is sent; 1009 after a message of more than 8192 bytes.
 
 ### 17.4 Limits
 
@@ -753,7 +757,10 @@ after `start`. A text message has at most 8192 bytes. The receiver pings every 1
 - Button down: record into a buffer (2 s at most) and open the socket, both at once.
 - Up within 400 ms: a tap. Send `start` with `mode` `tap`; a second tap sends `audio_end`.
 - Still down at 400 ms: a hold. Send `start` with `mode` `hold`; letting go sends `audio_end`.
-- After `ready` send the buffer first, then live frames, so the first word is not lost.
+- After `ready` send the buffer first, then live frames, so the first word is not lost. Letting go, or the
+  second tap, before `ready` keeps the buffer: after `ready` send it, then `audio_end`.
+- If `ready` has not come when the buffer is full, do not drop the oldest audio: stop recording, close the
+  socket and say that the TV did not answer.
 - Record only between button down and the end of `listening`, only with the app in front, and show it.
 
 ### 17.7 Conversations
