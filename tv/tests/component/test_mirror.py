@@ -408,6 +408,38 @@ def test_the_receivers_count_of_player_windows_takes_the_keys_back(mirroring):
     player.close()
 
 
+def test_the_layer_surface_takes_the_keys_in_its_own_way(qapp):
+    """KWin denies the keyboard to a window that asks for it, so SurfaceWindowLayer has `takeKeys`."""
+    from PySide6.QtCore import QUrl
+    from PySide6.QtQml import QQmlComponent, QQmlEngine
+
+    from couchloom_cast_tv.app import QML_DIR
+    from couchloom_cast_tv.windowwatch import WindowWatch
+
+    engine = QQmlEngine()
+    watch = WindowWatch(engine)
+    engine.rootContext().setContextProperty("windowWatch", watch)
+    engine.rootContext().setContextProperty("cast", None)
+    component = QQmlComponent(engine)
+    source = """import QtQuick
+        Item {
+            property int taken: 0
+            property int asked: 0
+            function takeKeys(): void { taken += 1 }
+            function requestActivate(): void { asked += 1 }
+            property var session: ({ mirroring: true, shown: true, mirrorId: "m", mirror: { window: 1 } })
+            MirrorGuard { window: parent; content: parent.session }
+        }"""
+    component.setData(source.encode(), QUrl.fromLocalFile(str(QML_DIR / "Probe.qml")))
+    probe = component.create()
+    assert probe is not None, component.errorString()
+    assert pump(3, lambda: probe.property("taken") == 4)  # and then it is something the person opened
+    pump(0.4)
+    assert probe.property("taken") == 4 and probe.property("asked") == 0
+    probe.deleteLater()
+    engine.deleteLater()
+
+
 def test_home_or_closing_the_task_leaves_mirroring(qapp):
     """MirrorTask alone: its window going off the screen, as a compositor minimizing it does."""
     from PySide6.QtCore import QUrl
@@ -424,7 +456,9 @@ def test_home_or_closing_the_task_leaves_mirroring(qapp):
     component = QQmlComponent(engine, QUrl.fromLocalFile(str(QML_DIR / "MirrorTask.qml")))
     task = component.create()
     assert task is not None, component.errorString()
-    left, closed, returned = [], [], []
+    left, closed, returned, opened, blinked = [], [], [], [], []
+    task.opened.connect(lambda: opened.append(1))
+    task.blinked.connect(lambda: blinked.append(1))
     task.left.connect(lambda: left.append(1))
     task.closed.connect(lambda: closed.append(1))
     task.returned.connect(lambda: returned.append(1))
@@ -432,7 +466,14 @@ def test_home_or_closing_the_task_leaves_mirroring(qapp):
     task.setProperty("running", True)
     assert pump(2, task.isExposed)
     pump(0.4)
-    assert left == []
+    assert left == [] and opened == [1]
+    # Home, and back before that was said: the player's window went with this one, and did not come back
+    task.hide()
+    pump(0.05)
+    task.showFullScreen()
+    assert pump(2, lambda: blinked == [1])
+    pump(0.4)
+    assert left == [] and opened == [1]
     task.hide()
     assert pump(2, lambda: left == [1])
     task.setProperty("running", False)
@@ -467,6 +508,7 @@ def test_home_or_closing_the_task_leaves_mirroring(qapp):
     assert pump(2, task.isExposed)
     pump(0.4)
     assert returned == [1] and left == [1, 1, 1] and closed == [1]
+    assert blinked == [1] and len(opened) == 4  # once each time the session's window opened
     task.setProperty("running", False)
     assert not task.isVisible()
     task.deleteLater()
@@ -783,8 +825,42 @@ def test_an_app_started_for_the_mirror_stays_while_it_waits(qapp, receiver):
     goes(app, receiver, True)
     pump(0.2)
     receiver.event("mirror", None)
-    assert pump(2, lambda: left == [1])
+    pump(1)
+    assert left == []  # another phone may take its place
+    receiver.event("mirror", dict(receiver.snapshot["mirror"], mirror_id="m-maya", background=False))
+    over(receiver, "mirror", "m-maya")
+    assert pump(2, app.surface.isVisible)
+    pump(3.5)
+    assert left == [] and app.surface.isVisible()
+    receiver.event("mirror", None)
+    over(receiver, None)
+    assert pump(5, lambda: left == [1])
     app.close()
+
+
+def test_the_players_window_is_brought_back_with_the_mirror(live, receiver):
+    from PySide6.QtCore import Q_ARG, QMetaObject
+
+    def raise_player(covered) -> None:
+        QMetaObject.invokeMethod(live.content, "raisePlayer", Q_ARG("QVariant", covered))
+
+    def asked() -> list:
+        return [(c["mirror_id"], c.get("covered")) for c in receiver.commands("mirror.raise")]
+
+    receiver.replies["mirror.raise"] = {"ok": False, "error": {"code": "conflict", "message": "It cannot"}}
+    goes(live, receiver, False)
+    pump(0.2)
+    raise_player(0.5)  # it may not be needed: a refusal changes nothing
+    assert pump(2, lambda: asked() == [("m-alex", 0.5)])
+    pump(0.3)
+    assert live.surface.isVisible() and not receiver.commands("mirror.stop")
+    raise_player(None)  # the picture is away: a mirror that stays invisible is over
+    assert pump(2, lambda: receiver.commands("mirror.stop"))
+    assert receiver.commands("mirror.stop")[0]["restore_focus"] is False and len(asked()) == 2
+    assert pump(2, lambda: not live.surface.isVisible())
+    raise_player(None)
+    pump(0.2)
+    assert len(asked()) == 2
 
 
 # -- nothing works for a screen nobody sees ------------------------------------------------------------------

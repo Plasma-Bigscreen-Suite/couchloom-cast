@@ -62,6 +62,7 @@ COMMANDS = {
     "photos.control",
     "mirror.stop",
     "mirror.show",  # added 2026-12-28 (CONTRACT section 16)
+    "mirror.raise",  # added 2026-12-29 (the same)
     "tv.window",
     "airplay.close_pin",
     "mirror.stats",  # asked for only while the connection details are on screen

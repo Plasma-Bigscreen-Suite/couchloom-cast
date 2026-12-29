@@ -37,6 +37,7 @@ FocusScope {
     property string mirrorWanted: ""        // the one asked back into the front here
     property string mirrorElsewhere: ""     // the one another window of this app brought back: it is there
     property string showId: ""              // the id of the command that said either
+    property string raiseId: ""             // the id of the command that has to bring the player's window back
     readonly property bool background: !!mirror && mirror.background === true
     readonly property bool raised: mirrorId !== "" && mirrorId === mirrorRaised && mirrorId !== mirrorStopped
                                    && !receiverLost
@@ -101,6 +102,17 @@ FocusScope {
         showId = cast.send("mirror.show", { mirror_id: mirrorId, shown: false })
     }
 
+    // The player's window may be minimized while the mirror is to be seen. `covered`: only if that happened
+    // before this app's windows came over it, so many seconds ago.
+    function raisePlayer(covered: var): void {
+        if (!mirroring)
+            return
+        if (covered === undefined || covered === null)
+            raiseId = cast.send("mirror.raise", { mirror_id: mirrorId })
+        else
+            cast.send("mirror.raise", { mirror_id: mirrorId, covered: covered })
+    }
+
     // Couchloom Cast is in front again.
     function bringBack(): void {
         if (mirrorId === "" || mirrorId === mirrorWanted || !(background || resting))
@@ -144,6 +156,8 @@ FocusScope {
             // refused, and not because the session is over already: it is still on the screen
             if (id === content.stopId && !ok && (error || {}).code !== "not_found")
                 content.mirrorStopped = ""
+            if (id === content.raiseId && !ok && (error || {}).code !== "not_found")
+                content.stopMirror(true)            // its window stays away: it is over, as with Home
             if (id === content.showId && !ok) {
                 content.mirrorWanted = ""
                 if (content.resting && !content.background) {     // it cannot wait: end it, as Home did

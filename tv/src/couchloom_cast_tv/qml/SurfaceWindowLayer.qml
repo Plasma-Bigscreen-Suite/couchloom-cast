@@ -14,14 +14,17 @@ Window {
     objectName: "surfaceWindow"
     property QtObject appWindow
     property bool appWasActive: false
+    property double shownAt: 0          // when it came on the screen
+    property bool letGo: false          // of the keyboard, for a moment
     readonly property alias content: content
 
     LayerShell.Window.scope: "couchloom-cast-decision"
     LayerShell.Window.layer: LayerShell.Window.LayerOverlay
     LayerShell.Window.anchors: LayerShell.Window.AnchorTop | LayerShell.Window.AnchorBottom
                                | LayerShell.Window.AnchorLeft | LayerShell.Window.AnchorRight
-    LayerShell.Window.keyboardInteractivity: content.shown ? LayerShell.Window.KeyboardInteractivityExclusive
-                                                           : LayerShell.Window.KeyboardInteractivityNone
+    LayerShell.Window.keyboardInteractivity: content.shown && !letGo
+                                               ? LayerShell.Window.KeyboardInteractivityExclusive
+                                               : LayerShell.Window.KeyboardInteractivityNone
     LayerShell.Window.exclusionZone: -1
 
     title: "Couchloom Cast"
@@ -30,8 +33,25 @@ Window {
     height: appWindow ? appWindow.height : 720
     visible: content.shown
 
+    // KWin gives the keyboard to the window that was opened last, whoever holds it exclusively, and denies
+    // it to one that asks. It does give it to a surface that begins to want it.
+    function takeKeys(): void {
+        letGo = true
+        update()        // each of the two has to reach KWin by itself
+        wanting.restart()
+    }
+    Timer {
+        id: wanting
+        interval: 50
+        onTriggered: {
+            surfaceWindow.letGo = false
+            surfaceWindow.update()
+        }
+    }
+
     onVisibleChanged: {
         if (visible) {
+            shownAt = Date.now()
             appWasActive = !!appWindow && appWindow.active
             requestActivate()
             content.forceActiveFocus()
@@ -57,6 +77,8 @@ Window {
             content.leaveMirror()
         }
         onReturned: content.bringBack()
+        onOpened: content.raisePlayer((Date.now() - surfaceWindow.shownAt) / 1000)
+        onBlinked: content.raisePlayer()
         onClosed: {
             surfaceWindow.appWasActive = false
             content.stopMirror(true)

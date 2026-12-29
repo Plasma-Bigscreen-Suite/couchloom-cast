@@ -6,22 +6,29 @@ import QtQuick.Window
 // home screen, would leave the overlay over it holding the keys. This window goes with the others,
 // and `left` tells that the person went home. While the session is in the background it stays in the
 // task list as "Screen mirroring": opened there it says `returned`, and closed there `closed`.
+//
+// The player's window under it goes with Home as well, and only the player can open it again. So `opened`
+// tells that this window is on the screen for the first time (Home before that is not noticed), and
+// `blinked` that it went and was back before anybody was told that the person went home.
 Window {
     id: task
     objectName: "mirrorTask"
     property bool running: false
     property bool front: true       // the session is on the screen, or should be
     property bool away: false       // `left` was said, and nothing since
+    property bool seen: false       // `opened` was said
     signal left()
     signal returned()
     signal closed()
+    signal opened()
+    signal blinked()
 
     title: i18n("Screen mirroring")
     color: "transparent"
     flags: Qt.FramelessWindowHint
     visibility: Window.Hidden
     onRunningChanged: {
-        away = false
+        away = seen = false
         visibility = running ? Window.FullScreen : Window.Hidden
     }
     onFrontChanged: {
@@ -42,10 +49,17 @@ Window {
             if (window !== task)
                 return
             if (exposed) {
+                const blink = gone.running
                 gone.stop()
+                const first = task.running && !task.seen
+                task.seen = task.running
                 if (task.away) {
                     task.away = false
                     task.returned()
+                } else if (blink) {
+                    task.blinked()
+                } else if (first) {
+                    task.opened()
                 }
             } else if (task.running && task.front)      // reported only of a window that was on the screen before
                 gone.restart()

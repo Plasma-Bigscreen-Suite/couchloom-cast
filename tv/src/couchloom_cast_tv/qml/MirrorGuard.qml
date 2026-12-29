@@ -61,7 +61,10 @@ Item {
         running: guard.lost && (guard.ownActive || guard.tries < 4)
         onTriggered: {
             guard.tries += 1
-            guard.window.requestActivate()
+            if (typeof guard.window.takeKeys === "function")
+                guard.window.takeKeys()
+            else
+                guard.window.requestActivate()
         }
     }
 }
