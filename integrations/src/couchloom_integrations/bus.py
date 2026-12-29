@@ -23,6 +23,13 @@ CALL_TIMEOUT_S = 1.5  # the bridge answers Begin and Guard within 1 s; callers w
 PROPERTIES = "org.freedesktop.DBus.Properties"
 
 
+def close_descriptors(message: Message) -> None:
+    """``assist.py`` sends a descriptor; nothing here takes one. What a peer sends us is closed at once,
+    or any program on the bus could use up this process's descriptors."""
+    for descriptor in message.unix_fds:
+        os.close(descriptor)
+
+
 class SessionBus:
     """Opens the session bus on first use and again after it was lost.
 
@@ -49,9 +56,10 @@ class SessionBus:
                 return None
             try:
                 if self.address is not None:
-                    bus = MessageBus(bus_address=self.address)
+                    bus = MessageBus(bus_address=self.address, negotiate_unix_fd=True)
                 else:
-                    bus = MessageBus(bus_type=BusType.SESSION)
+                    bus = MessageBus(bus_type=BusType.SESSION, negotiate_unix_fd=True)
+                bus.add_message_handler(close_descriptors)
                 self._bus = await asyncio.wait_for(bus.connect(), self.connect_timeout_s)
             except Exception as error:  # dbus-next raises plain Exception for a refused connection
                 log.info("No session bus: %s", type(error).__name__)

@@ -1,0 +1,12 @@
+{
+  "_comment": "Home Assistant is not set up or not connected.",
+  "_schema": "assist_input_reply",
+  "value": {
+    "id": "7f3c0000000000000000000000000001",
+    "ok": false,
+    "error": {
+      "code": "unavailable",
+      "message": "Home Assistant is not reachable"
+    }
+  }
+}

@@ -1,0 +1,81 @@
+{
+  "_comment": "Home Assistant hears the end of the speech.",
+  "_schema": "assist_input_flow",
+  "value": {
+    "home_assistant": {
+      "transcript": "turn off the hallway light",
+      "answer": "Turned off the light",
+      "conversation": "01JG0000000000000000000000",
+      "vad_bytes": 4480
+    },
+    "steps": [
+      {
+        "from": "cast",
+        "open": {
+          "id": "7f3c0000000000000000000000000001",
+          "input": "audio",
+          "mode": "listen",
+          "destination": "tv",
+          "conversation_id": null,
+          "label": "Pixel 8"
+        }
+      },
+      {
+        "from": "assist",
+        "reply": {
+          "state": "listening"
+        }
+      },
+      {
+        "from": "cast",
+        "audio_bytes": 3200
+      },
+      {
+        "from": "cast",
+        "audio_bytes": 640
+      },
+      {
+        "from": "cast",
+        "audio_bytes": 640
+      },
+      {
+        "from": "assist",
+        "message": {
+          "type": "state",
+          "state": "processing"
+        }
+      },
+      {
+        "from": "assist",
+        "message": {
+          "type": "transcript",
+          "text": "turn off the hallway light",
+          "final": true
+        }
+      },
+      {
+        "from": "assist",
+        "message": {
+          "type": "state",
+          "state": "executing"
+        }
+      },
+      {
+        "from": "assist",
+        "message": {
+          "type": "result",
+          "transcript": "turn off the hallway light",
+          "response": "Turned off the light",
+          "action": true,
+          "follow_up": false,
+          "conversation_id": "01JG0000000000000000000000",
+          "spoken": "tv"
+        }
+      },
+      {
+        "from": "assist",
+        "close": true
+      }
+    ]
+  }
+}

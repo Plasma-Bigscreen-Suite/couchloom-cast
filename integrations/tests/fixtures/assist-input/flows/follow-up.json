@@ -1,0 +1,81 @@
+{
+  "_comment": "The assistant asks a question back; the television opens no turn for it.",
+  "_schema": "assist_input_flow",
+  "value": {
+    "home_assistant": {
+      "transcript": "set a timer",
+      "answer": "For how long?",
+      "conversation": "01JG0000000000000000000000",
+      "vad_bytes": 4480,
+      "action": false,
+      "continue_conversation": true
+    },
+    "steps": [
+      {
+        "from": "cast",
+        "open": {
+          "id": "7f3c0000000000000000000000000002",
+          "input": "audio",
+          "mode": "hold",
+          "destination": "tv",
+          "conversation_id": null,
+          "label": "Pixel 8"
+        }
+      },
+      {
+        "from": "assist",
+        "reply": {
+          "state": "listening"
+        }
+      },
+      {
+        "from": "cast",
+        "audio_bytes": 640
+      },
+      {
+        "from": "cast",
+        "message": {
+          "type": "end"
+        }
+      },
+      {
+        "from": "assist",
+        "message": {
+          "type": "state",
+          "state": "processing"
+        }
+      },
+      {
+        "from": "assist",
+        "message": {
+          "type": "transcript",
+          "text": "set a timer",
+          "final": true
+        }
+      },
+      {
+        "from": "assist",
+        "message": {
+          "type": "state",
+          "state": "responding"
+        }
+      },
+      {
+        "from": "assist",
+        "message": {
+          "type": "result",
+          "transcript": "set a timer",
+          "response": "For how long?",
+          "action": false,
+          "follow_up": true,
+          "conversation_id": "01JG0000000000000000000000",
+          "spoken": "tv"
+        }
+      },
+      {
+        "from": "assist",
+        "close": true
+      }
+    ]
+  }
+}

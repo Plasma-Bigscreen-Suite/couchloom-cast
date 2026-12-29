@@ -1,0 +1,71 @@
+{
+  "_comment": "The agent failed: the action may have run.",
+  "_schema": "assist_input_flow",
+  "value": {
+    "home_assistant": {
+      "transcript": "turn off the hallway light",
+      "answer": "Turned off the light",
+      "conversation": "01JG0000000000000000000000",
+      "vad_bytes": 4480,
+      "intent_error": "intent-failed"
+    },
+    "steps": [
+      {
+        "from": "cast",
+        "open": {
+          "id": "7f3c0000000000000000000000000002",
+          "input": "audio",
+          "mode": "hold",
+          "destination": "tv",
+          "conversation_id": null,
+          "label": "Pixel 8"
+        }
+      },
+      {
+        "from": "assist",
+        "reply": {
+          "state": "listening"
+        }
+      },
+      {
+        "from": "cast",
+        "audio_bytes": 640
+      },
+      {
+        "from": "cast",
+        "message": {
+          "type": "end"
+        }
+      },
+      {
+        "from": "assist",
+        "message": {
+          "type": "state",
+          "state": "processing"
+        }
+      },
+      {
+        "from": "assist",
+        "message": {
+          "type": "transcript",
+          "text": "turn off the hallway light",
+          "final": true
+        }
+      },
+      {
+        "from": "assist",
+        "message": {
+          "type": "error",
+          "code": "internal",
+          "reason": "intent",
+          "message": "Something went wrong.",
+          "sent": true
+        }
+      },
+      {
+        "from": "assist",
+        "close": true
+      }
+    ]
+  }
+}

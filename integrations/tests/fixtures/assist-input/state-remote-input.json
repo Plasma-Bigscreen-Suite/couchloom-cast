@@ -1,0 +1,61 @@
+{
+  "_comment": "The result of get_state of an Assist that takes turns from Couchloom Cast, idle.",
+  "_schema": "assist_state",
+  "value": {
+    "protocol": 1,
+    "component": "assist",
+    "version": "0.10.0",
+    "ready": true,
+    "state": "idle",
+    "capabilities": [
+      "activate",
+      "prepare",
+      "toggle",
+      "back",
+      "cancel",
+      "expand",
+      "finish",
+      "get_state",
+      "set_muted",
+      "set_wake_word"
+    ],
+    "wake_word": {
+      "enabled": false,
+      "mode": "off",
+      "phrases": []
+    },
+    "microphone": {
+      "available": true,
+      "muted": false
+    },
+    "home_assistant": {
+      "configured": true,
+      "connected": true
+    },
+    "pipeline": null,
+    "conversation": false,
+    "partial_transcription": false,
+    "last_outcome": null,
+    "mode": null,
+    "awaiting_reply": false,
+    "presented": false,
+    "expanded": null,
+    "expandable": null,
+    "remote_input": {
+      "protocol": 1,
+      "audio": true,
+      "text": true,
+      "busy": false,
+      "destinations": [
+        "tv",
+        "silent"
+      ],
+      "live_transcription": false,
+      "listen_timeout": 15.0,
+      "max_hold": 30.0,
+      "reply_window": 30.0,
+      "conversation_window": 300.0,
+      "max_text": 500
+    }
+  }
+}

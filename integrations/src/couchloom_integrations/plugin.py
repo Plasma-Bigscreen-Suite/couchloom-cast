@@ -6,6 +6,7 @@ Registers, all on the one session-bus connection of this process:
 - ``StatePublisher``: the Home Assistant view on ``org.bigscreen.Cast`` (``home_assistant``) and
   the Glance queue notices (``glance``);
 - ``Connection`` ``home_assistant`` for T13;
+- the TV's assistant for paired phones (``assist``), when the registry offers ``set_assistant``;
 - the sound output (``sound``), when the registry offers ``set_sound_output``;
 - the surface coordinator (``focus``), when the receiver's registry offers
   ``set_surface_coordinator`` (an additive request, see ``integrations/README.md``); it is also
@@ -24,6 +25,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from . import settings as settings_store
+from .assist import Assistant
 from .bus import SessionBus
 from .focus import SurfaceCoordinator
 from .glance import GlanceToasts
@@ -44,6 +46,7 @@ class Integrations:
     toasts: GlanceToasts
     surfaces: SurfaceCoordinator
     sound: SoundOutput
+    assistant: Assistant
 
 
 def build(
@@ -60,6 +63,7 @@ def build(
         toasts=GlanceToasts(bus),
         surfaces=SurfaceCoordinator(bus, ensure_owner=cast.ensure),
         sound=SoundOutput(bus, ensure_owner=cast.ensure),
+        assistant=Assistant(bus, ensure_owner=cast.ensure),
     )
 
 
@@ -75,5 +79,8 @@ def register(registry: Any) -> None:
     setter = getattr(registry, "set_sound_output", None)
     if callable(setter):
         setter(built.sound)
+    setter = getattr(registry, "set_assistant", None)
+    if callable(setter):
+        setter(built.assistant)
     with contextlib.suppress(AttributeError):  # a registry with __slots__
         registry.couchloom_integrations = built

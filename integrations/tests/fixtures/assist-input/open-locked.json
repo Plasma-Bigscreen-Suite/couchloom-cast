@@ -1,0 +1,12 @@
+{
+  "_comment": "The session is locked.",
+  "_schema": "assist_input_reply",
+  "value": {
+    "id": "7f3c0000000000000000000000000001",
+    "ok": false,
+    "error": {
+      "code": "locked",
+      "message": "the session is locked"
+    }
+  }
+}

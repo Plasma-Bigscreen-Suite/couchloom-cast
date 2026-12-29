@@ -32,8 +32,8 @@ async def _own(bus: MessageBus, name: str) -> None:
         raise RuntimeError(f"{name} is already owned on the private bus")
 
 
-async def connect(address: str) -> MessageBus:
-    return await MessageBus(bus_address=require_private(address)).connect()
+async def connect(address: str, *, descriptors: bool = False) -> MessageBus:
+    return await MessageBus(bus_address=require_private(address), negotiate_unix_fd=descriptors).connect()
 
 
 # Couchloom Remote

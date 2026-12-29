@@ -1,0 +1,13 @@
+{
+  "_comment": "mode goes with audio only.",
+  "_schema": "assist_input_open",
+  "value": {
+    "id": "7f3c0000000000000000000000000003",
+    "input": "text",
+    "text": "turn off the hallway light",
+    "destination": "tv",
+    "conversation_id": null,
+    "label": "Pixel 8",
+    "mode": "listen"
+  }
+}
