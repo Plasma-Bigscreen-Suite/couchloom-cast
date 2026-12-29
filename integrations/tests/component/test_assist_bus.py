@@ -432,6 +432,11 @@ async def test_an_old_assistant(private_bus, tv):
 
 
 async def test_refusals_say_why(private_bus, tv, fake):
+    fake.changed(started=False)
+    await tv.refresh()
+    assert tv.state().reason is None  # it says it could, and is still starting
+    assert await tv.open(SPEAK) == AssistRefused("disconnected")
+    fake.started = True
     fake.locked = True
     assert await tv.open(SPEAK) == AssistRefused("locked")
     fake.locked, fake.connected = False, False

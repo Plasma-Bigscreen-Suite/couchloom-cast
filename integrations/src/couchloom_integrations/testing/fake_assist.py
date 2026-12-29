@@ -185,6 +185,7 @@ class FakeAssist:
         self.script = script or Script()
         self.remote_input = remote_input
         self.configured = self.connected = True
+        self.started = True  # False: it owns its name and reaches Home Assistant, but takes no turn yet
         self.locked = False
         self.live = False
         self.hangs = False  # nothing is answered any more
@@ -239,7 +240,7 @@ class FakeAssist:
             "protocol": 1,
             "component": "assist",
             "version": "0.10.0" if self.remote_input else "0.9.0",
-            "ready": ready,
+            "ready": self.started,
             "state": "idle",
             "capabilities": ["activate", "get_state"],
             "microphone": {"available": False, "muted": False},
@@ -289,6 +290,8 @@ class FakeAssist:
         code = None
         if not await self._from_cast():
             code = "untrusted"
+        elif not self.started:
+            code = "not_ready"
         elif self.locked:
             code = "locked"
         elif not (self.configured and self.connected):

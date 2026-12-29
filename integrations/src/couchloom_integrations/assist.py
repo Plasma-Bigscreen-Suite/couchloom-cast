@@ -50,7 +50,13 @@ SEND_BUFFER = 32768  # of the socket: what waits is ours to count, not the kerne
 MODES = {"tap": "listen", "hold": "hold"}  # the phone's word -> Assist's
 
 # Assist's error code for a refused Open -> the reason a phone gets.
-REFUSALS = {"busy": "busy", "locked": "locked", "unavailable": "disconnected", "unsupported": "destination"}
+REFUSALS = {
+    "busy": "busy",
+    "locked": "locked",
+    "unavailable": "disconnected",
+    "not_ready": "disconnected",  # it is starting: a second try works
+    "unsupported": "destination",
+}
 NO_SERVICE = ("org.freedesktop.DBus.Error.ServiceUnknown", "org.freedesktop.DBus.Error.NameHasNoOwner")
 NO_METHOD = tuple(f"org.freedesktop.DBus.Error.Unknown{what}" for what in ("Method", "Interface", "Object"))
 
@@ -408,7 +414,7 @@ class Assistant:
         return AssistRefused(REFUSALS.get(code, "internal") if isinstance(code, str) else "internal")
 
 
-SUITE_CODES = (*REFUSALS, "invalid_request", "untrusted", "not_ready", "not_found", "timeout", "internal")
+SUITE_CODES = (*REFUSALS, "invalid_request", "untrusted", "not_found", "timeout", "internal")
 
 
 def _object(reply: Message) -> dict[str, Any]:
