@@ -466,6 +466,10 @@ class MirrorBackground(Protocol):
 
     async def background(self, mirror_id: str, on: bool) -> bool: ...
 
+    # Added 2026-12-29: `async raise_window(mirror_id, covered: float | None = None) -> bool` opens the
+    # picture's window anew, in front, as it may be minimized; with `covered`, only if it lost the keyboard
+    # longer ago than so many seconds.
+
 
 @runtime_checkable
 class BackgroundPlayer(Protocol):

@@ -1025,3 +1025,116 @@ async def test_a_mirror_that_ends_on_its_way_back_opens_nothing(need):
     await back
     assert len(windows.made) == 1
     await phone.close()
+
+
+async def test_a_picture_whose_window_is_minimized_gets_a_new_one_in_front(need, caplog):
+    need(aiortc_available(), "aiortc is not installed")
+    windows = Windows()
+    receiver = WebRTCMirrorReceiver(windows, connect_timeout=20)
+    assert not await receiver.raise_window("m1")  # no such mirror
+    phone, *_ = await connect_phone(receiver, "m1", pictures(lambda _n: (320, 240)), need)
+    session = receiver.sessions["m1"]
+    if session.state.state != "live":
+        assert await receiver.raise_window("m1") and session.window is not None
+    await until_state(receiver, lambda: receiver.state("m1").state == "live")
+    first = session.window
+    made = len(windows.made)
+    now = time.monotonic()
+    for lost in (None, now - 1):  # it has the keyboard, or lost it to what came over it 2 s ago
+        first.lost = lost
+        assert await receiver.raise_window("m1", 2.0) and session.window is first and not first.closed
+    first.lost = now - 5
+    assert await receiver.raise_window("m1", 2.0)  # it was minimized before anything came over it
+    assert first.closed and len(windows.made) == made + 1
+    await until_state(receiver, lambda: receiver.state("m1").window == 2)
+    assert await receiver.raise_window("m1")  # Home, and back at once
+    await until_state(receiver, lambda: receiver.state("m1").window == 3)
+    assert session.stats.restarts == 0 and "the window failed" not in caplog.text
+    assert await receiver.background("m1", True)
+    assert not await receiver.raise_window("m1") and len(windows.made) == made + 2
+    await phone.close()
+    await receiver.stop("m1")
+
+
+async def test_a_new_window_shows_a_still_screen_at_once(need):
+    need(aiortc_available(), "aiortc is not installed")
+    windows = Windows()
+    receiver = WebRTCMirrorReceiver(windows, connect_timeout=20)
+    phone, *_ = await connect_phone(receiver, "m1", pictures(lambda _n: (320, 240), still_after=5), need)
+    await until_state(receiver, lambda: receiver.state("m1").state == "live")
+    await asyncio.sleep(0.5)
+    began = time.monotonic()
+    assert await receiver.raise_window("m1")
+    await until_state(receiver, lambda: receiver.state("m1").window == 2)
+    assert windows.made[-1].shown[0][0] - began < 0.3
+    await phone.close()
+    await receiver.stop("m1")
+
+
+async def test_a_window_that_fails_while_another_takes_its_place(need):
+    need(aiortc_available(), "aiortc is not installed")
+    windows = Windows()
+    receiver = WebRTCMirrorReceiver(windows, connect_timeout=20)
+    phone, *_ = await connect_phone(receiver, "m1", pictures(lambda _n: (320, 240)), need)
+    await until_state(receiver, lambda: receiver.state("m1").state == "live")
+    session = receiver.sessions["m1"]
+    first = session.window
+    closing = asyncio.Event()
+
+    async def slow() -> None:
+        first.closed = True
+        closing.set()
+        await asyncio.sleep(0.1)
+
+    first.close, first.broken = slow, True
+    await asyncio.wait_for(closing.wait(), 5)
+    assert await receiver.raise_window("m1")
+    await until_state(receiver, lambda: receiver.state("m1").window == 2)
+    await asyncio.sleep(0.2)
+    assert len(windows.made) == 2 and session.window is windows.made[1] and not windows.made[1].closed
+    await phone.close()
+    await receiver.stop("m1")
+
+
+async def test_a_phone_that_stopped_everything_comes_back_late(need):
+    """It ended its sound with a goodbye, stopped its picture, and needs seconds to begin again."""
+    need(aiortc_available(), "aiortc is not installed")
+    from aiortc.rtp import RtcpByePacket
+
+    windows, outputs = Windows(), []
+
+    def output() -> FakeOutput:
+        outputs.append(FakeOutput())
+        return outputs[-1]
+
+    receiver = WebRTCMirrorReceiver(windows, output=output, connect_timeout=20)
+    receiver.silent, receiver.gone = 2.0, 4.0
+    screen = pictures(lambda _n: (320, 240))
+    phone, *_ = await connect_phone(receiver, "m1", screen, need, offer_audio=True, audio=True)
+    await until_state(
+        receiver, lambda: receiver.state("m1").state == "live" and receiver.state("m1").audio == "playing"
+    )
+    assert await receiver.background("m1", True)
+    session = receiver.sessions["m1"]
+    senders = [s for s in phone.getSenders() if s.track is not None]
+    tracks = [s.track for s in senders]
+    for sender in senders:
+        sender.replaceTrack(None)
+    for stream in (session.audio, session.video):
+        ssrc = next(iter(stream._RTCRtpReceiver__remote_streams))
+        await stream._handle_rtcp_packet(RtcpByePacket(sources=[ssrc]))
+    await asyncio.sleep(1)
+    packets = session.stats.packets
+    assert await receiver.background("m1", False)
+    assert session.sync.video.captured(1) is None and session.sync.audio.captured(1) is None
+    await asyncio.sleep(3)  # its control connection was down
+    assert session.stats.packets == packets and receiver.state("m1").state == "live"
+    began = time.monotonic()
+    for sender, track in zip(senders, tracks, strict=True):
+        sender.replaceTrack(track)
+    await until_state(
+        receiver, lambda: receiver.state("m1").window == 2 and receiver.state("m1").audio == "playing"
+    )
+    assert time.monotonic() - began < 3 and len(windows.made) == len(outputs) == 2
+    await phone.close()
+    await receiver.stop("m1")

@@ -721,6 +721,9 @@ class SenderClock:
         """A sender report: 64-bit NTP time and the RTP timestamp of the same moment."""
         self._report = (ntp / (1 << 32), rtp)
 
+    def forget(self) -> None:
+        self._report = None
+
     def captured(self, timestamp: int | None) -> float | None:
         if self._report is None or timestamp is None:
             return None
@@ -751,6 +754,14 @@ class LipSync:
         self._delay: float | None = None  # capture to when a picture is to be shown
         self._holding = False
         self._ready = 0.0  # when the last picture was
+
+    def restart(self) -> None:
+        """After a time in the background. The phone may have stopped its stamps meanwhile, so what its last
+        reports say of them is not true any more; until the next ones no picture waits."""
+        self.video.forget()
+        self.audio.forget()
+        self._picture = self._shown = self._sound = self._delay = None
+        self._holding = False
 
     def picture_ready(self, timestamp: int | None, at: float) -> float:
         """When to show this picture, which was ready ``at``."""

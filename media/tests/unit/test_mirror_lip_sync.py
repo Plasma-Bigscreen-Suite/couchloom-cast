@@ -198,3 +198,24 @@ async def test_a_queue_never_grows_beyond_its_length():
         queue.put(n, n / 100, 10.0)
     assert len(queue) == PictureQueue.LONGEST and await slot.get() == 0 and slot.dropped == 0
     assert math.isclose(queue.waited, 0.1 * PictureQueue.LONGEST / 100)
+
+
+def test_reports_from_before_a_pause_hold_no_picture_after_it():
+    """The phone's sound stamps stood still while it waited: with its old report the sound seems late."""
+    sync, second = LipSync(), 1 << 32
+    sync.video.report(100 * second, 0)
+    sync.audio.report(100 * second, 0)
+    sync.picture_ready(0, 10.0)
+    sync.picture_shown(0, 10.0)
+    sync.sound_heard(0, 10.3)
+    assert sync.lag == pytest.approx(0.3)
+    sync.restart()
+    # 60 s later: the picture's stamps went on, the sound's did not
+    assert sync.lag is None and sync.picture_ready(60 * 90000, 70.0) == 70.0
+    sync.sound_heard(4800, 70.1)
+    assert sync.lag is None and sync.picture_ready(60 * 90000 + 3000, 70.033) == 70.033
+    sync.video.report(161 * second, 61 * 90000)
+    sync.audio.report(161 * second, 48000)
+    sync.picture_ready(61 * 90000, 71.0)
+    sync.sound_heard(48000, 71.05)
+    assert sync.lag == pytest.approx(0.05)

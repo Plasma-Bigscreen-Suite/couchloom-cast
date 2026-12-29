@@ -323,6 +323,7 @@ async def on_the_screen(window: MpvWindow, log, shot) -> tuple[float, float, flo
 
     shot.unlink(missing_ok=True)  # never an earlier one
     # Over the window's own connection: mpv opens no other beside it.
+    asyncio.get_running_loop().remove_reader(window._control)
     ask = {"command": ["screenshot-to-file", str(shot), "video"], "request_id": 7}
     window._control.send(json.dumps(ask).encode() + b"\n")
     said = b""
@@ -330,6 +331,7 @@ async def on_the_screen(window: MpvWindow, log, shot) -> tuple[float, float, flo
         await asyncio.sleep(0.05)
         with contextlib.suppress(BlockingIOError):
             said += window._control.recv(65536)
+    window._listen()
     left, top, across, down = places(log)[-1]
     with av.open(str(shot)) as png:
         shown = next(png.decode(video=0)).reformat(format="gray")
