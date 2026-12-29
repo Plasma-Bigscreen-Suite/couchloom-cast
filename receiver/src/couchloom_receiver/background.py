@@ -65,7 +65,8 @@ class Background:
             return
         self._front = front
         if front:
-            if self.rx.mirror is not None and self.rx.mirror.get("background"):
+            mirror, now = self.rx.mirror, self.rx.now
+            if mirror is not None and mirror.get("background") and now is not None and now.get("background"):
                 return  # the mirror comes back with the TV app, over what plays
             self._seen(FILM)
             self._seen(PHOTOS)
@@ -94,6 +95,10 @@ class Background:
             self._seen(FILM)
         if over or self._front:
             self._seen(PHOTOS)
+
+    def under_mirror(self) -> bool:
+        """What plays now waits because a phone's screen is shown over it."""
+        return self._mirrored and self.rx.now is not None and bool(self.rx.now.get("background"))
 
     def _seen(self, player_id: str) -> None:
         if (watch := self._watches.pop(player_id, None)) is not None:

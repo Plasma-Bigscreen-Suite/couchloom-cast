@@ -5,9 +5,11 @@ from __future__ import annotations
 import asyncio
 import json
 import uuid
+from dataclasses import replace
 
 import pytest
 from couchloom_protocol import schemas
+from couchloom_protocol.ports import MirrorState
 
 from couchloom_receiver.ui import UiServer
 from couchloom_receiver.util import ApiError
@@ -139,6 +141,7 @@ async def test_a_mirror_that_ends_while_it_changes(rx, coordinator, tv):
 async def test_another_mirror_takes_the_place_of_one_nobody_sees(rx, coordinator, tv):
     _, first = await mirroring(rx)
     maya, _ = await pair(rx, "Maya")
+    trust(rx, maya, interrupt="play_now")
     with pytest.raises(ApiError) as busy:
         await rx.mirror_start(maya, {"command_id": uuid.uuid4().hex})
     assert busy.value.code == "conflict"
@@ -176,6 +179,7 @@ async def leaves(rx, tv, *, after: float = 60) -> None:
 
 async def test_a_mirror_that_replaces_a_waiting_one_gets_a_tv_app(rx, phone, launched, tmp_path):
     """The app that was started for the first mirror quits with it, just when the second one starts."""
+    trust(rx, phone, interrupt="play_now")
     _, first = await mirroring(rx, by=phone)
     assert launched == ["mirror"]
     app = Tv(rx, tmp_path)
@@ -260,6 +264,121 @@ async def test_the_tv_app_has_the_players_window_opened_anew(rx, coordinator, tv
     assert (await tv("mirror.raise", mirror_id=mirror_id))["error"]["code"] == "conflict"
     assert len(mirror.raised) == 3
     rx.mirror["kind"] = "webrtc"
+
+
+async def test_what_the_tv_app_needs_to_know_of_the_players_window(rx, coordinator, tv):
+    """It reaches the TV app and not the phones, which would hear of it for nothing."""
+    alex, mirror_id = await mirroring(rx)
+    mirror = fakes_of(rx).mirror
+    state = MirrorState(mirror_id, "live", 1080, 2400, focused=True, chosen=1)
+    mirror.state = lambda _id: state
+    for listener in mirror.listeners:
+        listener(state)
+    await settle(rx)
+    seen = rx.snapshot(rx.owner())["mirror"]
+    assert seen["focused"] is True and seen["chosen"] == 1 and seen["resuming"] is False
+    schemas.validate("snapshot", rx.snapshot(rx.owner()))
+    assert not {"focused", "chosen", "resuming"} & set(rx.snapshot(alex)["mirror"])
+
+
+async def test_a_mirror_that_is_back_waits_for_its_picture(rx, coordinator, tv):
+    _, mirror_id = await mirroring(rx)
+    mirror = fakes_of(rx).mirror
+    assert (await tv("mirror.show", mirror_id=mirror_id, shown=False))["ok"]
+    await settle(rx)
+    assert rx.mirror["resuming"] is False
+    app, _ = rx.subscribe(rx.owner(), "ui")
+    waits = MirrorState(mirror_id, "live", 1080, 2400, resuming=True)
+    mirror.state = lambda _id: waits
+    assert (await tv("mirror.show", mirror_id=mirror_id, shown=True))["ok"]
+    assert [told["resuming"] for told in events(app, "mirror")] == [True]  # from the first moment on
+    for listener in mirror.listeners:
+        listener(replace(waits, resuming=False))
+    await settle(rx)
+    assert events(app, "mirror")[-1]["resuming"] is False
+    # with a receiver of mirrors that cannot say it, nobody waits for ever
+    del mirror.state
+    for shown in (False, True):
+        assert (await tv("mirror.show", mirror_id=mirror_id, shown=shown))["ok"]
+    assert [told["resuming"] for told in events(app, "mirror")] == [False, True, False]
+
+
+# -- who has to ask before a mirror gives way ---------------------------------------------------------
+
+
+async def question(rx) -> dict:
+    await until(lambda: rx.requests)
+    [request] = rx.requests.values()
+    return request
+
+
+@pytest.mark.parametrize("waits", [False, True])
+async def test_a_phone_that_has_to_ask_asks_before_it_takes_the_tv_from_a_mirror(rx, coordinator, tv, waits):
+    """Shown or waiting, the mirror goes on untouched until somebody at the TV allows the cast."""
+    _, mirror_id = await mirroring(rx)
+    mirror = fakes_of(rx).mirror
+    if waits:
+        assert (await tv("mirror.show", mirror_id=mirror_id, shown=False))["ok"]
+    before = list(mirror.turns)
+    maya, _ = await pair(rx, "Maya")
+    sent = await cast(rx, maya, FILM)
+    await settle(rx)
+    assert sent["status"] == "awaiting_approval" and (await question(rx))["will_pause"] == "a phone’s screen"
+    assert rx.now is None and mirror.turns == before and rx.mirror["background"] is waits
+    rx.decide_request(rx.owner(), sent["request_id"], "decline")
+    await settle(rx)
+    assert rx.now is None and mirror.turns == before and rx.mirror["background"] is waits
+    sent = await cast(rx, maya, FILM)
+    rx.decide_request(rx.owner(), sent["request_id"], "play_now")
+    await settle(rx)
+    assert rx.now["player"]["id"] == "direct" and rx.mirror["background"] is True
+
+
+async def test_a_trusted_phone_takes_the_tv_from_a_mirror_at_once(rx, coordinator, tv):
+    await mirroring(rx)
+    maya, _ = await pair(rx, "Maya")
+    trust(rx, maya, interrupt="play_now")
+    await cast(rx, maya, FILM)
+    await settle(rx)
+    assert not rx.requests and rx.now["player"]["id"] == "direct" and rx.mirror["background"] is True
+
+
+async def test_the_queue_is_no_way_around_the_question(rx, coordinator, tv):
+    """Nor is a question that nobody answered: that puts the cast in the queue."""
+    alex, mirror_id = await mirroring(rx)
+    rx.film_poll = 0.01
+    maya, _ = await pair(rx, "Maya")
+    await cast(rx, maya, FILM, action="queue")
+    await until(lambda: rx.paused_reason)
+    await asyncio.sleep(0.05)
+    assert rx.paused_reason == "tv_in_use" and rx.now is None and rx.mirror["background"] is False
+    await rx.mirror_stop(alex)
+    await until(lambda: rx.now)
+    assert rx.paused_reason is None
+    # the queue goes on after a cast that the mirror gave way to, but not over one that is shown
+    _, mirror_id = await mirroring(rx, by=trust(rx, alex, interrupt="play_now"))
+    assert await rx._in_use(after_cast=True)
+    assert (await tv("mirror.show", mirror_id=mirror_id, shown=False))["ok"]
+    assert not await rx._in_use(after_cast=True) and await rx._in_use(after_cast=False)
+
+
+@pytest.mark.parametrize("audio", [True, False])
+async def test_a_second_mirror_asks_before_it_takes_the_place_of_a_waiting_one(rx, coordinator, tv, audio):
+    _, first = await mirroring(rx)
+    assert (await tv("mirror.show", mirror_id=first, shown=False))["ok"]
+    maya, _ = await pair(rx, "Maya")
+    for answer in ("decline", "play_now"):
+        body = {"command_id": uuid.uuid4().hex, "audio": audio}
+        starting = asyncio.create_task(rx.mirror_start(maya, body))
+        request = await question(rx)
+        assert request["will_pause"] == "a phone’s screen" and rx.mirror["mirror_id"] == first
+        rx.decide_request(rx.owner(), request["request_id"], answer)
+        if answer == "decline":
+            with pytest.raises(ApiError) as refused:
+                await starting
+            assert refused.value.code == "forbidden" and rx.mirror["mirror_id"] == first
+    second = await starting
+    assert rx.mirror["mirror_id"] == second["mirror_id"] and fakes_of(rx).mirror.stopped == [first]
 
 
 # -- a mirror and what plays ------------------------------------------------------------------------
@@ -351,6 +470,70 @@ async def test_music_and_a_mirror_that_shows_nothing_yet_change_nothing(rx, coor
     assert (await tv("mirror.show", mirror_id=mirror_id, shown=False))["ok"]
     await rx._over_mirror({"media": {"type": "stream"}})
     assert fakes_of(rx).mirror.turns == [(mirror_id, True)]
+
+
+async def test_play_under_a_mirror_is_refused(rx, coordinator, tv):
+    """It would not play: the mirror is over it. It goes on by itself after the mirror."""
+    alex, direct = await film(rx)
+    _, mirror_id = await mirroring(rx)
+    await until(lambda: rx.now.get("background"))
+    rx.now["capabilities"] = ["play", "pause"]
+    play = {"command_id": "play-0001", "item_id": rx.now["item_id"], "action": "play"}
+    with pytest.raises(ApiError) as refused:
+        await rx.control(alex, play)
+    assert refused.value.code == "conflict" and "screen is shown" in str(refused.value)
+    assert [c for c in direct.controls if c[0] == "play"] == []
+    rx.photos = {"sender_key": alex.key, "items": [], "index": 0}
+    with pytest.raises(ApiError) as refused:
+        await rx.photos_control(alex, {"action": "play"})
+    assert refused.value.code == "conflict"
+    rx.photos = None
+    assert (await tv("mirror.show", mirror_id=mirror_id, shown=False))["ok"]
+    assert (await rx.control(alex, play))["ok"]  # on the home screen it brings the film to the front
+
+
+async def photos(rx, sender) -> None:
+    asked = {"kind": "immich", "album_id": "al-italian-summer", "asset_ids": [], "start_index": 0}
+    trust(rx, sender, interrupt="play_now", private_albums=True)
+    preview = await rx.resolve(sender, {"input": asked})
+    body = {"tv_id": rx.identity.tv_id, "preview_id": preview["preview_id"], "action": "play_now"}
+    await rx.submit(sender, {"command_id": uuid.uuid4().hex, "candidate": 0} | body)
+    await settle(rx)
+    assert rx.now["player"]["id"] == "immich_viewer"
+
+
+async def test_photos_open_the_tv_app_which_shows_them(rx, phone, launched, tmp_path):
+    await photos(rx, phone)
+    assert launched == ["photos"]
+    rx._last_launch -= 15  # it did not come
+    rx.sweep()
+    await settle(rx)
+    assert launched == ["photos"]  # nothing asked for one meanwhile
+    rx._launch_due = "photos"
+    rx.sweep()
+    await settle(rx)
+    assert launched == ["photos"] * 2
+    app = Tv(rx, tmp_path)
+    assert (await app("hello", client="tv"))["ok"]
+    await leaves(rx, app)
+    assert launched == ["photos"] * 2  # the person closed it
+    app = Tv(rx, tmp_path)
+    assert (await app("hello", client="tv"))["ok"]
+    await photos(rx, phone)
+    assert launched == ["photos"] * 2  # one is there
+
+
+async def test_photos_cast_over_a_mirror_are_what_the_tv_shows(rx, coordinator, tv):
+    alex, _ = await mirroring(rx)
+    await tv.window(False, True)
+    await photos(rx, alex)
+    assert rx.mirror["background"] is True
+    shows = rx.registry.players["immich_viewer"]
+    await tv.window(True, True)
+    await tv.window(False, True)
+    await tv.window(True, True)  # windows change places
+    await asyncio.sleep(0.05)
+    assert turns(shows) == [] and not rx.background._watches
 
 
 # -- what plays in our own windows --------------------------------------------------------------------------

@@ -118,6 +118,9 @@ def view_mirror(mirror: dict[str, Any] | None, viewer: Principal) -> dict[str, A
         return None
     own = mirror.get("sender_key") == viewer.key
     out = {k: v for k, v in mirror.items() if k not in ("sender_key", "command_id", "sounds")}
+    if not viewer.is_owner:  # about the TV's own windows
+        for key in ("resuming", "focused", "chosen"):
+            out.pop(key, None)
     out["sender"] = view_sender(mirror["sender"], viewer, own)
     if viewer.publisher:
         out["mirror_id"] = "mirror"

@@ -58,7 +58,7 @@ from couchloom_protocol.ports import (
 from . import __version__
 from .airplay import AirPlay
 from .art import ArtRegistry
-from .background import Background
+from .background import PHOTOS, Background
 from .browser_access import BrowserAccess
 from .config import Paths, ReceiverConfig, Settings
 from .db import Store
@@ -173,7 +173,8 @@ def _problem_dict(problem: Problem | None) -> dict[str, Any] | None:
     return {"code": problem.code, "message": problem.message, "alternatives": list(problem.alternatives)}
 
 
-_MIRROR_KEYS = ("state", "width", "height", "audio", "stalled", "window")  # what a mirror receiver reports
+# what a mirror receiver reports
+_MIRROR_KEYS = ("state", "width", "height", "audio", "stalled", "window", "resuming", "focused", "chosen")
 
 
 class Receiver:
@@ -281,6 +282,7 @@ class Receiver:
         self._last_launch = -1e9  # until the TV app that was started says that it is there
         self._launch_due: str | None = None  # it was too early to start it again; for this surface
         self._tv_since = -1e9  # when a TV app connected last
+        self._photos_due: str | None = None  # photos that no TV app has been there for yet
         self._no_launch: set[tuple[str, str]] = set()  # surfaces that start no TV app
 
     # ================================================================================================
@@ -755,12 +757,16 @@ class Receiver:
     def _launch_again(self) -> None:
         """The TV app is needed and is not there: it left, or the one that was started never came."""
         wanted = [s["kind"] for s in self.surfaces if (s["kind"], s["id"]) not in self._no_launch]
+        wanted.sort(key=SURFACE_ORDER.index)
+        if self.now is not None and self.now["item_id"] == self._photos_due:
+            wanted.append("photos")
         self._launch_due = None
         if wanted and not self._leaving and not any(s.tv_app for s in self.subscribers):
-            self._spawn(self._launch(min(wanted, key=SURFACE_ORDER.index)))
+            self._spawn(self._launch(wanted[0]))
 
     def tv_app_here(self, sub: Subscriber) -> None:
         sub.tv_app = True
+        self._photos_due = None
         self._tv_since, self._last_launch = self.clock.monotonic(), -1e9
 
     def _tv_app_left(self) -> None:
@@ -1729,7 +1735,7 @@ class Receiver:
                 if "queue" in allowed
                 else "This TV does not accept casts from you",
             )
-        idle = self._idle() and not elsewhere
+        idle = self._idle() and self.mirror is None and not elsewhere
         if effective == "ask" and (p.is_owner or (p.role in ("device", "integration") and idle)):
             effective = "play_now"  # nothing to interrupt, or the TV itself
         index = body.get("candidate")
@@ -1867,6 +1873,9 @@ class Receiver:
         }
 
     def _will_pause(self, elsewhere: str | None) -> str | None:
+        mirror, idle = self.mirror, self._idle()
+        if mirror is not None and mirror["kind"] == "webrtc" and (idle or not mirror.get("background")):
+            return "a phone’s screen"  # not whose: the phone that asks reads this too
         if self.now is not None and self.now["status"] in ACTIVE_STATUSES:
             return "something private" if self.now.get("private") else self.now["media"].get("title")
         return elsewhere
@@ -2339,6 +2348,9 @@ class Receiver:
             self._spawn(self._confirm_open(item), loop=True)
         if item["media"]["type"] in PHOTO_TYPES:
             self._spawn(self._start_photos(item))
+            if item["player"]["id"] == PHOTOS and not any(s.tv_app for s in self.subscribers):
+                self._photos_due = item["item_id"]  # only the TV app shows them
+                self._spawn(self._launch("photos"))
         elif self.photos is not None:
             self._end_photos()
 
@@ -2574,6 +2586,13 @@ class Receiver:
         self._film_wait = None
         self._kick()
 
+    async def _in_use(self, after_cast: bool) -> bool:
+        """Whether something is on that nobody allowed a queued item to take the place of. A mirror that
+        waits behind the cast before it has given way already."""
+        if self.mirror is not None and not (after_cast and self.mirror.get("background")):
+            return True
+        return not after_cast and bool(await self.sound.playing())
+
     async def _advance(self, after_cast: bool) -> None:
         """``after_cast``: the queue goes on after a cast, so what the TV's apps report as playing
         now is that cast, or what its app went on with, and nobody is asked about it."""
@@ -2592,7 +2611,7 @@ class Receiver:
                     self.queue.remove(item)
                     self.emit_queue()
                     continue
-                if item.get("asks") and not after_cast and await self.sound.playing():
+                if item.get("asks") and await self._in_use(after_cast):
                     # Its sender may not interrupt without asking, and "Add to queue" asks nobody.
                     if self.paused_reason != "tv_in_use":
                         self.paused_reason = "tv_in_use"
@@ -2760,6 +2779,8 @@ class Receiver:
                 raise ApiError("invalid_request", "Seeking needs a number of seconds")
             if action == "seek" and value < 0:
                 raise ApiError("invalid_request", "Seeking needs a positive number of seconds")
+            if action == "play":
+                self._not_under_a_mirror()
         player = self._player(current)
         if player is None:
             raise ApiError("unavailable", "The player is gone")
@@ -2774,6 +2795,10 @@ class Receiver:
         if result.ok and action == "stop" and self.now is current:
             self._finish_current("ended", STOPPED, paused_reason="stopped")
         return self._control_done(body, fingerprint, result)
+
+    def _not_under_a_mirror(self) -> None:
+        if self.background.under_mirror():
+            raise ApiError("conflict", "A phone’s screen is shown on the TV. This goes on when that stops.")
 
     def _control_done(self, body: dict[str, Any], fingerprint: str, result: Any) -> dict[str, Any]:
         if not result.ok:
@@ -3068,6 +3093,8 @@ class Receiver:
         if not (p.is_owner or photos["sender_key"] == p.key or p.perm("private_albums")):
             raise ApiError("forbidden", "This phone may not control these photos")
         action = body["action"]
+        if action == "play":
+            self._not_under_a_mirror()
         if photos.get("delegated"):
             return await self._photos_control_adapter(photos, body)
         count = len(photos["items"])
@@ -3262,7 +3289,8 @@ class Receiver:
             raise ApiError("unavailable", "Screen mirroring is not available on this TV")
         wanted = body.get("audio", False)
         capable = bool((self._capabilities()["mirror"] or {}).get("audio"))
-        if (self.mirror is None or self.mirror.get("background")) and wanted and capable:
+        waiting = self.mirror is not None and self.mirror.get("background")
+        if waiting or (self.mirror is None and wanted and capable):
             await self._ask_to_mirror(p, body["command_id"])
         if self.mirror is not None and self.mirror.get("background"):
             LOG.info("Mirroring %s: another one takes its place", self.mirror["mirror_id"])
@@ -3336,12 +3364,13 @@ class Receiver:
         return out
 
     async def _ask_to_mirror(self, p: Principal, command_id: str) -> None:
-        """A phone that has to ask before it interrupts asks before it takes the sound as well. It
-        waits for the answer to its ``POST /mirror``; the reason of a refusal is in the error."""
+        """A phone that has to ask before it interrupts asks before it takes the sound as well, or the
+        place of a mirror that waits. It waits for the answer to its ``POST /mirror``; the reason of a
+        refusal is in the error."""
         if p.perm("interrupt") == "play_now":
             return
         elsewhere = await self.sound.playing() if self._idle() else ()
-        if self._idle() and not elsewhere:
+        if self._idle() and self.mirror is None and not elsewhere:
             return
         if any("answer" in r and r["sender_key"] == p.key for r in self.requests.values()):
             raise ApiError("conflict", "The TV is already asking about this phone")
@@ -3422,6 +3451,7 @@ class Receiver:
             if mirror["background"] == (not shown):
                 return {"ok": True}
             mirror["background"] = not shown
+            mirror["resuming"] = shown  # until the phone's picture comes
             LOG.info("Mirroring %s: %s", mirror_id, "in front again" if shown else "in the background")
             self._emit("mirror", lambda v: view_mirror(self.mirror, v) if v.role != "guest" else None)
             self.background.mirror_changed()
@@ -3445,6 +3475,11 @@ class Receiver:
                 raise ApiError("unavailable", "The mirroring session ended")
             if not shown:
                 self.sound.release("mirror")
+            report = getattr(self.registry.mirror_receiver, "state", None)
+            resuming = callable(report) and getattr(report(mirror_id), "resuming", False)
+            if shown and not resuming and mirror["resuming"]:  # it has come, or nobody would say so
+                mirror["resuming"] = False
+                self._emit("mirror", lambda v: view_mirror(self.mirror, v) if v.role != "guest" else None)
         return {"ok": True}
 
     async def mirror_raise(self, p: Principal, mirror_id: str, covered: Any = None) -> dict[str, Any]:
@@ -3510,6 +3545,10 @@ class Receiver:
             message["audio"] = audio
         message["stalled"] = bool(getattr(state, "stalled", False))
         message["window"] = int(getattr(state, "window", 0))
+        message["resuming"] = bool(getattr(state, "resuming", False))
+        message["chosen"] = int(getattr(state, "chosen", 0))
+        if (focused := getattr(state, "focused", None)) is not None:
+            message["focused"] = bool(focused)
         self._spawn(self._mirror_state(str(getattr(state, "mirror_id", "")), message))
 
     def _mirrors(self, sub: Subscriber) -> bool:
