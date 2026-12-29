@@ -7,9 +7,12 @@ import QtQuick.Window
 // and `left` tells that the person went home. While the session is in the background it stays in the
 // task list as "Screen mirroring": opened there it says `returned`, and closed there `closed`.
 //
-// The player's window under it goes with Home as well, and only the player can open it again. So `opened`
-// tells that this window is on the screen for the first time (Home before that is not noticed), and
-// `blinked` that it went and was back before anybody was told that the person went home.
+// The player's window under it goes with Home as well, and only the player can open it again. This
+// window coming back does not bring that one along, and a program is not told that it was minimized at
+// all when it is back before the animation of that has ended. But a window that is chosen gets the
+// keyboard, and this one, which never keeps it, gets it at no other time. So `chosen` tells that it was
+// opened from the task list while the session is shown; and `opened` that it is on the screen for the
+// first time, as Home before that is not noticed.
 Window {
     id: task
     objectName: "mirrorTask"
@@ -21,7 +24,32 @@ Window {
     signal returned()
     signal closed()
     signal opened()
-    signal blinked()
+    signal chosen()
+
+    property bool fresh: false      // just opened: the keyboard it gets now says nothing
+    readonly property bool focused: windowWatch.focusWindow === task
+    onFocusedChanged: {
+        if (!focused)
+            return
+        if (fresh)
+            fresh = false
+        else if (running && front && !away)
+            chosen()
+    }
+    function open(): void {
+        fresh = true
+        settling.restart()
+        visibility = Window.FullScreen
+    }
+    // In front, though it is minimized: a window can't raise itself, but a new one opens there.
+    function reopen(): void {
+        if (!running)
+            return
+        away = false
+        visibility = Window.Hidden
+        open()
+    }
+    Timer { id: settling; interval: 1000; onTriggered: task.fresh = false }
 
     title: i18n("Screen mirroring")
     color: "transparent"
@@ -29,13 +57,19 @@ Window {
     visibility: Window.Hidden
     onRunningChanged: {
         away = seen = false
-        visibility = running ? Window.FullScreen : Window.Hidden
+        if (running)
+            open()
+        else
+            visibility = Window.Hidden
     }
     onFrontChanged: {
-        if (front && running && away) {     // brought back another way: a minimized window can't raise itself
-            away = false
-            visibility = Window.Hidden
-            visibility = Window.FullScreen
+        if (!running)
+            return
+        if (front && away) {                // brought back another way
+            reopen()
+        } else if (!front && !away) {       // a cast took its place: it stays in the task list, out of the way
+            away = true
+            visibility = Window.Minimized
         }
     }
     onClosing: close => {
@@ -49,15 +83,12 @@ Window {
             if (window !== task)
                 return
             if (exposed) {
-                const blink = gone.running
                 gone.stop()
                 const first = task.running && !task.seen
                 task.seen = task.running
                 if (task.away) {
                     task.away = false
                     task.returned()
-                } else if (blink) {
-                    task.blinked()
                 } else if (first) {
                     task.opened()
                 }

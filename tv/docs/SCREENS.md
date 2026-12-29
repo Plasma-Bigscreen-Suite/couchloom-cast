@@ -138,6 +138,9 @@ do not pass by unseen (CONTRACT section 16).
 An app that the receiver started for a mirror or a question (`--surface`) stays for 3 seconds after it is
 over: the next mirror may take its place. The receiver starts another app when this one leaves too early.
 
+Photos are shown by the app's own window and nothing else. So that window opens, in front of everything, when
+photos are cast; `--surface photos` starts the app for them.
+
 ## Mirroring and the remote
 
 A mirrored phone is a session, not a question, so T12 holds the screen and every key from its
@@ -155,6 +158,9 @@ A mirrored phone is a session, not a question, so T12 holds the screen and every
   details or the question is open. They name the phone, say whether its sound plays here
   (`mirror.audio`) and offer Hide controls, Connection details and Stop mirroring. Hiding them moves
   no focus out of the surface.
+- **Back from the background** (`mirror.resuming`) the pane is black with "Waiting for the screen of …" until
+  the phone's picture comes, which takes a few seconds with a phone that had stopped capturing. The controls
+  come up after it.
 - **A phone that vanishes** leaves its last picture until the receiver gives the connection up. The
   keys above work all that time. When the receiver says so (`mirror.stalled`: nothing for 3 seconds;
   it ends the session after 10), the controls come up with "The phone has stopped sending its
@@ -168,27 +174,34 @@ A mirrored phone is a session, not a question, so T12 holds the screen and every
 - **Keyboard.** KWin activates every window that opens, also under an exclusive overlay, so the
   player's window would get the D-pad. It gives the keyboard to no window that asks for it, but to a
   layer-shell surface that begins to want it. So the overlay stops wanting it for a twentieth of a second
-  (`takeKeys`). `MirrorGuard` takes the keyboard back within a fifth of a
-  second, for 5 seconds after the session starts or its state or picture size changes, and whenever
-  another window of this app has it. A changed count of the player's windows (`mirror.window`) is
-  such a moment too. A receiver that doesn't send the count is asked (`mirror.stats`) when the
-  keyboard goes at any other moment, and only a replaced window makes it take the keyboard back. A
-  Glance panel, the home overlay or the power menu that the person opens later keeps it until it
-  closes.
+  (`takeKeys`). `MirrorGuard` takes the keyboard back within a fifth of a second whenever the player's window
+  (`mirror.focused`) or another window of this app has it, and from nothing else: a Glance panel, the home
+  overlay or the power menu that the person opens keeps it until it closes, also when the phone is turned.
+  Known: a panel that is open in the very moment when the mirror's windows open (a start or a return) loses
+  it to them and stays on the screen without it. Without `mirror.focused` (AirPlay, an older receiver) the
+  keyboard is taken back from everything for 5 seconds after the session starts or its state, picture size
+  or count of windows (`mirror.window`) changes; without the count the receiver is asked (`mirror.stats`).
 - **Home** minimizes every application window, which an overlay is not. `MirrorTask`, a clear
   application window, goes with the others and so tells the app. When the phone can tell its person
   (`mirror.background` is there) and its picture has come, the app sends `mirror.show` with
   `shown: false` and lets go: the overlay, the curtain and the player's window are gone, and the
   mirror comes back when "Screen mirroring" is opened in the task list or Couchloom Cast is opened.
+  `MirrorTask` stays in the list, minimized, also when a cast took the mirror's place. Couchloom Cast's window
+  does not bring the mirror back while it shows photos; "Screen mirroring" does.
   Otherwise it sends `mirror.stop` with `restore_focus: false`, and the session ends. Closing "Screen
   mirroring" in the task list always ends it. The app of an earlier start stays only for its task
   entry: the one that was opened shows the mirror.
 - **The player's window** goes with Home too, and only the player can open it again: a program cannot
-  raise a window that is minimized. When Home and the way back are so close together that `MirrorTask`
-  has not said it left (a quarter of a second), or Home came before `MirrorTask` was there (the app takes
-  a second or two to start), the picture would stay away and the sound go on. Then the app sends
-  `mirror.raise`, and the player opens a new window. AirPlay's window belongs to UxPlay, so there the
-  first ends the session, and the second is not noticed: Home once more helps.
+  raise a window that is minimized, and KWin tells no window that it was until the animation of that is
+  over. So the picture would stay away and the sound go on after Home and a quick way back, after choosing
+  "Screen mirroring" while it is shown (the home overlay minimizes everything first), and after Home before
+  `MirrorTask` was there (the app takes a second or two to start). What does not depend on the moment is the
+  keyboard: `MirrorTask` gets it when it is chosen and at no other time. Then the app sends `mirror.raise`,
+  and the player opens a new window; when `MirrorTask` opens, the player looks whether its window went
+  earlier. AirPlay's window belongs to UxPlay, so there the first two end the session, and the third is not
+  noticed: Home once more helps.
+- **"Couchloom Cast screen mirroring"** in the task list is the player's own window: Wayland has no way for a
+  program like mpv to keep it out. Choosing it does what "Screen mirroring" does (`mirror.chosen`).
 - **Home twice.** The home screen (Plasma Bigscreen 6.8.4) toggles each window of its task model, but the
   model leaves out what is minimized. So a second Home finds nothing, and what waits stays away. A
   mirror that something does bring back into view is shown and heard again. A film would be in view and

@@ -382,9 +382,12 @@ def test_a_mirror_waits_while_couchloom_is_not_in_front(qapp, castd, tmp_path, m
     content = surface.findChild(QObject, "surfaceContent")
     failed = []
     model.commandFinished.connect(lambda _id, command, ok, _r, error: ok or failed.append((command, error)))
+    said = []
+    model.snapshotChanged.connect(lambda: said.append((model.snapshot.get("mirror") or {}).get("resuming")))
     model.start()
     assert pump(10, surface.isVisible)
     for _ in range(2):  # and once more: the second time is no different
+        said.clear()
         QMetaObject.invokeMethod(content, "leaveMirror")
         assert not surface.isVisible()
         assert pump(5, lambda: model.snapshot["mirror"]["background"] and model.surface is None), failed
@@ -394,6 +397,23 @@ def test_a_mirror_waits_while_couchloom_is_not_in_front(qapp, castd, tmp_path, m
         assert pump(5, surface.isVisible), failed
         assert model.snapshot["mirror"]["background"] is False
         assert model.surface == {"kind": "mirror", "id": "m-alex"}
+        # first it waits for the phone's picture, and then nothing covers that
+        assert pump(5, lambda: True in said and said[-1] is False), said
+        assert not surface.findChild(QObject, "mirrorCover").property("visible")
+    # Photos over the mirror: the app's window opens for them, and does not bring the mirror back
+    window = engine.rootObjects()[0].property("window")
+    assert not window.isVisible()
+    asked = {"kind": "immich", "album_id": "al-italian-summer", "asset_ids": [], "start_index": 0}
+    preview = call(receiver.socket, "resolve", input=asked)["preview_id"]
+    tv_id = model.snapshot["tv"]["id"]
+    cast = {"command_id": "photos-0001", "tv_id": tv_id, "preview_id": preview, "candidate": 0}
+    call(receiver.socket, "commands.submit", action="play_now", **cast)
+    assert pump(10, window.isVisible), failed
+    assert pump(5, lambda: model.snapshot["mirror"]["background"] and not surface.isVisible())
+    window.requestActivate()
+    pump(1)
+    assert model.snapshot["mirror"]["background"] and content.property("resting")
+    window.hide()
     assert failed == [] and left == []
     QMetaObject.invokeMethod(content, "stopMirror", Q_ARG("bool", True))  # it lets go of the keys
     assert not surface.isVisible()

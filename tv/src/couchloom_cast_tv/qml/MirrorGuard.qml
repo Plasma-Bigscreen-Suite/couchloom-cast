@@ -2,14 +2,15 @@ import QtQuick
 
 // Keeps the remote's keys on the mirroring surface. KWin gives the keyboard to any window that
 // opens, also to the mirror player's own window under the surface, although the surface holds it
-// exclusively. So for a while after the player may have opened a window (the session starts, its
-// state, the picture's size or the count of its windows changes, or an iPhone goes from its screen
-// to a video), and whenever one of this app's own windows has the keys, the surface asks for them
-// back. An older receiver doesn't count the windows in the snapshot (`mirror.window`), nor does any
-// for AirPlay: when the keys go at another moment it is asked whether the player's window was
-// replaced (`restarts` in `mirror.stats`). Anything else that
-// takes them, such as Glance, the home overlay or the power menu, was opened by the person and is
-// left alone.
+// exclusively. The receiver says when the player's window has it (`mirror.focused`): then, and when one
+// of this app's own windows has it, the surface asks for it back. Anything else that takes it, such
+// as Glance, the home overlay or the power menu, was opened by the person and is left alone.
+//
+// An older receiver doesn't say it, nor does any for AirPlay. Then the surface asks for it back from
+// everything for a while after the player may have opened a window (the session starts, its state, the
+// picture's size or the count of its windows changes, or an iPhone goes from its screen to a video).
+// Without that count (`mirror.window`) it is asked, when the keys go at another moment, whether the
+// player's window was replaced (`restarts` in `mirror.stats`).
 Item {
     id: guard
     objectName: "mirrorGuard"
@@ -21,8 +22,10 @@ Item {
     property int restarts: 0            // the player's windows that were replaced so far
 
     readonly property bool ownActive: ownWindows.some(w => !!w && w === windowWatch.focusWindow)
+    readonly property bool told: session !== "" && typeof content.mirror.focused === "boolean"
+    readonly property bool playerActive: told && content.mirror.focused
     readonly property bool lost: !!content && content.mirroring && content.shown && window !== windowWatch.focusWindow
-                                 && (ownActive || settle.running)
+                                 && (ownActive || (told ? playerActive : settle.running))
 
     readonly property string session: !content || !content.mirroring ? ""
         : [content.mirrorId, content.mirror.state, content.mirror.width, content.mirror.height,
@@ -41,7 +44,7 @@ Item {
     }
 
     readonly property bool elsewhere: session !== "" && window !== windowWatch.focusWindow && !ownActive
-    onElsewhereChanged: if (elsewhere && !counted && !settle.running) cast.requestMirrorStats(content.mirrorId)
+    onElsewhereChanged: if (elsewhere && !told && !counted && !settle.running) cast.requestMirrorStats(content.mirrorId)
     Connections {
         target: cast
         function onMirrorStatsChanged() {
@@ -58,7 +61,7 @@ Item {
         // Not at once: in the same moment KWin still activates the new window after us.
         interval: 150
         repeat: true
-        running: guard.lost && (guard.ownActive || guard.tries < 4)
+        running: guard.lost && (guard.ownActive || guard.playerActive || guard.tries < 4)
         onTriggered: {
             guard.tries += 1
             if (typeof guard.window.takeKeys === "function")

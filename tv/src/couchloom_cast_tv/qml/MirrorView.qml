@@ -13,7 +13,7 @@ import org.kde.bigscreen.ui as BigscreenUI
 //   Back    closes the connection details, else asks whether to stop.
 //
 // The controls go away by themselves after `hideAfter`. Until the first picture (and again if the
-// player has to start over) the pane is black, so what is behind never shows.
+// player has to start over, and after the background) the pane is black, so what is behind never shows.
 //
 // An AirPlay session (mirror.kind "airplay") is drawn by UxPlay, which says nothing about the size
 // of the picture and measures nothing: its picture counts as shown, and there are no details.
@@ -29,6 +29,9 @@ FocusScope {
     readonly property bool video: mirror.content === "video"    // AirPlay: one video, not the screen
     readonly property string stopText: video ? i18n("Stop video") : i18n("Stop mirroring")
     readonly property bool live: mirror.state === "live" && (airplay || mirror.width > 0)   // the player has its window
+                                 && !resuming
+    // back from the background: the phone may take a while to send again
+    readonly property bool resuming: mirror.resuming === true
 
     // the phone sends nothing any more; the session ends by itself when the connection is given up
     readonly property bool stalled: live && mirror.stalled === true
@@ -132,7 +135,8 @@ FocusScope {
             BigscreenUI.Label {
                 objectName: "mirrorConnecting"
                 anchors.horizontalCenter: parent.horizontalCenter
-                text: i18n("Connecting to %1…", view.device)
+                text: view.resuming ? i18n("Waiting for the screen of %1…", view.device)
+                                    : i18n("Connecting to %1…", view.device)
                 color: Theme.secondary
                 font.pixelSize: Theme.body
             }
@@ -191,7 +195,7 @@ FocusScope {
                 pixelSize: 18
                 bold: false
                 text: ({ playing: i18n("Sound plays on this TV"),
-                         off: i18n("Sound stays on the phone"),
+                         off: view.resuming ? "" : i18n("Sound stays on the phone"),     // it is not known yet
                          unavailable: i18n("Sound isn’t available") })[view.mirror.audio] || ""
             }
             InfoLine {

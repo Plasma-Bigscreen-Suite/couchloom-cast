@@ -75,14 +75,21 @@ Window {
         onLeft: {
             surfaceWindow.appWasActive = false      // the home screen is what the person wants now
             content.leaveMirror()
+            if (surfaceWindow.appWindow && surfaceWindow.appWindow.wantsMirror)
+                content.bringBack()                 // not home, but to this app
         }
         onReturned: content.bringBack()
         onOpened: content.raisePlayer((Date.now() - surfaceWindow.shownAt) / 1000)
-        onBlinked: content.raisePlayer()
+        onChosen: content.raisePlayer()
         onClosed: {
             surfaceWindow.appWasActive = false
             content.stopMirror(true)
         }
+    }
+
+    Connections {
+        target: content
+        function onPlayerOpened() { task.reopen() }
     }
 
     readonly property Window curtain: Window {

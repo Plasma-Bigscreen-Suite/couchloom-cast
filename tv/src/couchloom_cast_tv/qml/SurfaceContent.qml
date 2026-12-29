@@ -41,11 +41,12 @@ FocusScope {
     readonly property bool background: !!mirror && mirror.background === true
     readonly property bool raised: mirrorId !== "" && mirrorId === mirrorRaised && mirrorId !== mirrorStopped
                                    && !receiverLost
-    // This window's, on the screen or waiting; steady while it goes from one to the other: for an
-    // instant of neither, the mirror's window would close and an app without another one quit.
-    readonly property bool held: raised && (mirrorId === mirrorLeft || (mirrorId !== mirrorElsewhere && !background))
-    readonly property bool mirroring: held && mirrorId !== mirrorLeft
-    readonly property bool resting: held && mirrorId === mirrorLeft
+    // This window's, on the screen or waiting, whoever sent it away (the person, or a cast that opened
+    // over it); steady while it goes from one to the other: for an instant of neither, the mirror's window
+    // would close and an app without another one quit.
+    readonly property bool held: raised && mirrorId !== mirrorElsewhere
+    readonly property bool resting: held && (background || mirrorId === mirrorLeft)
+    readonly property bool mirroring: held && !resting
     property int lostAfter: 3000
     property bool receiverLost: false
 
@@ -128,6 +129,18 @@ FocusScope {
         if (mirrorWanted !== mirrorId)
             mirrorElsewhere = mirrorId
         mirrorLeft = mirrorWanted = ""
+    }
+
+    // The person opened the player's own window from the task list, with everything else minimized.
+    readonly property int playerChosen: mirror ? mirror.chosen || 0 : 0
+    property int chosenBefore: 0
+    signal playerOpened()
+    onMirroringChanged: chosenBefore = playerChosen
+    onPlayerChosenChanged: {
+        const again = mirroring && playerChosen > chosenBefore
+        chosenBefore = playerChosen
+        if (again)
+            playerOpened()
     }
 
     function raise(): void {
