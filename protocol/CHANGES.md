@@ -10,6 +10,7 @@ Additive; the protocol stays 1, and no fixture changes. CONTRACT section 16.
 - **Behaviour:** a phone that has to ask before it interrupts is now asked about when a mirror is shown or waits: for a cast, for a mirror in the place of a waiting one, for AirPlay with `anyone`, and its queued items wait (`tv_in_use`). `will_pause` is "a phone’s screen". Trusted phones are not affected. Why: the owner's rule is that trusted devices go at once and guests ask, and a mirror was not taken for something that is on.
 - **Behaviour:** `play` for a film or slideshow that rests under a mirrored screen is `conflict`; it was accepted and did nothing.
 - The owner's `mirror` block has `focused`, `chosen` and `resuming` (section 8); phones do not get them. `ports.py`: the same three in `MirrorState`, optional.
+- **Behaviour:** photos under a mirror that ends stay `paused` with `background: true` until their window is on the screen; they were `playing` behind the home screen. The question about a mirror without sound is titled "Screen mirroring".
 - The receiver starts the TV app with `--surface photos` when photos are cast and none is running.
 - UI socket: `mirror.raise {mirror_id, covered?}` opens the player's window anew. `ports.py`: a mirror receiver may have `raise_window`.
 - **Behaviour:** a film or slideshow of the TV's own players pauses under a mirrored phone and goes on after it; both used to be heard. A cast with a picture that opens over a mirror sends the mirror to the background, or ends it when its phone cannot wait.

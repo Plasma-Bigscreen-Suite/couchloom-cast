@@ -632,7 +632,7 @@ mirror to the background too, or ends it when it cannot wait.
 **Who may.** A mirror, shown or waiting, counts as something that is on, like a cast. A device that may Play
 now takes the TV from it at once. Everyone else is asked about on the TV first, for a cast, for a mirror that
 would take the place of a waiting one (with sound or without, so `POST /api/v1/mirror` stays open as in
-section 15) and for AirPlay with `anyone`; `will_pause` is then "a phone’s screen". What they put in the
+section 15; the request's title is "Screen mirroring with sound" or "Screen mirroring", as asked for) and for AirPlay with `anyone`; `will_pause` is then "a phone’s screen". What they put in the
 queue waits with `tv_in_use`. It is no exception that the mirror is the asking phone's own.
 
 A mirror whose phone did not send `background` has no such key, and ends when the person goes to the home
@@ -654,7 +654,9 @@ while it was shown, as its window may have been minimized meanwhile without a wo
 that window lost the keyboard longer ago than so many seconds, that is, before the TV app was there to notice
 Home, or never had it (`conflict`: it cannot be done). Photos are shown by the TV app itself: when none is
 running the receiver starts one with `--surface photos`, and its window opens. While they are on it, that
-window in front does not bring back a mirror that gave way to them.
+window in front does not bring back a mirror that gave way to them. When a mirror over them ends and that
+window is not on the screen, they stay `paused` with `background: true` until the TV app, which opens it then,
+says that it is in front: `playing` is never said of photos that nobody can see.
 `tv.window {front, shown}` says whether the app's window has the keyboard, and whether it is on the
 screen at all. A film's window that loses the keyboard is only taken to be out of sight when Bigscreen Bridge
 says that another app or none is in front, and no panel (Glance, Ambient, Assist) is open; photos also when no
