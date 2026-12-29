@@ -239,10 +239,20 @@ BigscreenUI.ApplicationWindow {
     readonly property bool inFront: visible && windowWatch.focusWindow === root
     property bool followed: false       // the first snapshot was looked at
     // What this window shows is the photos, and a mirror that waits was sent away for them.
-    readonly property bool photosHere: {
+    readonly property bool photosHere: photosCast && !snap.now_playing.background
+    readonly property bool photosCast: {
         const np = snap.now_playing
-        return !!np && (np.player || {}).id === "immich_viewer" && !np.background
+        return !!np && (np.player || {}).id === "immich_viewer"
                && ["opening", "ready", "playing", "paused"].indexOf(np.status) >= 0
+    }
+    // They are wanted again after a mirror that was over them. Choosing that in the task list minimized this
+    // window, and they rest until it is back.
+    Connections {
+        target: root.surfaceWindow ? root.surfaceWindow.content : null
+        function onMirrorOver() {
+            if (root.photosCast && !root.onScreen)
+                root.openInFront()
+        }
     }
     readonly property bool wantsMirror: inFront && !photosHere
     property bool onScreen: false

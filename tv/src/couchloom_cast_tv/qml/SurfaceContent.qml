@@ -36,6 +36,7 @@ FocusScope {
     property string mirrorLeft: ""          // the session put into the background here
     property string mirrorWanted: ""        // the one asked back into the front here
     property string mirrorElsewhere: ""     // the one another window of this app brought back: it is there
+    property string mirrorSeen: ""          // the one that is on the screen here, until somebody left it
     property string showId: ""              // the id of the command that said either
     property string raiseId: ""             // the id of the command that has to bring the player's window back
     readonly property bool background: !!mirror && mirror.background === true
@@ -91,6 +92,8 @@ FocusScope {
         const id = mirrorId
         stopId = cast.send("mirror.stop", wentHome ? { mirror_id: id, restore_focus: false } : { mirror_id: id })
         mirrorStopped = id
+        if (wentHome)
+            mirrorSeen = ""
     }
 
     // The person went to the home screen.
@@ -135,7 +138,33 @@ FocusScope {
     readonly property int playerChosen: mirror ? mirror.chosen || 0 : 0
     property int chosenBefore: 0
     signal playerOpened()
-    onMirroringChanged: chosenBefore = playerChosen
+    onMirroringChanged: {
+        chosenBefore = playerChosen
+        if (mirroring)
+            mirrorSeen = mirrorId
+    }
+    onRestingChanged: if (resting) mirrorSeen = ""
+
+    // The mirror ended while it was on the screen: what was there before it is wanted again.
+    signal mirrorOver()
+    onMirrorIdChanged: {
+        const over = mirrorSeen !== "" && mirrorId === ""
+        if (mirrorId !== mirrorSeen)
+            mirrorSeen = ""
+        if (over)
+            mirrorOver()
+    }
+
+    // The receiver starts an app only when none is there. A mirror that waits then has lost the one that
+    // had it, and this one has it now: else "Screen mirroring" would be missing in the task list.
+    property bool alone: typeof surfaceOnly !== "undefined" && surfaceOnly
+    function adopt(): void {
+        if (!alone || !cast.ready)
+            return
+        alone = false
+        if (background)
+            mirrorRaised = mirrorId
+    }
     onPlayerChosenChanged: {
         const again = mirroring && playerChosen > chosenBefore
         chosenBefore = playerChosen
@@ -148,7 +177,7 @@ FocusScope {
             mirrorRaised = info.id
     }
     onInfoChanged: raise()
-    Component.onCompleted: raise()
+    Component.onCompleted: { raise(); adopt() }
 
     Timer {
         interval: content.lostAfter
@@ -179,6 +208,7 @@ FocusScope {
                 }
             }
         }
+        function onSnapshotChanged() { content.adopt() }
         function onConnectionChanged() {
             if (cast.connection !== "online")
                 return

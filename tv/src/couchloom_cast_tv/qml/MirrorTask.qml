@@ -46,6 +46,13 @@ Window {
         settle()
         visibility = Window.FullScreen
     }
+    // The mirror waits already, and the app that had it is gone: in the task list, out of the way.
+    property bool arriving: false   // so it is on its way there: being on the screen says nothing yet
+    function arrive(): void {
+        away = arriving = true
+        settle()
+        showMinimized()
+    }
     function comeBack(): void {
         away = false
         returned()
@@ -54,20 +61,31 @@ Window {
     function reopen(): void {
         if (!running)
             return
-        away = false
+        away = arriving = false
         visibility = Window.Hidden
         open()
     }
-    Timer { id: settling; interval: 1000; onTriggered: task.fresh = false }
+    Timer {
+        id: settling
+        interval: 1000
+        onTriggered: {
+            task.fresh = false
+            if (task.arriving && task.away && task.focused)     // chosen meanwhile
+                task.comeBack()
+            task.arriving = false
+        }
+    }
 
     title: i18n("Screen mirroring")
     color: "transparent"
     flags: Qt.FramelessWindowHint
     visibility: Window.Hidden
     onRunningChanged: {
-        away = seen = false
-        if (running)
+        away = seen = arriving = false
+        if (running && front)
             open()
+        else if (running)
+            arrive()
         else
             visibility = Window.Hidden
     }
@@ -99,9 +117,9 @@ Window {
                 gone.stop()
                 const first = task.running && !task.seen
                 task.seen = task.running
-                if (task.away)
+                if (task.away && !task.arriving)
                     task.comeBack()
-                else if (first)
+                else if (first && !task.away)
                     task.opened()
             } else if (task.running && task.front)      // reported only of a window that was on the screen before
                 gone.restart()

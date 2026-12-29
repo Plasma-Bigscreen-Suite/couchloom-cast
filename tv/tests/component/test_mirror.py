@@ -575,6 +575,49 @@ def test_the_task_that_gave_way_to_a_cast_comes_back_when_it_is_chosen(qapp):
     engine.deleteLater()
 
 
+def test_the_task_of_a_mirror_that_waits_already_stays_out_of_the_way(qapp):
+    from PySide6.QtCore import QUrl
+    from PySide6.QtGui import QWindow
+    from PySide6.QtQml import QQmlComponent, QQmlEngine
+
+    from couchloom_cast_tv.app import QML_DIR
+    from couchloom_cast_tv.localized import Localized
+    from couchloom_cast_tv.windowwatch import WindowWatch
+
+    engine = QQmlEngine()
+    localized, watch = Localized(engine), WindowWatch(engine)
+    engine.rootContext().setContextObject(localized)
+    engine.rootContext().setContextProperty("windowWatch", watch)
+    component = QQmlComponent(engine, QUrl.fromLocalFile(str(QML_DIR / "MirrorTask.qml")))
+    task, photos = component.create(), QWindow()
+    assert task is not None, component.errorString()
+    returned, opened = [], []
+    task.returned.connect(lambda: returned.append(1))
+    task.opened.connect(lambda: opened.append(1))
+    task.setProperty("front", False)
+    task.setProperty("running", True)
+    assert task.visibility() == QWindow.Visibility.Minimized
+    photos.show()
+    photos.requestActivate()
+    assert pump(2, photos.isActive)
+    pump(1.3)
+    assert returned == [] and opened == []
+    task.requestActivate()
+    assert pump(2, lambda: returned == [1])
+    task.setProperty("front", True)
+    assert pump(1, lambda: task.visibility() == QWindow.Visibility.FullScreen)
+    task.setProperty("running", False)
+    # Chosen before it has settled: that counts, a moment later
+    task.setProperty("front", False)
+    task.setProperty("running", True)
+    task.requestActivate()
+    assert pump(3, lambda: returned == [1, 1]) and opened == []
+    task.setProperty("running", False)
+    photos.close()
+    task.deleteLater()
+    engine.deleteLater()
+
+
 def test_home_or_closing_the_task_leaves_mirroring(qapp):
     """MirrorTask alone: its window going off the screen, as a compositor minimizing it does."""
     from PySide6.QtCore import QMetaObject, QUrl
@@ -977,6 +1020,71 @@ def test_photos_open_the_apps_window(qapp, receiver):
     pump(0.2)
     plays(receiver, "immich_viewer", "i-more")
     assert pump(3, lambda: opened == [False, True])
+    app.close()
+
+
+def rests_under_the_mirror(live, receiver) -> list:
+    """Photos over which the mirror was brought back, from the task list: that minimized the app's window."""
+    goes(live, receiver, False)
+    receiver.event("photos", {"items": [], "index": 0, "playing": True, "options": {}, "album": {}})
+    plays(receiver, "immich_viewer", status="paused", background=True)
+    off_the_app(live)
+    assert pump(2, lambda: not live.window.property("onScreen"))
+    seen = []
+    live.window.visibleChanged.connect(seen.append)
+    return seen
+
+
+@pytest.mark.parametrize("ends", ["phone", "remote"])
+def test_photos_come_to_the_front_when_the_mirror_over_them_ends(live, receiver, ends):
+    from PySide6.QtCore import Q_ARG, QMetaObject
+
+    rests_under_the_mirror(live, receiver)
+    if ends == "remote":
+        QMetaObject.invokeMethod(live.content, "stopMirror", Q_ARG(bool, False))
+        assert pump(2, lambda: receiver.commands("mirror.stop"))
+    receiver.event("mirror", None)
+    assert pump(3, lambda: live.window.isVisible() and live.window.isActive())
+    # so the receiver plays them on
+    assert pump(2, lambda: [w["front"] for w in receiver.commands("tv.window")][-1:] == [True])
+
+
+@pytest.mark.parametrize("why", ["home ends it", "it waits", "a film"])
+def test_nothing_comes_to_the_front_that_nobody_wants(live, receiver, why):
+    from PySide6.QtCore import Q_ARG, QMetaObject
+
+    seen = rests_under_the_mirror(live, receiver)
+    if why == "home ends it":
+        QMetaObject.invokeMethod(live.content, "stopMirror", Q_ARG(bool, True))
+    elif why == "it waits":
+        call(live, "leaveMirror")
+        goes(live, receiver, True)
+    else:
+        plays(receiver, "direct", "i-film")
+    pump(0.3)
+    receiver.event("mirror", None)
+    pump(0.8)
+    assert seen == [] and not live.window.isVisible()
+
+
+def test_an_app_started_while_a_mirror_waits_has_it_in_the_task_list(qapp, receiver):
+    """The app that had it is gone, and photos were cast: the receiver starts another one for them."""
+    waiting = {**receiver.snapshot["mirror"], "background": True}
+    receiver.snapshot |= {"mirror": waiting, "surface": None}
+    app = Live(receiver, surface_only=True)
+    assert pump(3, lambda: app.content.property("resting"))
+    pump(1.5)
+    assert shows(receiver) == [] and not app.surface.isVisible()
+    call(app, "bringBack")  # "Screen mirroring" was chosen
+    assert pump(2, lambda: shows(receiver) == [("m-alex", True)])
+    goes(app, receiver, False)
+    assert pump(2, app.surface.isVisible)
+    app.close()
+    # One that the person opens may not be the only one: it brings the mirror back, or leaves it alone
+    receiver.snapshot |= {"mirror": waiting, "surface": None}
+    app = Live(receiver)
+    pump(0.3)
+    assert not app.content.property("resting")
     app.close()
 
 
