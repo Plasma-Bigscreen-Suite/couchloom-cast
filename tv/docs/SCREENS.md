@@ -106,6 +106,7 @@ States with a way forward:
   assistant**, **Speak through this phone** and **Type requests** (`assist_use`, `assist_remote_audio`,
   `assist_text`), all off for every phone until the owner turns them on here. The last two are dimmed
   while the first is off; turning the first on turns both on, and each can be turned off by itself.
+  One line above them says that muting the TV's microphone does not stop a phone allowed here.
 - **T16 Fill the screen in landscape (not in the reference).** A switch after "After a cast ends", on by
   default (`mirror.fill_landscape`): a mirrored phone on its side fills the TV and loses its sides.
 - **T16 updates (not in the reference).** Two rows after Cast history: **Automatic updates** (the

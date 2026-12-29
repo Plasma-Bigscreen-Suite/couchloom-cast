@@ -91,6 +91,20 @@ SettingsPane {
         checked: !!pane.perms.configure
         onToggled: pane.setPermission("configure", checked)
     }
+    // Above the three switches, so it is on screen before the remote reaches the first of them.
+    BigscreenUI.Label {
+        objectName: "assistMicrophoneNote"
+        Layout.fillWidth: true
+        Layout.leftMargin: 16
+        Layout.rightMargin: 16
+        Layout.topMargin: 16
+        Layout.bottomMargin: 4
+        visible: !!pane.device
+        text: i18n("Muting the TV’s microphone does not stop a phone you allow here.")
+        color: Theme.secondary
+        font.pixelSize: 17
+        wrapMode: Text.Wrap
+    }
     CastSwitchRow {
         id: assistUse
         objectName: "permAssistUse"

@@ -1215,6 +1215,23 @@ def test_allowing_the_assistant_allows_speaking_and_typing_too(run):
     assert not app.find("permAssistSpeak").isEnabled() and not app.find("permAssistType").isEnabled()
 
 
+def test_the_owner_reads_that_muting_the_tv_does_not_stop_a_phone(run):
+    from PySide6.QtCore import QPointF
+
+    app = run("household-owner", "T15")
+    note = app.find("assistMicrophoneNote")
+    assert note.property("text") == "Muting the TV’s microphone does not stop a phone you allow here."
+    # it is in view by the time the remote reaches the first of the three switches
+    app.press("down", "down", "right", *["down"] * 5)
+    pump(0.5)
+    assert app.focus_name() == "permAssistUse"
+    use = app.find("permAssistUse")
+    view = note.parentItem().parentItem().parentItem()  # the rows, what scrolls, the view
+    top = note.mapToItem(view, QPointF(0, 0)).y()
+    assert top >= 0 and top + note.height() <= use.mapToItem(view, QPointF(0, 0)).y() < view.height()
+    assert not note.property("truncated")
+
+
 def test_every_reason_of_the_receiver_has_its_own_words(run):
     from couchloom_protocol.constants import BROWSER_REASONS, BROWSER_STEPS
     from PySide6.QtCore import QUrl

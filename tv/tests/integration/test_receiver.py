@@ -422,6 +422,7 @@ def test_the_assistant_is_granted_and_taken_away_with_the_remote(qapp, castd):
 
     # the sample phone was paired without these: nobody has them until the owner says so
     assert stored() == shown() == (False, False, False)
+    assert window.findChild(QObject, "assistMicrophoneNote").isVisible()
     window.findChild(QObject, "permAssistUse").forceActiveFocus()
     assert press(Qt.Key.Key_Return) == "permAssistUse"
     assert pump(5, lambda: stored() == shown() == (True, True, True))
