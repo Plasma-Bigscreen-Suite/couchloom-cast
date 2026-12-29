@@ -5,7 +5,7 @@ import org.kde.kirigami as Kirigami
 import org.kde.bigscreen.ui as BigscreenUI
 
 // T15 Phone permissions: what one trusted phone may do on this TV. When it is busy (play now,
-// ask, queue only, not at all), waking the TV, the remote, private albums and setting up browser access are the receiver's
+// ask, queue only, not at all), waking the TV, the remote, private albums, setting up browser access and using the assistant are the receiver's
 // permissions for that device (whether it shows in history is the phone's private session switch); Remove access revokes the pairing after a question.
 SettingsPane {
     id: pane
@@ -21,6 +21,14 @@ SettingsPane {
     function show(id: string): void { deviceId = id }
     function setPermission(key: string, value: var): void {
         cast.send("devices.set_permission", { device_id: device.device_id, key: key, value: value })
+    }
+    // The assistant from this phone: allowing it allows speaking and typing too, each of which can then be taken away.
+    function setAssistant(on: bool): void {
+        setPermission("assist_use", on)
+        if (on) {
+            setPermission("assist_remote_audio", true)
+            setPermission("assist_text", true)
+        }
     }
 
     CastComboRow {
@@ -82,6 +90,41 @@ SettingsPane {
         text: i18n("Set up browser access")
         checked: !!pane.perms.configure
         onToggled: pane.setPermission("configure", checked)
+    }
+    CastSwitchRow {
+        id: assistUse
+        objectName: "permAssistUse"
+        Layout.fillWidth: true
+        Layout.preferredHeight: 64
+        visible: !!pane.device
+        iconName: "im-user-symbolic"
+        text: i18n("Use the assistant")
+        checked: !!pane.perms.assist_use
+        onToggled: pane.setAssistant(checked)
+    }
+    CastSwitchRow {
+        objectName: "permAssistSpeak"
+        Layout.fillWidth: true
+        Layout.preferredHeight: 64
+        visible: !!pane.device
+        enabled: assistUse.checked
+        opacity: enabled ? 1 : 0.45
+        iconName: "audio-input-microphone-symbolic"
+        text: i18n("Speak through this phone")
+        checked: !!pane.perms.assist_use && !!pane.perms.assist_remote_audio
+        onToggled: pane.setPermission("assist_remote_audio", checked)
+    }
+    CastSwitchRow {
+        objectName: "permAssistType"
+        Layout.fillWidth: true
+        Layout.preferredHeight: 64
+        visible: !!pane.device
+        enabled: assistUse.checked
+        opacity: enabled ? 1 : 0.45
+        iconName: "input-keyboard-symbolic"
+        text: i18n("Type requests")
+        checked: !!pane.perms.assist_use && !!pane.perms.assist_text
+        onToggled: pane.setPermission("assist_text", checked)
     }
     CastRow {
         id: removeRow

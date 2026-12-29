@@ -404,6 +404,35 @@ def start_app(receiver: Receiver, screen: str):
     return engine, model, finished, press
 
 
+def test_the_assistant_is_granted_and_taken_away_with_the_remote(qapp, castd):
+    from PySide6.QtCore import QObject, Qt
+
+    receiver = castd("household-owner")
+    engine, model, _finished, press = start_app(receiver, "T15")
+    window = engine.rootObjects()[0].property("window")
+    device_id = model.snapshot["devices"][0]["device_id"]
+
+    def stored() -> tuple:
+        device = next(d for d in call(receiver.socket, "devices.list") if d["device_id"] == device_id)
+        return tuple(device["permissions"][k] for k in ("assist_use", "assist_remote_audio", "assist_text"))
+
+    def shown() -> tuple:
+        rows = (window.findChild(QObject, f"permAssist{name}") for name in ("Use", "Speak", "Type"))
+        return tuple(row.property("checked") for row in rows)
+
+    # the sample phone was paired without these: nobody has them until the owner says so
+    assert stored() == shown() == (False, False, False)
+    window.findChild(QObject, "permAssistUse").forceActiveFocus()
+    assert press(Qt.Key.Key_Return) == "permAssistUse"
+    assert pump(5, lambda: stored() == shown() == (True, True, True))
+    assert press(Qt.Key.Key_Down) == "permAssistSpeak"
+    press(Qt.Key.Key_Return)
+    assert pump(5, lambda: stored() == shown() == (True, False, True))
+    assert press(Qt.Key.Key_Up, Qt.Key.Key_Return) == "permAssistUse"
+    assert pump(5, lambda: stored()[0] is False and shown() == (False, False, False))
+    engine.deleteLater()
+
+
 def test_music_assistant_is_tested_and_connected_from_its_row(qapp, castd):
     from PySide6.QtCore import Qt
 
