@@ -35,9 +35,11 @@ With no `browser_origin` configured, the browser listener serves only a page tha
 enable browser pairing; nothing is ever served that asks a person to bypass a certificate warning.
 The bridge's bearer token and the Immich, Music Assistant and Home Assistant credentials never leave the receiver.
 
-On each network listener the TLS handshake and then the first whole request have 10 s each, and at most 128
-connections that never carried a valid credential are open: one more closes another, idle ones first. A
-connection that carried a valid credential has no such limit.
+On each network listener the TLS handshake and then the first whole request, with its body, have 10 s each, and
+so has the body of a later request. At most 128 connections that never carried a valid credential are open,
+counted from the moment they are accepted, before TLS: one more closes another, of the address that holds the
+most, idle ones first. A connection that carried a valid credential (a token, a cookie, or in a pairing or a
+guest's joining the code, offer or invite) has no such limit.
 
 Discovery: mDNS `_couchloom-cast._tcp`, TXT `tv_id`, `name`, `protocol=1`, `fp=<first 16 chars of the pin>`. Never a secret.
 

@@ -361,8 +361,9 @@ class Assistant:
     async def _hand_over(self, bus, body: str, theirs: socket.socket) -> AssistRefused | None:
         """Send ``Open`` with ``theirs`` and wait for the answer: None when the turn runs.
 
-        dbus-next writes a message later and keeps only the descriptor's number, so ``theirs`` stays open
-        until it is written, also when nobody waits any more: closed before, the number could be another
+        ``theirs`` stays open until the answer has come: closed while it is on its way, a passed socket can
+        arrive broken (seen on macOS). It also stays open until it is written, when nobody waits any more:
+        dbus-next writes a message later and keeps only the descriptor's number, which could be another
         file's by then."""
         answered: asyncio.Future[Message] = asyncio.get_running_loop().create_future()
         message = Message(
@@ -388,13 +389,13 @@ class Assistant:
             return True
 
         bus.add_message_handler(on_reply)
+        written = bus.send(message)
         try:
-            written = bus.send(message)
-            written.add_done_callback(lambda done: (theirs.close(), done.cancelled() or done.exception()))
             async with asyncio.timeout(self.open_timeout_s):
                 reply = await answered
         finally:
             bus.remove_message_handler(on_reply)
+            written.add_done_callback(lambda done: (theirs.close(), done.cancelled() or done.exception()))
         return self._refusal(reply)
 
     def _refusal(self, reply: Message) -> AssistRefused | None:

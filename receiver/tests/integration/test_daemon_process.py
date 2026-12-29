@@ -13,6 +13,7 @@ import contextlib
 import hashlib
 import json
 import os
+import resource
 import shutil
 import signal
 import ssl
@@ -417,6 +418,38 @@ async def test_half_sent_requests_do_not_keep_a_phone_out(root, http):
             writer.close()
     finally:
         await daemon.stop()
+
+
+def open_descriptors(pid: int) -> int:
+    folder = Path(f"/proc/{pid}/fd")  # Linux
+    return len(list(folder.iterdir())) if folder.exists() else 0
+
+
+async def test_stalled_handshakes_do_not_keep_a_paired_phone_out(root, http):
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    wanted = 2048 if hard == resource.RLIM_INFINITY else min(hard, 2048)
+    resource.setrlimit(resource.RLIMIT_NOFILE, (max(soft, wanted), hard))
+    daemon = await Daemon(root, "--fakes").start()
+    held = []
+    try:
+        ui = await daemon.ui()
+        token = await pair_phone(daemon, ui, http, "Alex")
+        for _ in range(600):
+            _, writer = await asyncio.open_connection("127.0.0.1", daemon.ready["native_port"])
+            writer.write(b"\x16\x03\x01")  # the start of a TLS handshake, and no more
+            held.append(writer)
+        async with asyncio.timeout(5), aiohttp.ClientSession() as fresh:  # a new connection of the phone
+            headers = {"Authorization": f"Bearer {token}"}
+            async with fresh.get(
+                daemon.native("/api/v1/state"), headers=headers, ssl=insecure_context()
+            ) as r:
+                assert r.status == 200
+        assert open_descriptors(daemon.proc.pid) < 250
+    finally:
+        for writer in held:
+            writer.transport.abort()
+        await daemon.stop()
+        resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
 
 
 async def test_browser_listener_checks_over_real_sockets(root, http):

@@ -28,8 +28,9 @@ Three listeners, and a fourth when the owner asks for it:
 | Browser, TLS on the LAN; closed unless `browser.proxy_address` is set | `0.0.0.0:8773` | the owner's reverse proxy on another computer: one address, with the shared secret |
 | Local UI socket (`AF_UNIX`, 0600) | `$XDG_RUNTIME_DIR/couchloom-cast/ui.sock` | the TV app; 0700 directory, and on Linux the peer uid must match |
 
-On each network listener (`connections.py`) the TLS handshake and the first whole request have 10 s each, and at most
-128 connections without a valid credential are open: one more closes another, idle ones first.
+On each network listener (`connections.py`) the TLS handshake and the first whole request with its body have 10 s
+each, and at most 128 connections without a valid credential are open, counted before TLS: one more closes
+another, of the address that holds the most, idle ones first. A pairing in progress counts as a credential.
 
 mDNS advertises `_couchloom-cast._tcp` with `tv_id`, `name`, `protocol=1` and `fp` (first 16
 characters of the pin). Never a secret.

@@ -348,6 +348,33 @@ async def test_a_full_start_buffer_and_live_audio_wait_for_a_slow_assistant(tv, 
     await turn.close()
 
 
+async def test_the_passed_end_stays_open_until_the_answer(tv, fake, monkeypatch):
+    """Closed while it is on its way, a passed socket can arrive broken (macOS)."""
+    ends, real, answering = [], socket.socketpair, asyncio.Event()
+
+    def pair(*args):
+        ends.extend(real(*args))
+        return tuple(ends[-2:])
+
+    monkeypatch.setattr(assist.socket, "socketpair", pair)
+    go, take = asyncio.Event(), fake.open
+
+    async def late(raw, stream):
+        answering.set()
+        await go.wait()
+        return await take(raw, stream)
+
+    monkeypatch.setattr(fake, "open", late)
+    opening = asyncio.ensure_future(tv.open(SPEAK))
+    await answering.wait()
+    assert ends[1].fileno() != -1
+    go.set()
+    turn = await opening
+    await until(lambda: ends[1].fileno() == -1)
+    turn.cancel()
+    await turn.close()
+
+
 async def test_an_assistant_that_takes_nothing_is_noticed(tv, fake):
     fake.reads = False
     turn = await tv.open(SPEAK)

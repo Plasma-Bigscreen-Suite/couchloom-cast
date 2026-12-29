@@ -316,7 +316,9 @@ class Gateway:
 
     async def pair_start(self, request: web.Request) -> web.StreamResponse:
         body = await self.body(request)
-        return _json(self.receiver.pair_start(body, address=self.address(request), transport=self.transport))
+        started = self.receiver.pair_start(body, address=self.address(request), transport=self.transport)
+        connections.known(request)  # it had the code that the TV shows
+        return _json(started)
 
     async def pair_get(self, request: web.Request) -> web.StreamResponse:
         try:
@@ -324,6 +326,8 @@ class Gateway:
         except ValueError as error:
             raise ApiError("invalid_request", "wait must be a number of seconds") from error
         wait = max(0.0, min(wait, 25.0))
+        self.receiver.pairing.get(request.match_info["pairing_id"])  # only who started it has the id
+        connections.known(request)
         result = await self.receiver.pair_wait(
             request.match_info["pairing_id"], wait=wait, transport=self.transport
         )
@@ -343,6 +347,7 @@ class Gateway:
             raise ApiError("forbidden", "Guests join from the browser page")
         body = await self.body(request)
         result, secret = self.receiver.guest_join(body, address=self.address(request))
+        connections.known(request)
         response = _json(result)
         expires = self.receiver.guests.current()
         age = int(max(60, (expires.expires if expires else 0) - self.receiver.clock.time()))
