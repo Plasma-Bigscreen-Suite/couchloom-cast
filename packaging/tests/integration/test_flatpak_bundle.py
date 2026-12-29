@@ -236,6 +236,100 @@ def test_the_tv_app_connects_to_the_receiver_offscreen(receiver):
     assert "Started the receiver" not in output
 
 
+# On the host, on a bus of its own: something that owns the assistant's name, takes a socket from the
+# sandbox and says who gave it (protocol/CONTRACT.md section 17).
+ASSIST_ON_THE_HOST = """
+import asyncio, json, os, socket, subprocess, sys
+from dbus_next import Message, MessageType
+from dbus_next.aio import MessageBus
+
+async def main():
+    bus = await MessageBus(negotiate_unix_fd=True).connect()
+    took = []
+
+    def handler(message):
+        if message.message_type is not MessageType.METHOD_CALL or message.member != "Open":
+            return None
+        [end] = message.unix_fds
+        took.append((message.sender, message.signature, socket.socket(fileno=end)))
+        return Message.new_method_return(message, "s", ["taken"])
+
+    bus.add_message_handler(handler)
+    await bus.request_name("org.bigscreen.Assist")
+    child = await asyncio.create_subprocess_exec(*sys.argv[1:], stdout=subprocess.PIPE)
+
+    async def serve():
+        while not took:
+            await asyncio.sleep(0.05)
+        sender, signature, end = took[0]
+        end.setblocking(False)
+        loop = asyncio.get_running_loop()
+        heard = b""
+        while len(heard) < 4:
+            heard += await loop.sock_recv(end, 4)
+        await loop.sock_sendall(end, b"host")
+        owner = await bus.call(Message(
+            destination="org.freedesktop.DBus", path="/org/freedesktop/DBus",
+            interface="org.freedesktop.DBus", member="GetNameOwner",
+            signature="s", body=["org.bigscreen.Cast"]))
+        closed = await loop.sock_recv(end, 1) == b""
+        return {"heard": heard.decode(), "signature": signature, "closed": closed,
+                "caller_owns_cast": owner.body[0] == sender}
+
+    serving = asyncio.ensure_future(serve())
+    out, _ = await asyncio.wait_for(child.communicate(), 240)
+    result = await asyncio.wait_for(serving, 10) if took else {"heard": None}
+    print(json.dumps({**result, "app": out.decode().strip()}))
+
+asyncio.run(main())
+"""
+ASSIST_IN_THE_APP = """
+import asyncio, socket
+from dbus_next import Message
+from dbus_next.aio import MessageBus
+
+async def main():
+    bus = await MessageBus(negotiate_unix_fd=True).connect()
+    await bus.request_name("org.bigscreen.Cast")
+    ours, theirs = socket.socketpair()
+    reply = await bus.call(Message(
+        destination="org.bigscreen.Assist", path="/org/bigscreen/Assist",
+        interface="org.bigscreen.Assist.Input", member="Open",
+        signature="sh", body=["{}", 0], unix_fds=[theirs.fileno()]))
+    theirs.close()
+    ours.settimeout(20)
+    ours.sendall(b"app!")
+    print(reply.body[0], ours.recv(4).decode())
+    await asyncio.sleep(1)  # still the owner of its name while the other side looks
+    ours.close()
+
+asyncio.run(main())
+"""
+
+
+def test_a_socket_reaches_the_assistant_through_the_sandbox(installed):
+    """The receiver hands Couchloom Assist one end of a socketpair in a D-Bus call. The sandbox's bus
+    goes through xdg-dbus-proxy: the descriptor has to pass it with only the manifest's permissions,
+    and the assistant has to see the owner of org.bigscreen.Cast as the caller."""
+    done = subprocess.run(
+        [
+            *("dbus-run-session", "--", sys.executable, "-c", ASSIST_ON_THE_HOST),
+            *("flatpak", "run", "--user", "--command=python3", APP_ID, "-c", ASSIST_IN_THE_APP),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert json.loads(done.stdout.splitlines()[-1]) == {
+        "heard": "app!",
+        "signature": "sh",
+        "closed": True,
+        "caller_owns_cast": True,
+        "app": "taken host",
+    }
+
+
 def test_yt_dlp_is_inside_at_its_locked_version(installed):
     [locked] = [
         line.split("==")[1].split()[0]

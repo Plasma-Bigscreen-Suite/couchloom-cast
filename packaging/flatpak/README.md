@@ -245,6 +245,7 @@ folder (one folder of Couchside's settings, read only), no devices beyond the GP
 | `--talk-name=org.bigscreen.Remote` | Couchloom Remote: CEC wake and input switch, volume, the allow-listed navigation keys. |
 | `--talk-name=org.bigscreen.Glance` | Glance toasts for new requests. |
 | `--talk-name=org.bigscreen.Ambient` | Ends a screen saver (Couchloom Ambient) that already shows when a phone's screen or an iPhone's AirPlay session starts (`stop` only). Holding it off meanwhile goes through the desktop portal and needs no permission. |
+| `--talk-name=org.bigscreen.Assist` | The TV's assistant (Couchloom Assist): the speech or typed request of a paired phone the owner allowed (`Open`), and whether it can be used (`get_state`). `Open` hands over one end of a private socket, which passes the sandbox's bus proxy, so the assistant needs no `--filesystem` here. |
 | `--system-talk-name=org.freedesktop.Avahi` | UxPlay registers `_airplay._tcp` and `_raop._tcp` with the host's `avahi-daemon`; the receiver asks it whether the name is really on the network before it says so. Avahi can also browse the network's services, which `--share=network` allows anyway. |
 | `--talk-name=org.freedesktop.ScreenSaver` | Keeps the screen on while an iPhone mirrors or plays a video (`Inhibit`, `UnInhibit`). |
 | `--filesystem=xdg-config/bigscreen-bridge:ro` | Bigscreen Bridge's token (`config.json`), read only. |

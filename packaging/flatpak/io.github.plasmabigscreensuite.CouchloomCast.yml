@@ -38,6 +38,9 @@ finish-args:
   # Couchloom Ambient: a screen saver that already shows is ended when a phone's screen is mirrored.
   # (Holding it off meanwhile goes through the desktop portal, which needs no permission.)
   - --talk-name=org.bigscreen.Ambient
+  # Couchloom Assist: what a paired phone the owner allowed says or types to the TV's assistant. Each
+  # request is one call that carries a private socket, so no folder is shared for it.
+  - --talk-name=org.bigscreen.Assist
   # AirPlay: UxPlay announces the TV through the host's avahi-daemon, and the receiver looks there
   # whether the name is out. The only system bus name; the sandbox cannot answer mDNS for AirPlay
   # by itself, because UxPlay registers through Avahi's DNS-SD library.
