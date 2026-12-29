@@ -1,0 +1,36 @@
+{
+ "_comment": "Another turn runs on the TV.",
+ "_schema": "assist_flow",
+ "value": [
+  {
+   "from": "phone",
+   "message": {
+    "type": "start",
+    "command_id": "fixture-voice-command-busy-1",
+    "source": "phone_microphone",
+    "mode": "tap",
+    "destination": "tv",
+    "new_conversation": false,
+    "audio": {
+     "encoding": "pcm_s16le",
+     "sample_rate": 16000,
+     "channels": 1
+    }
+   }
+  },
+  {
+   "from": "tv",
+   "message": {
+    "type": "error",
+    "code": "conflict",
+    "reason": "busy",
+    "message": "The assistant is in use",
+    "action_may_have_run": false
+   }
+  },
+  {
+   "from": "tv",
+   "close": 1000
+  }
+ ]
+}

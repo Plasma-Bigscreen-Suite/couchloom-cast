@@ -1,0 +1,13 @@
+{
+ "_comment": "The end of a silent turn.",
+ "_schema": "assist_result",
+ "value": {
+  "type": "result",
+  "transcript": "turn off the hallway light",
+  "response": "Turned off the light",
+  "action": true,
+  "follow_up": false,
+  "reply_seconds": 0,
+  "spoken": "none"
+ }
+}

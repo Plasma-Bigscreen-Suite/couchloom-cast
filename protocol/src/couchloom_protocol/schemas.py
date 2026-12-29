@@ -289,6 +289,7 @@ PERMISSIONS = Obj(
         "private_albums": Bool(),
         "history": Bool(),
         "configure": Bool(),  # added 2026-12-23
+        **{name: Bool() for name in C.ASSIST_PERMISSIONS},  # added 2026-12-29
     },
 )
 # How the AirPlay receiver does (CONTRACT section 14, added 2026-12-23): optional in `info.airplay` and
@@ -511,6 +512,7 @@ INFO = Obj(
                 "mirror": Maybe(MIRROR_CAPABILITIES),  # null: this TV cannot mirror
                 "command_progress": Bool(),
                 "player_availability": Bool(),
+                "assist": Obj({"protocol": Int(1)}, extra=True),  # added 2026-12-29
             },
             extra=True,
         ),
@@ -985,6 +987,173 @@ SOUND = Obj(
     extra=True,
 )
 
+# -- added 2026-12-29: the assistant from a phone (CONTRACT section 17) ---------------------------------
+# GET /api/v1/assist, and the messages of the WebSocket GET /api/v1/assist/session.
+
+ASSIST_AUDIO = Obj(
+    {
+        "encoding": Str(enum=(C.ASSIST_AUDIO["encoding"],)),
+        "sample_rate": Int(C.ASSIST_AUDIO["sample_rate"], C.ASSIST_AUDIO["sample_rate"]),
+        "channels": Int(C.ASSIST_AUDIO["channels"], C.ASSIST_AUDIO["channels"]),
+    }
+)
+ASSIST_COMMAND_ID = Str(64, 16, r"[A-Za-z0-9_-]+")
+
+
+def _assist_text_check(value, path):
+    if not 1 <= len(value.strip()) <= C.ASSIST_LIMITS["text_chars"]:
+        raise SchemaError(path, f"must be 1-{C.ASSIST_LIMITS['text_chars']} characters")
+
+
+# One line: no control characters, tabs and line breaks included, and nothing UTF-8 cannot carry.
+ASSIST_REQUEST_TEXT = Check(
+    Str(C.ASSIST_LIMITS["message_max"], 1, r"[^\x00-\x1f\x7f-\x9f\ud800-\udfff]+"), _assist_text_check
+)
+_ASSIST_START = {"type": Str(enum=("start",)), "command_id": ASSIST_COMMAND_ID}
+_ASSIST_START_OPTIONS = {"destination": Str(enum=C.ASSIST_DESTINATIONS), "new_conversation": Bool()}
+ASSIST_STARTS: dict[str, Schema] = {  # by `source`: check against one of these for a message that helps
+    "phone_microphone": Obj(
+        {
+            **_ASSIST_START,
+            "source": Str(enum=("phone_microphone",)),
+            "mode": Str(enum=C.ASSIST_MODES),
+            "audio": ASSIST_AUDIO,
+        },
+        _ASSIST_START_OPTIONS,
+    ),
+    "text": Obj(
+        {**_ASSIST_START, "source": Str(enum=("text",)), "text": ASSIST_REQUEST_TEXT}, _ASSIST_START_OPTIONS
+    ),
+}
+ASSIST_START = OneOf(*ASSIST_STARTS.values())
+ASSIST_AUDIO_END = Obj({"type": Str(enum=("audio_end",))})
+ASSIST_CANCEL = Obj({"type": Str(enum=("cancel",))})
+
+ASSIST_AVAILABLE = Obj(  # the snapshot's `assist` and the `assist` event
+    {"available": Bool(), "reason": Maybe(Str(enum=C.ASSIST_UNAVAILABLE))}, extra=True
+)
+_ASSIST_SECONDS = {"listen_seconds": Num(0), "hold_seconds": Num(0)}
+ASSIST_STATUS = Obj(
+    {
+        "protocol": Int(1),
+        "available": Bool(),
+        "reason": Maybe(Str(enum=C.ASSIST_UNAVAILABLE)),
+        "busy": Bool(),
+        "allowed": Obj({"use": Bool(), "audio": Bool(), "text": Bool()}, extra=True),
+        "sources": Arr(Str(32, 1), 16),  # a later receiver may offer more: ignore unknown ones
+        "destinations": Arr(Str(32, 1), 16),
+        "audio": Obj(
+            {"encoding": Str(32, 1), "sample_rate": Int(1), "channels": Int(1), "frame_ms": Int(1)},
+            extra=True,
+        ),
+        "live_transcription": Bool(),
+        "limits": Obj(
+            {**_ASSIST_SECONDS, "text_chars": Int(1), "burst_ms": Int(0), "starts_per_minute": Int(1)},
+            extra=True,
+        ),
+        "conversation": Obj({"open": Bool(), "expires_in": Num(0)}, extra=True),
+    },
+    extra=True,
+)
+ASSIST_READY = Obj(
+    {
+        "type": Str(enum=("ready",)),
+        "state": Str(enum=("listening", "processing")),
+        "continues": Bool(),
+        "limits": Obj(_ASSIST_SECONDS, extra=True),
+        "live_transcription": Bool(),
+    },
+    extra=True,
+)
+ASSIST_STATE = Obj({"type": Str(enum=("state",)), "state": Str(enum=C.ASSIST_STATES)}, extra=True)
+_ASSIST_SAID = Str(C.ASSIST_LIMITS["message_text"])
+ASSIST_TRANSCRIPT = Obj(
+    {"type": Str(enum=("transcript",)), "text": _ASSIST_SAID, "final": Bool()}, extra=True
+)
+ASSIST_RESPONSE = Obj({"type": Str(enum=("response",)), "text": _ASSIST_SAID, "final": Bool()}, extra=True)
+ASSIST_RESULT = Obj(
+    {
+        "type": Str(enum=("result",)),
+        "transcript": _ASSIST_SAID,
+        "response": _ASSIST_SAID,
+        "action": Bool(),
+        "follow_up": Bool(),
+        "reply_seconds": Num(0),
+        "spoken": Str(enum=("tv", "none")),
+    },
+    extra=True,
+)
+ASSIST_CANCELLED = Obj(
+    {"type": Str(enum=("cancelled",)), "reason": Str(enum=C.ASSIST_CANCEL_REASONS)}, extra=True
+)
+
+
+def _assist_error_check(value, path):
+    if value["reason"] not in C.ASSIST_ERRORS[value["code"]]:
+        raise SchemaError(path + ".reason", f"does not belong to {value['code']}")
+
+
+ASSIST_ERROR = Check(
+    Obj(
+        {
+            "type": Str(enum=("error",)),
+            "code": Str(enum=tuple(C.ASSIST_ERRORS)),
+            "reason": Str(enum=tuple(r for reasons in C.ASSIST_ERRORS.values() for r in reasons)),
+            "message": TEXT,
+            "action_may_have_run": Bool(),
+        },
+        extra=True,
+    ),
+    _assist_error_check,
+)
+ASSIST_OUT: dict[str, Schema] = {
+    "ready": ASSIST_READY,
+    "state": ASSIST_STATE,
+    "transcript": ASSIST_TRANSCRIPT,
+    "response": ASSIST_RESPONSE,
+    "result": ASSIST_RESULT,
+    "cancelled": ASSIST_CANCELLED,
+    "error": ASSIST_ERROR,
+}
+
+
+def _one_step(value, path):
+    if len({"message", "binary_bytes", "close"} & set(value)) != 1:
+        raise SchemaError(path, "exactly one of message, binary_bytes and close is required")
+
+
+def _flow_check(value, path):
+    phone = {"start": ASSIST_START, "audio_end": ASSIST_AUDIO_END, "cancel": ASSIST_CANCEL}
+    for i, step in enumerate(value):
+        if "message" in step:
+            known = phone if step["from"] == "phone" else ASSIST_OUT
+            schema = known.get(step["message"].get("type"))
+            if schema is None:
+                raise SchemaError(f"{path}[{i}].message.type", "unknown message")
+            schema.validate(step["message"], f"{path}[{i}].message")
+
+
+# fixtures/voice/flows: one session (or two, when a `start` follows a `close`) as an ordered list.
+ASSIST_FLOW = Check(
+    Arr(
+        Check(
+            Obj(
+                {"from": Str(enum=("phone", "tv"))},
+                {
+                    "message": Obj(extra=True),
+                    "binary_bytes": Int(1, C.ASSIST_LIMITS["frame_max"]),
+                    "close": Int(1000, 4999),
+                    "note": TEXT,  # what happens outside the socket before this step
+                },
+            ),
+            _one_step,
+        ),
+        1000,
+        2,
+    ),
+    _flow_check,
+)
+
 SNAPSHOT = Obj(
     {
         "type": Str(enum=("snapshot",)),
@@ -1017,6 +1186,7 @@ SNAPSHOT = Obj(
         "update": UPDATE,
         "browser": BROWSER,
         "sound": Maybe(SOUND),
+        "assist": ASSIST_AVAILABLE,  # added 2026-12-29: devices with `assist_use`
     },
     extra=True,
 )
@@ -1057,6 +1227,7 @@ EVENT_DATA: dict[str, Schema] = {
     "update": UPDATE,
     "browser": BROWSER,
     "sound": Maybe(SOUND),
+    "assist": ASSIST_AVAILABLE,
 }
 
 
@@ -1097,6 +1268,9 @@ REQUESTS: dict[str, Schema] = {
     "integration_submit": INTEGRATION_SUBMIT,
     "update_request": UPDATE_REQUEST,
     "settings_put": SETTINGS_PUT,
+    "assist_start": ASSIST_START,
+    "assist_audio_end": ASSIST_AUDIO_END,
+    "assist_cancel": ASSIST_CANCEL,
 }
 # -- local UI socket: the answer of connections.test/configure/import/disconnect ------------------------
 
@@ -1139,6 +1313,9 @@ RESPONSES: dict[str, Schema] = {
     "browser_check": BROWSER_CHECK,
     "browser_config": BROWSER_CONFIG,
     "device_settings": DEVICE_SETTINGS,
+    "assist_status": ASSIST_STATUS,
+    **{f"assist_{name}": schema for name, schema in ASSIST_OUT.items()},
+    "assist_flow": ASSIST_FLOW,
 }
 SCHEMAS: dict[str, Schema] = {**REQUESTS, **RESPONSES}
 

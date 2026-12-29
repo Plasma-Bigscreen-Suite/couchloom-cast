@@ -1,0 +1,22 @@
+{
+ "_comment": "A command_id has at least 16 characters.",
+ "_schema": "assist_start",
+ "_error": {
+  "code": "invalid_request",
+  "reason": "malformed",
+  "close": 1008
+ },
+ "value": {
+  "type": "start",
+  "command_id": "short",
+  "source": "phone_microphone",
+  "mode": "tap",
+  "destination": "tv",
+  "new_conversation": false,
+  "audio": {
+   "encoding": "pcm_s16le",
+   "sample_rate": 16000,
+   "channels": 1
+  }
+ }
+}

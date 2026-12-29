@@ -3,6 +3,16 @@
 Additive changes to `CONTRACT.md` and `ports.py`, newest first. One line each: date, who, what, why.
 Read this before relying on anything not in the base contract.
 
+### 2026-12-29: the assistant from a phone (`feat/voice`)
+
+Additive; the protocol stays 1. CONTRACT section 17. Why: a phone is the microphone and the keyboard of a TV that has none, for the assistant it already has.
+
+- `/info` gains `capabilities.assist {protocol: 1}`: use the routes below only then. An older receiver answers them with 404.
+- Permissions `assist_use`, `assist_remote_audio`, `assist_text`, all false for every device, paired before or after. **Nobody gains anything by the update:** the owner grants them on the TV. Guests never have them.
+- `GET /api/v1/assist` [`assist_status`] and the WebSocket `GET /api/v1/assist/session`: one socket for each turn, audio up and events down. Requests [`assist_start`, `assist_audio_end`, `assist_cancel`]; answers [`assist_ready`, `assist_state`, `assist_transcript`, `assist_response`, `assist_result`, `assist_cancelled`, `assist_error`].
+- Snapshot key and event `assist {available, reason}`, only for devices with `assist_use`. Transcripts, answers and `busy` are never on the events socket.
+- Constants `ASSIST_*`; fixtures `responses/info-assist.json`, `assist-status*.json`, `snapshot-device-assist.json`, `event-assist.json`, and the folder `voice/` with messages, refused messages (`invalid/`), whole sessions (`flows/`, schema `assist_flow`) and a tone.
+
 ### 2026-12-27: a landscape phone fills the screen (`feat/mirror-fill-landscape`)
 
 Additive; the protocol stays 1. CONTRACT sections 8 and 10.

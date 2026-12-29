@@ -1,0 +1,8 @@
+{
+ "_comment": "Somebody at the TV cancelled the turn or took over.",
+ "_schema": "assist_cancelled",
+ "value": {
+  "type": "cancelled",
+  "reason": "tv"
+ }
+}

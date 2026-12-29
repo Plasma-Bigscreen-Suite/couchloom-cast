@@ -1,0 +1,7 @@
+{
+ "_comment": "Stop the turn, whatever its state.",
+ "_schema": "assist_cancel",
+ "value": {
+  "type": "cancel"
+ }
+}

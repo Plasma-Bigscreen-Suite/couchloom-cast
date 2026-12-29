@@ -1,0 +1,11 @@
+{
+ "_comment": "The owner has not allowed this source for this phone.",
+ "_schema": "assist_error",
+ "value": {
+  "type": "error",
+  "code": "forbidden",
+  "reason": "permission",
+  "message": "The TV’s owner has not allowed this phone to speak to the assistant",
+  "action_may_have_run": false
+ }
+}

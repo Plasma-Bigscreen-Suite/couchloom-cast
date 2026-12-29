@@ -1,0 +1,41 @@
+{
+ "_comment": "The assistant works, and the owner has not allowed this phone to use it: every phone at first, also one paired before the update.",
+ "_schema": "assist_status",
+ "value": {
+  "protocol": 1,
+  "available": true,
+  "reason": null,
+  "busy": false,
+  "allowed": {
+   "use": false,
+   "audio": false,
+   "text": false
+  },
+  "sources": [
+   "phone_microphone",
+   "text"
+  ],
+  "destinations": [
+   "tv",
+   "silent"
+  ],
+  "audio": {
+   "encoding": "pcm_s16le",
+   "sample_rate": 16000,
+   "channels": 1,
+   "frame_ms": 20
+  },
+  "live_transcription": false,
+  "limits": {
+   "listen_seconds": 15,
+   "hold_seconds": 30,
+   "text_chars": 500,
+   "burst_ms": 2000,
+   "starts_per_minute": 12
+  },
+  "conversation": {
+   "open": false,
+   "expires_in": 0
+  }
+ }
+}

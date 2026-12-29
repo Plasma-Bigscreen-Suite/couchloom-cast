@@ -1,0 +1,8 @@
+{
+ "_comment": "The speech has ended: stop the recorder.",
+ "_schema": "assist_state",
+ "value": {
+  "type": "state",
+  "state": "processing"
+ }
+}

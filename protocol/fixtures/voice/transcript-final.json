@@ -1,0 +1,9 @@
+{
+ "_comment": "What was heard.",
+ "_schema": "assist_transcript",
+ "value": {
+  "type": "transcript",
+  "text": "turn off the hallway light",
+  "final": true
+ }
+}

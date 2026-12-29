@@ -1,0 +1,14 @@
+{
+ "_comment": "The answer to a typed request that goes on with this device's conversation.",
+ "_schema": "assist_ready",
+ "value": {
+  "type": "ready",
+  "state": "processing",
+  "continues": true,
+  "limits": {
+   "listen_seconds": 15,
+   "hold_seconds": 30
+  },
+  "live_transcription": false
+ }
+}

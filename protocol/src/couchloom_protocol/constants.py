@@ -23,6 +23,19 @@ __all__ = [
     "AIRPLAY_KINDS",
     "AIRPLAY_PASSWORD_PATTERN",
     "AIRPLAY_REASONS",
+    "ASSIST_AUDIO",
+    "ASSIST_CANCEL_REASONS",
+    "ASSIST_CLOSE_CODES",
+    "ASSIST_DESTINATIONS",
+    "ASSIST_ERRORS",
+    "ASSIST_FRAME_MS",
+    "ASSIST_LIMITS",
+    "ASSIST_MODES",
+    "ASSIST_PERMISSIONS",
+    "ASSIST_PROTOCOL",
+    "ASSIST_SOURCES",
+    "ASSIST_STATES",
+    "ASSIST_UNAVAILABLE",
     "AVAILABILITIES",
     "BROWSER_REASONS",
     "BROWSER_STATES",
@@ -82,7 +95,9 @@ SENDER_ROLES = (*ROLES, "integration")  # added 2026-12-21: Home Assistant throu
 PLATFORMS = ("android", "ios", "web")
 
 # "configure" added 2026-12-23: this phone may set up browser access (CONTRACT section 13)
-PERMISSIONS = ("interrupt", "wake", "remote", "private_albums", "history", "configure")
+# "assist_*" added 2026-12-29: the assistant from this phone (CONTRACT section 17). A guest never has them.
+ASSIST_PERMISSIONS = ("assist_use", "assist_remote_audio", "assist_text")
+PERMISSIONS = ("interrupt", "wake", "remote", "private_albums", "history", "configure", *ASSIST_PERMISSIONS)
 INTERRUPT_RULES = ("play_now", "ask", "queue_only", "block")
 DEFAULT_PERMISSIONS = {
     "interrupt": "ask",  # new devices start at ask
@@ -91,6 +106,10 @@ DEFAULT_PERMISSIONS = {
     "private_albums": False,
     "history": True,
     "configure": False,
+    # Off for every device, also one paired before they existed: only the owner grants them, on the TV.
+    "assist_use": False,
+    "assist_remote_audio": False,
+    "assist_text": False,
 }
 
 ACTIONS = ("play_now", "ask", "queue")
@@ -138,6 +157,7 @@ EVENTS = (
     "airplay_pin",  # added 2026-12-23: the PIN an iPhone asks for (CONTRACT section 14)
     "browser",  # added 2026-12-23: browser access and its test (CONTRACT section 13)
     "sound",  # added 2026-12-23: whether a cast got the sound output (CONTRACT section 15)
+    "assist",  # added 2026-12-29: whether the assistant can be used (CONTRACT section 17)
     # a revision this viewer may not see; it keeps revisions gap-free per viewer
     "revision",
 )
@@ -273,6 +293,67 @@ BROWSER_REASONS = (
 )
 PROXY_KINDS = ("caddy", "nginx")  # the configurations browser.config writes
 PROXY_HEADER = "X-Couchloom-Proxy"  # carries the shared secret to the LAN upstream
+
+# The assistant from a phone (CONTRACT section 17, added 2026-12-29).
+ASSIST_PROTOCOL = 1
+ASSIST_SOURCES = ("phone_microphone", "text")
+ASSIST_MODES = ("tap", "hold")
+ASSIST_DESTINATIONS = ("tv", "silent")
+ASSIST_STATES = ("listening", "processing", "executing", "responding")
+ASSIST_AUDIO = {"encoding": "pcm_s16le", "sample_rate": 16000, "channels": 1}  # the only format
+ASSIST_FRAME_MS = 20  # recommended length of one binary frame
+ASSIST_UNAVAILABLE = (
+    "not_installed",  # nobody owns org.bigscreen.Assist on this TV
+    "outdated",  # it is too old to take a phone's request
+    "not_configured",  # it is not set up with Home Assistant
+    "disconnected",  # Home Assistant does not answer
+    "locked",  # the TV's screen is locked
+)
+ASSIST_CANCEL_REASONS = ("client", "tv", "locked", "revoked", "shutdown")
+# Every `error` message of a session: its code and the precise reasons that come with it.
+ASSIST_ERRORS = {
+    "invalid_request": ("malformed", "unexpected"),
+    "forbidden": ("permission",),
+    "conflict": ("busy", "duplicate"),
+    "unavailable": (*ASSIST_UNAVAILABLE, "assist_gone", "stalled"),
+    "unsupported": ("source", "destination", "encoding"),
+    "too_large": ("too_long", "overflow"),
+    "expired": ("no_speech", "timeout"),
+    "internal": ("speech", "intent", "internal"),
+}
+ASSIST_CLOSE_CODES = {
+    "done": 1000,  # after a terminal message
+    "shutdown": 1001,
+    "protocol": 1008,
+    "revoked": 4401,  # also signed out, token rotated, identity changed
+    "permission": 4403,
+    "no_start": 4408,
+    "overflow": 4409,
+}
+# What the receiver enforces, in seconds and bytes unless the name says otherwise.
+ASSIST_LIMITS = {
+    "starts_per_minute": 12,
+    "start_timeout": 5,
+    "text_chars": 500,
+    "frame_min": 320,
+    "frame_max": 3200,
+    "bytes_per_second": 32000,
+    "burst_ms": 2000,  # what may be sent at once after `ready`: the phone's start buffer
+    "bucket": 96000,
+    "hold_extra": 2,  # audio beyond the hold time
+    "tap_extra": 60,  # audio beyond the listening time, which only counts until speech starts
+    "audio_seconds": 90,
+    "stall": 3,
+    "session": 200,
+    "buffer": 64000,  # receiver to assistant
+    "buffer_full": 1,
+    "events": 64,
+    "message_max": 8192,
+    "heartbeat": 10,
+    "command_ids": 64,
+    "command_id_age": 600,
+    "message_text": 4000,  # a transcript or an answer
+}
 
 SESSION_COOKIE = "__Host-couchloom"
 CSRF_HEADER = "X-Couchloom-CSRF"

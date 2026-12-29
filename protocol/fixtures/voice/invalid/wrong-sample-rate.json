@@ -1,0 +1,22 @@
+{
+ "_comment": "Well formed, but not a format this TV takes.",
+ "_schema": "assist_start",
+ "_error": {
+  "code": "unsupported",
+  "reason": "encoding",
+  "close": 1000
+ },
+ "value": {
+  "type": "start",
+  "command_id": "fixture-voice-command-0001",
+  "source": "phone_microphone",
+  "mode": "tap",
+  "destination": "tv",
+  "new_conversation": false,
+  "audio": {
+   "encoding": "pcm_s16le",
+   "sample_rate": 44100,
+   "channels": 1
+  }
+ }
+}

@@ -1,0 +1,14 @@
+{
+ "_comment": "The answer to a start with audio: send the start buffer, then live frames.",
+ "_schema": "assist_ready",
+ "value": {
+  "type": "ready",
+  "state": "listening",
+  "continues": false,
+  "limits": {
+   "listen_seconds": 15,
+   "hold_seconds": 30
+  },
+  "live_transcription": false
+ }
+}

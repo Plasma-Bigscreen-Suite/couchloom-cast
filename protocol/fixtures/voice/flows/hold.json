@@ -1,0 +1,101 @@
+{
+ "_comment": "Hold, speak, release.",
+ "_schema": "assist_flow",
+ "value": [
+  {
+   "from": "phone",
+   "message": {
+    "type": "start",
+    "command_id": "fixture-voice-command-hold-1",
+    "source": "phone_microphone",
+    "mode": "hold",
+    "destination": "tv",
+    "new_conversation": false,
+    "audio": {
+     "encoding": "pcm_s16le",
+     "sample_rate": 16000,
+     "channels": 1
+    }
+   }
+  },
+  {
+   "from": "tv",
+   "message": {
+    "type": "ready",
+    "state": "listening",
+    "continues": false,
+    "limits": {
+     "listen_seconds": 15,
+     "hold_seconds": 30
+    },
+    "live_transcription": false
+   }
+  },
+  {
+   "from": "phone",
+   "binary_bytes": 3200,
+   "note": "the start buffer"
+  },
+  {
+   "from": "phone",
+   "binary_bytes": 640
+  },
+  {
+   "from": "phone",
+   "binary_bytes": 640
+  },
+  {
+   "from": "phone",
+   "message": {
+    "type": "audio_end"
+   },
+   "note": "the button is released"
+  },
+  {
+   "from": "tv",
+   "message": {
+    "type": "state",
+    "state": "processing"
+   }
+  },
+  {
+   "from": "tv",
+   "message": {
+    "type": "transcript",
+    "text": "turn off the hallway light",
+    "final": true
+   }
+  },
+  {
+   "from": "tv",
+   "message": {
+    "type": "state",
+    "state": "executing"
+   }
+  },
+  {
+   "from": "tv",
+   "message": {
+    "type": "response",
+    "text": "Turned off the light",
+    "final": false
+   }
+  },
+  {
+   "from": "tv",
+   "message": {
+    "type": "result",
+    "transcript": "turn off the hallway light",
+    "response": "Turned off the light",
+    "action": true,
+    "follow_up": false,
+    "reply_seconds": 0,
+    "spoken": "tv"
+   }
+  },
+  {
+   "from": "tv",
+   "close": 1000
+  }
+ ]
+}

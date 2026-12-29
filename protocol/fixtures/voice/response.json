@@ -1,0 +1,9 @@
+{
+ "_comment": "The answer so far: all of it, not what was added.",
+ "_schema": "assist_response",
+ "value": {
+  "type": "response",
+  "text": "Turned off",
+  "final": false
+ }
+}

@@ -15,6 +15,7 @@ are additive and logged.
 | `src/couchloom_protocol/fixtures.py` | `fixture_names()`, `load_fixture(name)`, `fixture_dir()`, `artwork_dir()`; `COUCHLOOM_CAST_FIXTURES` and `COUCHLOOM_CAST_ARTWORK` override the folders. |
 | `fixtures/*.json` | Snapshots in owner, device and guest views: `fresh`, `household`, `household-owner`, `guest-request` (+ `guest-request-guest-view`), `pairing-offer`, `pairing-pending`, `photos`, `mirror`, `music`, `recovery`, `match`. Each validates as a `snapshot`. |
 | `fixtures/responses/*.json` | One example per response shape that is not a snapshot: `resolve`, `immich-albums`, `immich-album`, `players`, `history`, `stale-revision`, `mirror-signal-out`, `event-text-input`, and `snapshot-device` (a phone's view). Each holds `{"_comment", "_schema", "value"}`. |
+| `fixtures/voice/` | The assistant from a phone (CONTRACT section 17): one file per message, `invalid/` (`start` messages to refuse, the answer in `_error`), `flows/` (whole sessions as ordered lists, for the fakes of both sides) and `tone-1s.pcm`. |
 
 Fixtures are sample data. Their tokens and codes (`fixture-token-…`, `fixture-offer-not-a-secret`)
 work only in a receiver started with `COUCHLOOM_CAST_TEST=1 … --fixture <name>`. Values
