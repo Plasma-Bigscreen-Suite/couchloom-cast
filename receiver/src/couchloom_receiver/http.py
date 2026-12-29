@@ -220,6 +220,8 @@ class Gateway:
         except (asyncio.CancelledError, web.HTTPException):
             raise
         except Exception as error:
+            if isinstance(error, ConnectionError) and request.transport is None:
+                return web.Response(status=400)  # it left, or was cut off, in the middle: nobody reads this
             LOG.error("Request failed: %s", type(error).__name__, exc_info=error)
             response = web.json_response(
                 ApiError("internal", "Something went wrong on the TV").body(), status=500

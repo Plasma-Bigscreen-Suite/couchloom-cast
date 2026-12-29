@@ -98,6 +98,25 @@ async def test_a_request_that_never_ends_is_not_waited_for(listen, connect, tls,
     assert not site.door.strangers
 
 
+async def test_who_leaves_in_the_middle_of_a_body_is_no_fault(rx, listen, connect, caplog, monkeypatch):
+    """A flood of them would fill the log."""
+    site, port = await listen(strangers=2)
+    for _ in range(6):
+        _, writer = await connect(port, STUCK)
+    await until(lambda: len(site.door.strangers) == 2)
+    writer.close()
+    await until(lambda: len(site.door.strangers) == 1)
+    await asyncio.sleep(0.05)
+    assert "Request failed" not in caplog.text
+
+    def broken():
+        raise ConnectionResetError
+
+    monkeypatch.setattr(rx, "info", broken)  # one of the TV's own connections is still one
+    reader, _ = await connect(port, INFO)
+    assert await answer(reader) == b"500" and "Request failed: ConnectionResetError" in caplog.text
+
+
 async def test_a_byte_now_and_then_buys_no_time(listen, connect):
     _, port = await listen(patience=0.3)
     reader, writer = await connect(port, UPGRADE)
