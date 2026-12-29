@@ -274,12 +274,27 @@ async def test_since_when_the_window_has_not_had_the_keyboard(tmp_path, stub_bin
     window.prepare(picture(64, 48))  # it starts without a picture
     await until(lambda: lines(out))
     await asyncio.sleep(0.05)
+    window._hear()  # woken for nothing
     assert len(lines(out)) == 1
     assert before < window.lost < time.monotonic() if lost else window.lost is None
     pid = window.proc.pid
     await window.show(picture(64, 48))
     assert await sizes_shown(out, 1) == [[64, 48]] and window.proc.pid == pid
     await window.close()
+
+
+async def test_an_mpv_that_went_away_with_our_question_unread():
+    class Gone:
+        def fileno(self) -> int:
+            return 0
+
+        def recv(self, _size: int) -> bytes:
+            raise ConnectionResetError
+
+    window = MpvWindow("mpv")
+    window._loop, window._control = asyncio.get_running_loop(), Gone()
+    window._hear()
+    assert window.lost is None
 
 
 async def test_a_window_that_is_closed_before_it_opened(tmp_path, stub_binary):

@@ -9,6 +9,7 @@ import logging
 import sys
 import threading
 import time
+from dataclasses import replace
 from itertools import pairwise
 from pathlib import Path
 
@@ -1034,10 +1035,11 @@ async def test_a_picture_whose_window_is_minimized_gets_a_new_one_in_front(need,
     assert not await receiver.raise_window("m1")  # no such mirror
     phone, *_ = await connect_phone(receiver, "m1", pictures(lambda _n: (320, 240)), need)
     session = receiver.sessions["m1"]
-    if session.state.state != "live":
-        assert await receiver.raise_window("m1") and session.window is not None
     await until_state(receiver, lambda: receiver.state("m1").state == "live")
-    first = session.window
+    first, live = session.window, session.state
+    session.state = replace(live, state="connecting")
+    assert await receiver.raise_window("m1") and session.window is first  # there is nothing to raise yet
+    session.state = live
     made = len(windows.made)
     now = time.monotonic()
     for lost in (None, now - 1):  # it has the keyboard, or lost it to what came over it 2 s ago

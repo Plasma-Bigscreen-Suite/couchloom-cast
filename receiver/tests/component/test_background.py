@@ -273,6 +273,8 @@ async def test_a_film_rests_under_a_mirror_and_goes_on_after_it(rx, coordinator)
     fakes_of(rx).mirror.publish(started["mirror_id"], "live", 1080, 2400)
     direct.focus(False)
     await until(lambda: rx.now.get("background"))
+    await asyncio.sleep(0.05)
+    assert coordinator.looks == 0  # nobody has to ask the bridge what covers it
     direct.focus(True)  # windows change places
     await asyncio.sleep(0.05)
     assert turns(direct) == [True] and rx.now["status"] == "paused"
