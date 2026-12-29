@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import hashlib
 import json
 import os
@@ -391,6 +392,29 @@ async def test_revocation_closes_an_open_socket(root, http):
         async with http.get(daemon.native("/api/v1/state"), headers=headers) as r:
             assert r.status == 401
         await ui.close()
+    finally:
+        await daemon.stop()
+
+
+async def test_half_sent_requests_do_not_keep_a_phone_out(root, http):
+    daemon = await Daemon(root, "--fakes").start()
+    try:
+        port = daemon.ready["native_port"]
+        half = b"GET /api/v1/assist/session HTTP/1.1\r\nHost: tv\r\nUpgrade: websocket\r\n"
+        held = []
+        for _ in range(140):
+            reader, writer = await asyncio.open_connection("127.0.0.1", port, ssl=insecure_context())
+            writer.write(half)
+            held.append((reader, writer))
+        async with http.get(f"https://127.0.0.1:{port}/api/v1/info", ssl=insecure_context()) as response:
+            assert response.status == 200
+        async with asyncio.timeout(5):  # no more than 128: the first ones are closed, well before their time
+            for reader, _ in held[:12]:
+                with contextlib.suppress(OSError):
+                    assert await reader.read() == b""
+        assert not held[-1][0].at_eof()
+        for _, writer in held:
+            writer.close()
     finally:
         await daemon.stop()
 

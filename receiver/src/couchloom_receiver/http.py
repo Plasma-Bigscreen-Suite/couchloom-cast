@@ -30,6 +30,7 @@ from couchloom_protocol import schemas
 from couchloom_protocol.constants import ASSIST_LIMITS, CSRF_HEADER, SESSION_COOKIE
 from couchloom_protocol.schemas import SchemaError
 
+from . import connections
 from .browser_access import request_host
 from .core import Receiver
 from .principal import Principal
@@ -177,6 +178,10 @@ class Gateway:
 
     @web.middleware
     async def _guard(self, request: web.Request, handler: Handler) -> web.StreamResponse:
+        with connections.answering(request):
+            return await self._answer(request, handler)
+
+    async def _answer(self, request: web.Request, handler: Handler) -> web.StreamResponse:
         try:
             if self.listener == "browser":
                 seen = self.receiver.browser.seen(request)
@@ -268,6 +273,7 @@ class Gateway:
         principal = self.receiver.authenticate(secret, self.transport)
         if principal is None:
             raise ApiError("unauthorized", "Pair this phone or join as a guest first")
+        connections.known(request)
         if (
             self.listener == "browser"
             and request.method not in SAFE_METHODS

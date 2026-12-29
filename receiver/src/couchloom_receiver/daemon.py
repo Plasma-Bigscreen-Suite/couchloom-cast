@@ -19,6 +19,7 @@ from aiohttp import web
 
 from . import __version__
 from .config import Paths, ReceiverConfig
+from .connections import Site
 from .core import Receiver
 from .fetcher import SafeFetcher
 from .http import Gateway
@@ -148,7 +149,7 @@ async def run(args: argparse.Namespace, stop: asyncio.Event | None = None) -> in
         ):
             runner = web.AppRunner(Gateway(receiver, listener).app(), access_log=None, handle_signals=False)
             await runner.setup()
-            site = web.TCPSite(runner, host, port, ssl_context=ssl_context, reuse_address=True)
+            site = Site(runner, host, port, ssl_context=ssl_context, reuse_address=True)
             await site.start()
             runners.append(runner)
             sockets = site._server.sockets if site._server else []  # type: ignore[union-attr]
