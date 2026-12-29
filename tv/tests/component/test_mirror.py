@@ -456,7 +456,7 @@ def test_the_layer_surface_takes_the_keys_in_its_own_way(qapp):
     done()
 
 
-def guarded(qapp, mirror: str):
+def guarded(qapp, mirror: str, own: str = "[]"):
     """MirrorGuard alone with a window that never gets the keys, and how to end it."""
     from PySide6.QtCore import QUrl
     from PySide6.QtQml import QQmlComponent, QQmlEngine
@@ -476,8 +476,8 @@ def guarded(qapp, mirror: str):
             function takeKeys(): void { taken += 1 }
             function requestActivate(): void { asked += 1 }
             property var session: ({ mirroring: true, shown: true, mirrorId: "m", mirror: MIRROR })
-            MirrorGuard { window: parent; content: parent.session }
-        }""".replace("MIRROR", mirror)
+            MirrorGuard { window: parent; content: parent.session; ownWindows: OWN }
+        }""".replace("MIRROR", mirror).replace("OWN", own)
     component.setData(source.encode(), QUrl.fromLocalFile(str(QML_DIR / "Probe.qml")))
     probe = component.create()
     assert probe is not None, component.errorString()
@@ -488,6 +488,91 @@ def guarded(qapp, mirror: str):
         engine.deleteLater()
 
     return probe, done
+
+
+def test_the_player_that_is_about_to_open_gets_the_keys_first(qapp):
+    """When "Screen mirroring" was chosen, that window has the keys; the player is about to open another."""
+    from PySide6.QtCore import QMetaObject, QObject
+    from PySide6.QtGui import QWindow
+
+    ours = QWindow()
+    ours.show()
+    ours.requestActivate()
+    assert pump(2, ours.isActive)
+    probe, done = guarded(qapp, "({ state: 'live', focused: false, window: 1 })", "[windowWatch.focusWindow]")
+    guard = probe.findChild(QObject, "mirrorGuard")
+    assert pump(2, lambda: probe.property("taken") > 0)  # our own window is no place for them
+    QMetaObject.invokeMethod(guard, "letPlayerOpen")
+    before = probe.property("taken")
+    pump(0.6)
+    assert probe.property("taken") == before
+    session = {"mirroring": True, "shown": True, "mirrorId": "m"}
+    probe.setProperty("session", {**session, "mirror": {"state": "live", "focused": True, "window": 1}})
+    assert pump(1, lambda: probe.property("taken") > before)  # the receiver knows it now
+    probe.setProperty("session", {**session, "mirror": {"state": "live", "focused": False, "window": 1}})
+    QMetaObject.invokeMethod(guard, "letPlayerOpen")
+    before = probe.property("taken")
+    assert pump(4, lambda: probe.property("taken") > before)  # none came: not for ever
+    # A receiver that doesn't say who has them: nothing is waited for
+    probe.setProperty("session", {**session, "mirror": {"state": "live", "window": 1}})
+    QMetaObject.invokeMethod(guard, "letPlayerOpen")
+    before = probe.property("taken")
+    assert pump(1, lambda: probe.property("taken") > before)
+    done()
+    ours.close()
+
+
+def test_the_task_that_gave_way_to_a_cast_comes_back_when_it_is_chosen(qapp):
+    """It belongs to the overlay, which is hidden in the same moment, and has to be minimized all the same:
+    else it would get the keyboard when the film ends. Chosen again it may only be told so by the keyboard."""
+    from PySide6.QtCore import QUrl
+    from PySide6.QtGui import QWindow
+    from PySide6.QtQml import QQmlComponent, QQmlEngine
+
+    from couchloom_cast_tv.app import QML_DIR
+    from couchloom_cast_tv.localized import Localized
+    from couchloom_cast_tv.windowwatch import WindowWatch
+
+    engine = QQmlEngine()
+    localized, watch = Localized(engine), WindowWatch(engine)
+    engine.rootContext().setContextObject(localized)
+    engine.rootContext().setContextProperty("windowWatch", watch)
+    component = QQmlComponent(engine, QUrl.fromLocalFile(str(QML_DIR / "MirrorTask.qml")))
+    overlay, film = QWindow(), QWindow()
+    overlay.show()
+    task = component.create()
+    assert task is not None, component.errorString()
+    task.setTransientParent(overlay)
+    returned, chosen = [], []
+    task.returned.connect(lambda: returned.append(1))
+    task.chosen.connect(lambda: chosen.append(1))
+    task.setProperty("running", True)
+    assert pump(2, task.isExposed)
+    pump(1.2)
+    film.show()
+    film.requestActivate()
+    assert pump(2, film.isActive)
+
+    overlay.hide()
+    task.setProperty("front", False)
+    assert pump(1, lambda: task.visibility() == QWindow.Visibility.Minimized)
+    task.requestActivate()  # the overlay went first: the keyboard passes by here
+    pump(0.2)
+    film.requestActivate()
+    assert pump(2, film.isActive)
+    pump(1.2)
+    assert returned == [] and chosen == []
+
+    task.requestActivate()
+    assert pump(2, lambda: returned == [1])
+    task.setProperty("front", True)
+    assert pump(1, lambda: task.visibility() == QWindow.Visibility.FullScreen)
+    pump(0.4)
+    assert returned == [1] and chosen == []
+    task.setProperty("running", False)
+    film.close()
+    task.deleteLater()
+    engine.deleteLater()
 
 
 def test_home_or_closing_the_task_leaves_mirroring(qapp):

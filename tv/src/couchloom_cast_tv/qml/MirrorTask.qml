@@ -26,20 +26,29 @@ Window {
     signal opened()
     signal chosen()
 
-    property bool fresh: false      // just opened: the keyboard it gets now says nothing
+    property bool fresh: false      // just opened or put away: the keyboard it gets now says nothing
     readonly property bool focused: windowWatch.focusWindow === task
     onFocusedChanged: {
         if (!focused)
             return
         if (fresh)
             fresh = false
-        else if (running && front && !away)
+        else if (running && away)
+            comeBack()
+        else if (running && front)
             chosen()
     }
-    function open(): void {
+    function settle(): void {
         fresh = true
         settling.restart()
+    }
+    function open(): void {
+        settle()
         visibility = Window.FullScreen
+    }
+    function comeBack(): void {
+        away = false
+        returned()
     }
     // In front, though it is minimized: a window can't raise itself, but a new one opens there.
     function reopen(): void {
@@ -67,9 +76,13 @@ Window {
             return
         if (front && away) {                // brought back another way
             reopen()
-        } else if (!front && !away) {       // a cast took its place: it stays in the task list, out of the way
+        } else if (front) {                 // brought back from the task list: Qt may still take it for minimized
+            showFullScreen()
+        } else if (!away) {                 // a cast took its place: it stays in the task list, out of the way
             away = true
-            visibility = Window.Minimized
+            settle()
+            // not by `visibility`: Qt puts that off while the window this one belongs to, the overlay, is hidden
+            showMinimized()
         }
     }
     onClosing: close => {
@@ -86,12 +99,10 @@ Window {
                 gone.stop()
                 const first = task.running && !task.seen
                 task.seen = task.running
-                if (task.away) {
-                    task.away = false
-                    task.returned()
-                } else if (first) {
+                if (task.away)
+                    task.comeBack()
+                else if (first)
                     task.opened()
-                }
             } else if (task.running && task.front)      // reported only of a window that was on the screen before
                 gone.restart()
         }

@@ -21,7 +21,7 @@ Item {
     property int tries: 0
     property int restarts: 0            // the player's windows that were replaced so far
 
-    readonly property bool ownActive: ownWindows.some(w => !!w && w === windowWatch.focusWindow)
+    readonly property bool ownActive: !yielding.running && ownWindows.some(w => !!w && w === windowWatch.focusWindow)
     readonly property bool told: session !== "" && typeof content.mirror.focused === "boolean"
     readonly property bool playerActive: told && content.mirror.focused
     readonly property bool lost: !!content && content.mirroring && content.shown && window !== windowWatch.focusWindow
@@ -55,6 +55,15 @@ Item {
             }
         }
     }
+
+    // The player is about to open a window, which has to get the keyboard for the receiver to know that it
+    // is in front. Taken back too early, the window never learns that it had it.
+    function letPlayerOpen(): void {
+        if (told)
+            yielding.restart()
+    }
+    onPlayerActiveChanged: if (playerActive) yielding.stop()
+    Timer { id: yielding; interval: 2000 }
 
     Timer { id: settle; interval: guard.settleFor }
     Timer {

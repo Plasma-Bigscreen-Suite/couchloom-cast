@@ -61,6 +61,7 @@ Window {
     }
 
     MirrorGuard {
+        id: guard
         window: surfaceWindow
         content: content
         ownWindows: [surfaceWindow.appWindow, task]
@@ -80,7 +81,10 @@ Window {
         }
         onReturned: content.bringBack()
         onOpened: content.raisePlayer((Date.now() - surfaceWindow.shownAt) / 1000)
-        onChosen: content.raisePlayer()
+        onChosen: {
+            guard.letPlayerOpen()
+            content.raisePlayer()
+        }
         onClosed: {
             surfaceWindow.appWasActive = false
             content.stopMirror(true)
