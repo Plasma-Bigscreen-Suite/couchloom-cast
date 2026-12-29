@@ -372,6 +372,7 @@ async def test_a_second_mirror_asks_before_it_takes_the_place_of_a_waiting_one(r
         starting = asyncio.create_task(rx.mirror_start(maya, body))
         request = await question(rx)
         assert request["will_pause"] == "a phone’s screen" and rx.mirror["mirror_id"] == first
+        assert request["media"]["title"] == ("Screen mirroring with sound" if audio else "Screen mirroring")
         rx.decide_request(rx.owner(), request["request_id"], answer)
         if answer == "decline":
             with pytest.raises(ApiError) as refused:
@@ -534,6 +535,34 @@ async def test_photos_cast_over_a_mirror_are_what_the_tv_shows(rx, coordinator, 
     await tv.window(True, True)  # windows change places
     await asyncio.sleep(0.05)
     assert turns(shows) == [] and not rx.background._watches
+
+
+async def test_photos_play_on_after_a_mirror_only_where_they_can_be_seen(rx, coordinator, tv):
+    """The mirror came back over them from the task list, which minimized the app's window."""
+    alex, mirror_id = await mirroring(rx)
+    await tv.window(False, True)
+    await photos(rx, alex)
+    await tv.window(True, True)
+    assert (await tv("mirror.show", mirror_id=mirror_id, shown=True))["ok"]
+    await tv.window(False, False)
+    await until(lambda: rx.now.get("background"))
+    assert rx.now["status"] == "paused"
+    await rx.mirror_stop(alex)
+    await asyncio.sleep(0.05)
+    shows = rx.registry.players["immich_viewer"]
+    assert turns(shows) == [True] and rx.now["status"] == "paused"
+    await tv.window(True, True)  # the TV app opened it again
+    await until(lambda: rx.now["status"] == "playing")
+    # The window was under the mirror all the time, and need not have the keyboard: a panel is open
+    await tv.window(False, True)
+    _, mirror_id = await mirroring(rx, by=alex)
+    await until(lambda: rx.now["status"] == "paused")
+    await rx.mirror_stop(alex)
+    await until(lambda: rx.now["status"] == "playing")
+    # It was going off the screen in that moment: that is said a little later
+    await tv.window(False, False)
+    await until(lambda: rx.now["status"] == "paused")
+    assert turns(shows) == [True, False, True, False, True]
 
 
 # -- what plays in our own windows --------------------------------------------------------------------------

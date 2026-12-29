@@ -120,7 +120,7 @@ SUBSTITUTE_NOTE = "Found on a different service than the link; check it is the r
 CONFIRM_NOTE = "confirm"  # a marker, never shown: a person confirms this match (CHANGES 2026-12-23)
 RESOLVE_LOG_LINES = 30  # per minute; links arrive at a person's pace, a loop must not fill the journal
 FILM_POLL = 5.0  # seconds between looks whether the film a queued item waits for is over
-MIRROR_TITLE = "Screen mirroring with sound"
+MIRROR_TITLES = {True: "Screen mirroring with sound", False: "Screen mirroring"}  # by whether it asks for it
 # How long a mirror whose picture still comes waits for its phone's control connection. The Android app
 # tries again after 1 second and, when that try gets no answer for 6, 2 seconds later.
 MIRROR_GRACE = 15.0
@@ -3291,7 +3291,7 @@ class Receiver:
         capable = bool((self._capabilities()["mirror"] or {}).get("audio"))
         waiting = self.mirror is not None and self.mirror.get("background")
         if waiting or (self.mirror is None and wanted and capable):
-            await self._ask_to_mirror(p, body["command_id"])
+            await self._ask_to_mirror(p, body["command_id"], wanted)
         if self.mirror is not None and self.mirror.get("background"):
             LOG.info("Mirroring %s: another one takes its place", self.mirror["mirror_id"])
             await self._stop_mirror(restore_focus=False)  # nobody sees it
@@ -3363,7 +3363,7 @@ class Receiver:
         LOG.info("Mirroring %s started", mirror_id)
         return out
 
-    async def _ask_to_mirror(self, p: Principal, command_id: str) -> None:
+    async def _ask_to_mirror(self, p: Principal, command_id: str, sound: bool) -> None:
         """A phone that has to ask before it interrupts asks before it takes the sound as well, or the
         place of a mirror that waits. It waits for the answer to its ``POST /mirror``; the reason of a
         refusal is in the error."""
@@ -3377,7 +3377,7 @@ class Receiver:
         media = {
             "type": "mirror",
             "ref": {"mirror_id": command_id},
-            "title": MIRROR_TITLE,
+            "title": MIRROR_TITLES[sound],
             "subtitle": None,
             "source": None,
             "artwork": None,

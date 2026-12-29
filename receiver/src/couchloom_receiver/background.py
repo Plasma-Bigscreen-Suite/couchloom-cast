@@ -42,6 +42,7 @@ class Background:
         self._watches: dict[str, asyncio.Task[Any]] = {}
         self._turning = asyncio.Lock()
         self._front = False  # a window of the TV app has the keyboard
+        self._shown = False  # its window is on the screen, or nobody says that it is not
         self._film_lost = False  # the film's window had it, and has not any more
         self._film_front = False  # it has it
         self._mirrored = False  # a mirror is shown over everything
@@ -61,7 +62,10 @@ class Background:
     def tv_changed(self) -> None:
         """The TV app said something about its windows (``tv.window``), or left."""
         front = any(sub.front for sub in self.rx.subscribers)
+        shown, self._shown = self._shown, any(s.tv_app and s.shown is not False for s in self.rx.subscribers)
         if front == self._front:
+            if shown and not self._shown and not front:
+                self._lost(PHOTOS)  # it lost the keyboard earlier, to a panel or a mirror
             return
         self._front = front
         if front:
@@ -93,7 +97,9 @@ class Background:
             return
         if over or self._film_front:
             self._seen(FILM)
-        if over or self._front:
+        # A film's window can be opened anew, also from here. The photos' belongs to the TV app: when it was
+        # minimized the app opens it now, and says so.
+        if self._front or (over and self._shown):
             self._seen(PHOTOS)
 
     def under_mirror(self) -> bool:
