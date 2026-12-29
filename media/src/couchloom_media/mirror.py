@@ -414,7 +414,9 @@ class WebRTCMirrorReceiver:
 
     @staticmethod
     def _work(session: Session, worker: Any) -> None:
-        session.tasks.add(asyncio.create_task(worker))
+        task = asyncio.create_task(worker)
+        session.tasks.add(task)
+        task.add_done_callback(session.tasks.discard)
 
     async def _deadline(self, mirror_id: str) -> None:
         await asyncio.sleep(self.connect_timeout)

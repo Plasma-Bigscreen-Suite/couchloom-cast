@@ -1048,6 +1048,7 @@ async def test_a_picture_whose_window_is_minimized_gets_a_new_one_in_front(need,
         assert await receiver.raise_window("m1", covered) and session.window is first
     session.state = live
     made = len(windows.made)
+    working = set(session.tasks)
     now = time.monotonic()
     for lost in (None, now - 1):  # it has the keyboard, or lost it to what came over it 2 s ago
         first.lost = lost
@@ -1061,6 +1062,8 @@ async def test_a_picture_whose_window_is_minimized_gets_a_new_one_in_front(need,
     assert await receiver.raise_window("m1")  # Home, and back at once
     await until_state(receiver, lambda: receiver.state("m1").window == 3)
     assert session.stats.restarts == 0 and "the window failed" not in caplog.text
+    await asyncio.sleep(0.6)
+    assert session.tasks <= working  # what looked after a window is not kept
     assert await receiver.background("m1", True)
     assert not await receiver.raise_window("m1") and not await receiver.raise_window("m1", 2.0)
     assert len(windows.made) == made + 2
