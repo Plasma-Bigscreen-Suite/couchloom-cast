@@ -7,7 +7,7 @@ for iOS and for browsers.
 
 **Status.** There is no iOS client and no web voice client. Nothing in this document was run on iOS
 hardware, in an iOS simulator, in a browser, or against a television or the receiver. This page was
-checked against contract section 17 and `protocol/fixtures/voice/` as committed at `d3019eb` on the
+checked against contract section 17 and `protocol/fixtures/voice/` as committed at `bfd9a29` on the
 `feat/voice` branch: where they differ, the contract wins and this page needs a fix.
 
 Sections 1 to 8 are the protocol and the rules every client follows. Sections 9 to 11 are platform
@@ -30,6 +30,9 @@ Voice uses the transport a paired client already has (contract sections 2, 3, 4 
   URL.
 - After pairing the client uses the stored host and port. No multicast is needed, so a TV on another
   VLAN works if TCP 8771 is routed to it ([NETWORK.md](NETWORK.md)).
+
+The TV gives the TLS handshake and then the first whole request 10 s each, so connect when there is
+something to send; do not keep idle connections open ahead of a press.
 
 Audio and text go only to the TV. The client never talks to Home Assistant and holds no credential
 for it.
@@ -113,7 +116,7 @@ set the client's receive limit to at least 64 KiB.
 
 | Key | Rule |
 | --- | --- |
-| `command_id` | Required. 16 to 64 of `[A-Za-z0-9_-]`. New for every press and every sent text; never reused. |
+| `command_id` | Required. 16 to 64 of `[A-Za-z0-9_-]`. New for every press and every sent text; never reused (the TV refuses a repeat for 10 minutes). |
 | `source` | Required. `phone_microphone` or `text`. |
 | `mode` | Audio only, required there. `tap`: Home Assistant decides when speech ends. `hold`: the client decides, with `audio_end`. |
 | `audio` | Audio only, required there. Exactly the three values above. |
@@ -189,12 +192,12 @@ a plain failure. When `action_may_have_run` is `true`, say so.
 | `invalid_request` | `malformed`, `unexpected` | A client bug. Close 1008. |
 | `forbidden` | `permission` | The permission for this source is missing. Point to the TV. |
 | `conflict` | `busy` | Another turn is running, or this device has another session. This includes the TV still speaking the last answer, so an early "tap to answer" can get it. Offer to try again. |
-| `conflict` | `duplicate` | This `command_id` was used before. Nothing runs. |
+| `conflict` | `duplicate` | This `command_id` was used in the last 10 minutes. Nothing runs. |
 | `unavailable` | `not_installed`, `outdated`, `not_configured`, `disconnected`, `locked` | As in status. |
 | `unavailable` | `assist_gone` | The assistant stopped during the turn. |
 | `unavailable` | `stalled` | No audio for 3 s while listening, or the TV could not take it on. |
 | `unsupported` | `source`, `destination`, `encoding` | The TV does not offer it. |
-| `too_large` | `too_long`, `overflow` | `too_long`: more audio than a turn may have. `overflow`: audio faster than allowed, **or** Home Assistant took too long to start taking the speech. Show `message`, or words that fit both, such as "The TV could not take the audio. Try again". Close 4409. |
+| `too_large` | `too_long`, `overflow` | `too_long`: more audio than a turn may have. `overflow`: audio faster than allowed, **or** Home Assistant took more than about three seconds to start taking the speech. Show `message`, or words that fit both, such as "The TV could not take the audio. Try again". Close 4409. |
 | `expired` | `no_speech` | Nothing was heard. |
 | `expired` | `timeout` | Home Assistant did not answer in time. |
 | `internal` | `speech`, `intent`, `internal` | Recognition, the agent or something else failed. |
