@@ -118,8 +118,9 @@ still waits. The passed end is closed only once dbus-next has written the messag
 that others send to this connection are closed. Nothing of a turn is logged.
 
 `testing.FakeAssist` is the other side for tests, with a `Script` for each turn. It and `assist.py` are checked
-against `tests/fixtures/assist-input`, an unchanged copy of `tests/fixtures/input` in plasma-assist, with
-`SHA256SUMS`: copy the folder again and renew the sums (`shasum -a 256`) when it changes there.
+against `tests/fixtures/assist-input`, an unchanged copy of `tests/fixtures/input` in plasma-assist at commit
+b78922e7eab577a41944e79333fb786a04b52323, with `SHA256SUMS`: when it changes there,
+copy the folder again, renew the sums (`shasum -a 256`) and name the new commit here.
 
 ### Passive notices
 

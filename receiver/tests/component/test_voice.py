@@ -824,10 +824,13 @@ async def test_the_assistant_cancels(rx, tv, phone):
         ({"code": "timeout", "reason": "timeout", "sent": True}, ("expired", "timeout", 1000, True)),
         ({"code": "internal", "reason": "speech", "sent": False}, ("internal", "speech", 1000, False)),
         ({"code": "internal", "reason": "intent", "sent": True}, ("internal", "intent", 1000, True)),
-        ({"code": "invalid_request", "reason": "overflow"}, ("too_large", "overflow", 4409, False)),
-        ({"code": "unavailable", "reason": "disconnected"}, ("unavailable", "disconnected", 1000, False)),
-        ({"code": "internal", "reason": "novel"}, ("internal", "internal", 1000, False)),
-        ({}, ("internal", "internal", 1000, False)),
+        (
+            {"code": "invalid_request", "reason": "overflow", "sent": False},
+            ("too_large", "overflow", 4409, False),
+        ),
+        ({"code": "unavailable", "reason": "disconnected"}, ("unavailable", "disconnected", 1000, True)),
+        ({"code": "internal", "reason": "novel", "sent": False}, ("internal", "internal", 1000, False)),
+        ({}, ("internal", "internal", 1000, True)),
     ],
 )
 async def test_the_assistant_fails(rx, tv, phone, event, wanted):
@@ -836,6 +839,8 @@ async def test_the_assistant_fails(rx, tv, phone, event, wanted):
     [error], close = await rest(ws)
     assert (error["code"], error["reason"], close, error["action_may_have_run"]) == wanted
     assert "hallway" not in error["message"]
+    if event.get("reason") == "overflow":  # not the phone's doing, and it says so
+        assert error["message"] == "Home Assistant was too slow to take the speech"
 
 
 async def test_the_assistant_vanishes(rx, tv, phone):

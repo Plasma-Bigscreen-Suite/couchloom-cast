@@ -273,6 +273,7 @@ one of its two sources. Then the reason the phone gives says where to look:
 | locked (`locked`) | the TV's session is locked |
 | busy (`busy`) | another request runs on this TV, from a phone or its own microphone. One at a time |
 | stopped during the request (`assist_gone`) | Couchloom Assist's log; it may have been carried out |
+| too slow (`overflow`, "Home Assistant was too slow to take the speech") | Home Assistant took more than about a second to start listening, while the speech waited on the TV: its load, and the network between the TV and it. Nothing was carried out; try again |
 | no audio (`stalled`) | the connection between phone and TV: [NETWORK.md](NETWORK.md). The TV hears it over the same TCP port as everything else |
 
 The receiver logs one line for each request, with the device id, source, duration, bytes and how it ended, and never

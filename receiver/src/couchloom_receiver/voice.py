@@ -73,6 +73,7 @@ NOT_ALLOWED = {
     "phone_microphone": "The TV’s owner has not allowed this phone to speak to the assistant",
     "text": "The TV’s owner has not allowed this phone to type to the assistant",
 }
+TOO_SLOW = "Home Assistant was too slow to take the speech"  # Assist's `overflow`: the phone was not too fast
 # What Assist may say about a turn that failed; anything else is `internal`.
 FAILURES = ("no_speech", "timeout", "speech", "intent", "overflow", "disconnected", "internal")
 CLOSES = {"malformed": "protocol", "unexpected": "protocol", "too_long": "overflow", "overflow": "overflow"}
@@ -225,8 +226,11 @@ class Session:
                 self.task.cancel()
         self.voice.ended(self, outcome)
 
-    def fail(self, reason: str, *, ran: bool | None = None, cancel: bool = True) -> None:
-        message = NOT_ALLOWED[str(self.source)] if reason == "permission" else MESSAGES[reason]
+    def fail(
+        self, reason: str, message: str | None = None, *, ran: bool | None = None, cancel: bool = True
+    ) -> None:
+        if message is None:
+            message = NOT_ALLOWED[str(self.source)] if reason == "permission" else MESSAGES[reason]
         error = {
             "type": "error",
             "code": CODES[reason],
@@ -417,8 +421,9 @@ class Session:
                 self.fail("assist_gone" if reason == "shutdown" else "internal", cancel=False)
         elif kind == "error":
             reason = event.get("reason")
-            ran = event.get("sent") is True
-            self.fail(str(reason) if reason in FAILURES else "internal", ran=ran, cancel=False)
+            ran = event.get("sent") is not False  # in doubt it may have run
+            known = str(reason) if reason in FAILURES else "internal"
+            self.fail(known, TOO_SLOW if known == "overflow" else None, ran=ran, cancel=False)
 
 
 def _number(seconds: float) -> float | int:

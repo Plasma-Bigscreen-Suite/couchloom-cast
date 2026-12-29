@@ -726,7 +726,7 @@ Texts are at most 4000 characters.
 | `unavailable` | `assist_gone` | The assistant stopped during the turn. |
 | `unavailable` | `stalled` | No audio for 3 s while listening, or the TV could not take it on. |
 | `unsupported` | `source`, `destination`, `encoding` | Not offered by this TV. |
-| `too_large` | `too_long`, `overflow` | More audio than a turn may have; audio faster than allowed. |
+| `too_large` | `too_long`, `overflow` | More audio than a turn may have; audio faster than allowed, or Home Assistant taking more than about a second to start on speech that was sent at once. |
 | `expired` | `no_speech`, `timeout` | Nothing was heard; no answer in time. |
 | `internal` | `speech`, `intent`, `internal` | Recognition failed, the agent failed, anything else. |
 
