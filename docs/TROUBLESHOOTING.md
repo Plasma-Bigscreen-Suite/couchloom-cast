@@ -167,8 +167,9 @@ before a cast makes sound. `couchloom-cast-doctor`, run during the cast, and the
 | no such line | there is no Bigscreen Bridge, the phone mirrors without sound, or the cast went to another app |
 
 **The film does not go on after a cast.** That is the default. TV settings, TV preferences, **After a cast
-ends**: Keep paused or Resume. An earlier cast waits in the queue: open it there and choose Play now. With an
-older bridge, a player that is no Bigscreen app may go on all the same.
+ends**: Keep paused or Resume. A cast that AirPlay interrupted waits in the queue: open it there and choose Play
+now. A cast that another cast replaced does not come back; play it again from history. With an older bridge, a
+player that is no Bigscreen app may go on all the same.
 
 **The phone could not start mirroring while a film played.** A phone that may not interrupt has to be allowed on
 the TV within 25 seconds. To skip the question, open the phone under Phones on the TV and set When TV is busy to Play now.

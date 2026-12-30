@@ -401,7 +401,9 @@ async def test_a_cast_that_was_interrupted_stays_paused_until_someone_starts_it(
     alex = await trusted(tv)
     await cast(tv, alex, YT)
     await settle(tv)
-    await cast(tv, alex, CLIP)
+    air(tv).say(session=song())
+    await settle(tv)
+    await cast(tv, alex, CLIP)  # ends AirPlay; what that interrupted still waits
     await settle(tv)
     fakes_of(tv).players["direct"].end()
     await settle(tv)
@@ -416,7 +418,7 @@ async def test_skip_goes_on_with_what_was_interrupted(tv):
     alex = await trusted(tv)
     await cast(tv, alex, YT)
     await settle(tv)
-    await cast(tv, alex, CLIP)
+    air(tv).say(session=song())
     await settle(tv)
     await tv.queue_skip(alex)  # a person asks for the next one: that is not "after a cast"
     await settle(tv)

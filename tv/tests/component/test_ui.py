@@ -263,6 +263,15 @@ def test_incoming_cast_play_now(run):
     assert not app.surface.isVisible()  # hidden at once, until the receiver moves on
 
 
+def test_incoming_cast_says_what_play_now_does_to_what_is_on(run):
+    """An earlier cast ends; a film that nobody cast only pauses."""
+    app = decision(run, "guest-request")
+    effect = app.find("incomingEffect", app.surface)
+    assert effect.property("text") == "This will replace Alpine Light."
+    app.model._set_snapshot({**app.model.snapshot, "now_playing": None})
+    assert pump(2, lambda: effect.property("text") == "This will pause Alpine Light.")
+
+
 def test_a_phone_that_cannot_wait_is_allowed_or_not(run):
     """AirPlay and a mirrored screen have no place in the queue; nothing happens unless allowed."""
     app = decision(run, "airplay-request")
@@ -270,6 +279,7 @@ def test_a_phone_that_cannot_wait_is_allowed_or_not(run):
     assert app.focus_name() == "declineButton"
     assert not app.find("queueButton", app.surface).isVisible()
     assert app.find("incomingTitle", app.surface).property("text") == "Allow AirPlay?"
+    assert app.find("incomingEffect", app.surface).property("text") == "This will pause Stremio TV."
     note = app.find("incomingNote", app.surface)
     assert note.isVisible() and note.property("text") == request["note"]
     allow = app.find("playNowButton", app.surface)

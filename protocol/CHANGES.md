@@ -3,6 +3,14 @@
 Additive changes to `CONTRACT.md` and `ports.py`, newest first. One line each: date, who, what, why.
 Read this before relying on anything not in the base contract.
 
+### 2026-12-30: Play now forgets what it replaces (`feat/replace-forgets`)
+
+No new message, status or field; the protocol stays 1, and no schema or fixture changes. CONTRACT sections 5, 6, 14 and 15.
+
+- **Behaviour:** a cast that plays now ends the cast that was on: `ended` with `detail` `{"code":"replaced","message":"Replaced by another cast"}`. Before, that one went back to the front of the queue (`queued`, `interrupted`) and played again afterwards. Why: the owner asked that the queue holds only what someone put there. Phones already know `ended`; `replaced` is a new value of `detail.code`, which is free text to them.
+- Unchanged: AirPlay still puts the cast it interrupts at the front of the queue, a mirrored phone leaves it where it is, and `cast.after` decides whether it goes on.
+- TV app: the question about a cast (T05) says "This will replace …" when an earlier cast would end, and still "This will pause …" for a film that nobody cast.
+
 ### 2026-12-27: a landscape phone fills the screen (`feat/mirror-fill-landscape`)
 
 Additive; the protocol stays 1. CONTRACT sections 8 and 10.

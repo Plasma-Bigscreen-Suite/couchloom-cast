@@ -13,6 +13,7 @@ import couchloom_receiver.core as core_module
 from couchloom_receiver.util import ApiError
 
 from ..conftest import COAST, YT, cast, fakes_of, guest, pair, settle, trust
+from .test_airplay import air, song, tv  # noqa: F401 - the fixture
 
 CLIP = "https://media.example/clips/harbour.mp4"
 
@@ -125,16 +126,16 @@ async def test_a_player_that_stops_answering_between_checks_pauses_the_queue(rx)
     assert rx.recovery is None  # the queue waits; nothing is put in front of the room
 
 
-async def test_an_interrupted_item_without_a_position_starts_over(rx):
-    alex = await trusted(rx)
-    first = await cast(rx, alex, COAST)
-    await settle(rx)
-    fakes_of(rx).players["vacuumtube"].emit(position=None)
-    await settle(rx)
-    await cast(rx, alex, CLIP)
-    await settle(rx)
-    assert rx.now["media"]["type"] == "stream"
-    assert rx.queue[0]["command_id"] == first["command_id"] and rx.queue[0]["start_time"] is None
+async def test_an_interrupted_item_without_a_position_starts_over(tv):  # noqa: F811
+    alex = await trusted(tv)
+    first = await cast(tv, alex, COAST)
+    await settle(tv)
+    fakes_of(tv).players["vacuumtube"].emit(position=None)
+    await settle(tv)
+    air(tv).say(session=song())
+    await settle(tv)
+    assert tv.now["player"]["id"] == "airplay"
+    assert tv.queue[0]["command_id"] == first["command_id"] and tv.queue[0]["start_time"] is None
 
 
 async def uncertain_open(rx):

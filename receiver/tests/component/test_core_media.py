@@ -15,6 +15,7 @@ from couchloom_receiver.testing.fakes import TINY_PNG
 from couchloom_receiver.util import ApiError
 
 from ..conftest import COAST, YT, cast, fakes_of, pair, settle, trust
+from .test_airplay import air, song, tv  # noqa: F401 - the fixture
 
 ALBUM = "al-italian-summer"
 
@@ -122,22 +123,24 @@ async def test_a_file_that_left_the_tv_cannot_be_cast(rx):
     assert gone.value.code == "not_found"
 
 
-async def test_history_skips_files_and_counts_a_resumed_item_once(rx):
-    await rx.settings_set("history.enabled", True)
-    alex = await trusted(rx)
-    transfer_id = await upload(rx, alex)
-    preview = await rx.resolve(alex, {"input": {"kind": "transfer", "transfer_id": transfer_id}})
-    await submit(rx, alex, preview)
-    await settle(rx)
-    assert rx.now["media"]["type"] == "file" and rx.history_list(alex)["items"] == []
-    first = await cast(rx, alex, YT)
-    await settle(rx)
-    await cast(rx, alex, "https://media.example/clips/harbour.mp4")  # interrupts Alpine Light
-    await settle(rx)
-    await rx.queue_skip(alex)  # Alpine Light comes back, as the same command
-    await settle(rx)
-    assert rx.now["command_id"] == first["command_id"]
-    titles = [row["title"] for row in rx.history_list(alex)["items"]]
+async def test_history_skips_files_and_counts_a_resumed_item_once(tv):  # noqa: F811
+    await tv.settings_set("history.enabled", True)
+    alex = await trusted(tv)
+    transfer_id = await upload(tv, alex)
+    preview = await tv.resolve(alex, {"input": {"kind": "transfer", "transfer_id": transfer_id}})
+    await submit(tv, alex, preview)
+    await settle(tv)
+    assert tv.now["media"]["type"] == "file" and tv.history_list(alex)["items"] == []
+    first = await cast(tv, alex, YT)
+    await settle(tv)
+    air(tv).say(session=song())  # interrupts Alpine Light
+    await settle(tv)
+    await cast(tv, alex, "https://media.example/clips/harbour.mp4")
+    await settle(tv)
+    await tv.queue_skip(alex)  # Alpine Light comes back, as the same command
+    await settle(tv)
+    assert tv.now["command_id"] == first["command_id"]
+    titles = [row["title"] for row in tv.history_list(alex)["items"]]  # AirPlay's are not a phone's
     assert sorted(titles) == ["Alpine Light", "harbour.mp4"]
 
 

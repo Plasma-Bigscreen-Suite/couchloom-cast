@@ -38,7 +38,8 @@ The **rendered** and **emulator** columns belong to the TV, web and Android suit
 | The phone's control connection breaks off while its picture comes: the mirror goes on and the next one takes it over; closed by the phone: it ends | `test_streams_mirror` (aiortc sender) | | | | a real phone on Wi-Fi |
 | Photos: one asset, a nine-item album from photo four, zero Immich writes on the wire | `test_photos` | | | | a real Immich server |
 | Transfer cancelled at 42% leaves no file | `test_photos` | | | | |
-| Skip starts the next item and Stop leaves it waiting, for a cast that was interrupted and one that was queued | `test_queue` (direct player, stand-in mpv) | | | | the same from a real phone |
+| Skip starts the next item and Stop leaves it waiting, for a cast that AirPlay interrupted and one that was queued | `test_queue` (direct player, stand-in mpv and UxPlay) | | | | the same from a real phone |
+| A cast that plays now ends the one before, which does not go to the queue | `test_queue` (direct player, stand-in mpv) | | | | the same from a real phone, over a film in Stremio TV |
 | A shared photo stays `playing` with stop only, and the phone stops it | `test_photos` (stand-in mpv) | | | | the picture full screen on the TV |
 | Direct mp4 and HLS go to the direct player (mpv stand-in) | `test_streams_mirror` | | | | real mpv output on the TV screen |
 | Honest problems: sign-in page, gone file, local and rebinding addresses, DRM; current show survives; invalid URL | `test_streams_mirror` | | | | |

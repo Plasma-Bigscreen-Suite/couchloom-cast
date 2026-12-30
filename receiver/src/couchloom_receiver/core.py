@@ -114,6 +114,7 @@ SURFACE_GUARD_TIMEOUT = 3.0  # the coordinator answers within about 1.5 s
 FOCUS_TIMEOUT = 15.0  # giving the focus back waits for the window manager
 SKIPPED = {"code": "skipped", "message": "Skipped"}  # how an item ends when a person ends it
 STOPPED = {"code": "stopped", "message": "Stopped"}
+REPLACED = {"code": "replaced", "message": "Replaced by another cast"}  # someone played something instead
 RECONCILE_DELAYS = (0.0, 0.25, 0.5, 1.0, 2.0, 4.0)  # seconds between asking a player what it shows
 SUBSTITUTE_NOTE = "Found on a different service than the link; check it is the right one."
 CONFIRM_NOTE = "confirm"  # a marker, never shown: a person confirms this match (CHANGES 2026-12-23)
@@ -2163,6 +2164,9 @@ class Receiver:
                 return False
             player = self.registry.players[item["player"]["id"]]
             cmd["opened"] = True  # persisted before the call: after a crash we reconcile, never resend
+            # what it does to the item it finds playing (``_replaces``)
+            cmd["opened_at"] = self.clock.time()
+            cmd["from_queue"] = any(q["item_id"] == item["item_id"] for q in self.queue)
             cmd["shown"] = cmd["partial"] = None
             self._progress(
                 cmd, item, "searching" if item["media"]["type"] == "music_search" else "opening_app"
@@ -2262,7 +2266,10 @@ class Receiver:
             and previous["item_id"] != item["item_id"]
             and previous["status"] in ACTIVE_STATUSES
         ):
-            self._interrupt(previous, item)
+            if self._replaces(previous, item, cmd):
+                self._replace(previous, item)
+            else:
+                self._interrupt(previous, item)
         status = status if status in ("opening", "ready", "playing", "paused") else "opening"
         item.update(
             {
@@ -2294,15 +2301,43 @@ class Receiver:
         elif self.photos is not None:
             self._end_photos()
 
+    def _replaces(self, previous: dict[str, Any], new: dict[str, Any], cmd: dict[str, Any]) -> bool:
+        """Whether someone played ``new`` instead of ``previous``, which is then forgotten: only what a
+        person put in the queue is in it. AirPlay only borrows the screen. An item of the queue, or one
+        opened earlier that its app confirms late, was not meant to end what a person started since."""
+        if self.airplay.item in (previous, new) or cmd.get("from_queue"):
+            return False
+        before = self._cmd(previous["command_id"])
+        return cmd.get("opened_at", 0.0) >= before.get("opened_at", 0.0)
+
+    def _elsewhere(self, previous: dict[str, Any], new: dict[str, Any]) -> bool:
+        """The same app replaces what it plays by itself, except when it only shows a search."""
+        return previous["player"]["id"] != new["player"]["id"] or new["media"]["type"] == "music_search"
+
+    def _replace(self, previous: dict[str, Any], new: dict[str, Any]) -> None:
+        """The new item takes the place of the one before, which ends."""
+        player = self.registry.players.get(previous["player"]["id"])
+        if player is not None and self._elsewhere(previous, new):
+            self._spawn(self._silence(player, previous.get("item_key")))
+        self._set_status(self._cmd(previous["command_id"]), "ended", REPLACED)
+        if previous["media"]["ref"] != new["media"]["ref"]:  # else the same file plays again
+            self._release(previous)
+
+    async def _silence(self, player: Any, item_key: str | None) -> None:
+        """Stop what ``player`` plays; one that cannot stop it now at least pauses it."""
+        for action in ("stop", "pause"):
+            with contextlib.suppress(Exception):
+                result = await asyncio.wait_for(player.control(action, None, item_key), CALL_TIMEOUT)
+                if result.ok:
+                    return
+
     def _interrupt(self, previous: dict[str, Any], new: dict[str, Any]) -> None:
-        """The new item takes the screen; the interrupted one goes back to the front of the queue."""
+        """The new item borrows the screen; the interrupted one goes to the front of the queue."""
         if previous is self.airplay.item:
             self.airplay.interrupted()  # nobody but the phone can start it again
             return
         player = self.registry.players.get(previous["player"]["id"])
-        # the same app replaces what it plays by itself, except when it only shows a search
-        elsewhere = previous["player"]["id"] != new["player"]["id"] or new["media"]["type"] == "music_search"
-        if player is not None and elsewhere:
+        if player is not None and self._elsewhere(previous, new):
             self._spawn(self._quiet(player.control("pause", None, previous.get("item_key"))))
         cmd = self._cmd(previous["command_id"])
         resume = None if previous["media"].get("live") else self._estimate_position(previous)

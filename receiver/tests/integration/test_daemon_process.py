@@ -282,6 +282,8 @@ async def test_guest_interruption_end_to_end(root, http):
             "play_now",
             "alpine-command-0001",
         )
+        clip = "https://media.example/clips/harbour.mp4"
+        assert (await cast_native(daemon, http, alex, clip, "queue"))["status"] == "queued"
         again = await cast_native(
             daemon,
             http,
