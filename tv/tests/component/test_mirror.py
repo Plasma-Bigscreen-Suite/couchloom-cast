@@ -1023,11 +1023,12 @@ def test_photos_open_the_apps_window(qapp, receiver):
     app.close()
 
 
-def rests_under_the_mirror(live, receiver) -> list:
+def rests_under_the_mirror(live, receiver, **more) -> list:
     """Photos over which the mirror was brought back, from the task list: that minimized the app's window."""
     goes(live, receiver, False)
     receiver.event("photos", {"items": [], "index": 0, "playing": True, "options": {}, "album": {}})
-    plays(receiver, "immich_viewer", status="paused", background=True)
+    rests = {"status": "paused", "background": True, "under_mirror": True}
+    plays(receiver, "immich_viewer", **(rests | more))
     off_the_app(live)
     assert pump(2, lambda: not live.window.property("onScreen"))
     seen = []
@@ -1049,18 +1050,18 @@ def test_photos_come_to_the_front_when_the_mirror_over_them_ends(live, receiver,
     assert pump(2, lambda: [w["front"] for w in receiver.commands("tv.window")][-1:] == [True])
 
 
-@pytest.mark.parametrize("why", ["home ends it", "it waits", "a film"])
+@pytest.mark.parametrize("why", ["home ends it", "it waits", "a film", "left before"])
 def test_nothing_comes_to_the_front_that_nobody_wants(live, receiver, why):
     from PySide6.QtCore import Q_ARG, QMetaObject
 
-    seen = rests_under_the_mirror(live, receiver)
+    seen = rests_under_the_mirror(live, receiver, under_mirror=why != "left before")
     if why == "home ends it":
         QMetaObject.invokeMethod(live.content, "stopMirror", Q_ARG(bool, True))
     elif why == "it waits":
         call(live, "leaveMirror")
         goes(live, receiver, True)
-    else:
-        plays(receiver, "direct", "i-film")
+    elif why == "a film":
+        plays(receiver, "direct", "i-film", under_mirror=True)
     pump(0.3)
     receiver.event("mirror", None)
     pump(0.8)

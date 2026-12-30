@@ -245,12 +245,12 @@ BigscreenUI.ApplicationWindow {
         return !!np && (np.player || {}).id === "immich_viewer"
                && ["opening", "ready", "playing", "paused"].indexOf(np.status) >= 0
     }
-    // They are wanted again after a mirror that was over them. Choosing that in the task list minimized this
-    // window, and they rest until it is back.
+    // They are wanted again after a mirror that was over them (`under_mirror`: not what was left before).
+    // Choosing the mirror in the task list minimized this window, and they rest until it is back.
     Connections {
         target: root.surfaceWindow ? root.surfaceWindow.content : null
         function onMirrorOver() {
-            if (root.photosCast && !root.onScreen)
+            if (root.photosCast && root.snap.now_playing.under_mirror === true && !root.onScreen)
                 root.openInFront()
         }
     }
