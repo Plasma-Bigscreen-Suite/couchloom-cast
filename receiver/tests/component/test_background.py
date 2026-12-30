@@ -482,13 +482,19 @@ async def test_play_under_a_mirror_is_refused(rx, coordinator, tv):
     play = {"command_id": "play-0001", "item_id": rx.now["item_id"], "action": "play"}
     with pytest.raises(ApiError) as refused:
         await rx.control(alex, play)
-    assert refused.value.code == "conflict" and "screen is shown" in str(refused.value)
+    assert refused.value.code == "conflict" and "This goes on when that stops" in str(refused.value)
     assert [c for c in direct.controls if c[0] == "play"] == []
     rx.photos = {"sender_key": alex.key, "items": [], "index": 0}
     with pytest.raises(ApiError) as refused:
         await rx.photos_control(alex, {"action": "play"})
     assert refused.value.code == "conflict"
     rx.photos = None
+    assert (await tv("mirror.show", mirror_id=mirror_id, shown=False))["ok"]
+    assert (await tv("mirror.show", mirror_id=mirror_id, shown=True))["ok"]
+    rx.now["background"] = True  # left on the home screen: it does not go on by itself
+    with pytest.raises(ApiError) as refused:
+        await rx.control(alex, play)
+    assert "Stop that first" in str(refused.value)
     assert (await tv("mirror.show", mirror_id=mirror_id, shown=False))["ok"]
     assert (await rx.control(alex, play))["ok"]  # on the home screen it brings the film to the front
 
@@ -535,6 +541,104 @@ async def test_photos_cast_over_a_mirror_are_what_the_tv_shows(rx, coordinator, 
     await tv.window(True, True)  # windows change places
     await asyncio.sleep(0.05)
     assert turns(shows) == [] and not rx.background._watches
+
+
+@pytest.mark.parametrize("front", ["home", "app"])
+@pytest.mark.parametrize("what", ["film", "photos"])
+async def test_what_was_left_before_the_mirror_stays_away_after_it(rx, coordinator, tv, what, front):
+    if what == "film":
+        alex, player = await film(rx)
+    else:
+        alex, _ = await pair(rx)
+        await photos(rx, alex)
+        player = rx.registry.players["immich_viewer"]
+        await tv.window(True, True)
+    coordinator.front = front
+    if what == "film":
+        player.focus(False)
+    else:
+        await tv.window(False, front == "app")  # one that is only covered is not said to be off the screen
+    await until(lambda: rx.now.get("background"))
+    await mirroring(rx, by=alex)
+    await asyncio.sleep(0.05)
+    assert "under_mirror" not in rx.snapshot(rx.owner())["now_playing"]
+    await rx.mirror_stop(alex)
+    await asyncio.sleep(0.05)
+    assert turns(player) == [True] and rx.now["status"] == "paused"
+
+
+async def test_photos_that_went_off_the_screen_just_before_the_mirror_were_left(rx, coordinator, tv):
+    alex, _ = await pair(rx)
+    await photos(rx, alex)
+    await tv.window(True, True)
+    rx.background.settle = 5  # Home, and nobody has looked yet
+    await tv.window(False, False)
+    await mirroring(rx, by=alex)
+    await until(lambda: rx.now.get("background"))
+    assert "under_mirror" not in rx.snapshot(rx.owner())["now_playing"]
+    await rx.mirror_stop(alex)
+    await asyncio.sleep(0.05)
+    assert rx.now["status"] == "paused"
+
+
+async def test_photos_whose_window_was_still_opening_were_not_left(rx, coordinator, tv):
+    alex, _ = await pair(rx)
+    await tv.window(True, True)
+    await tv.window(False, False)  # that was before them
+    await photos(rx, alex)
+    await mirroring(rx, by=alex)
+    await until(lambda: rx.now.get("background"))
+    assert rx.snapshot(rx.owner())["now_playing"]["under_mirror"] is True
+    await rx.mirror_stop(alex)
+    await asyncio.sleep(0.05)
+    assert rx.now["status"] == "paused"  # until the TV app has opened it
+    await tv.window(True, True)
+    await until(lambda: rx.now["status"] == "playing")
+
+
+async def test_the_tv_app_is_told_what_rests_for_the_mirror(rx, coordinator, tv):
+    alex, direct = await film(rx)
+    _, mirror_id = await mirroring(rx, by=alex)
+    direct.focus(False)
+    await until(lambda: rx.now.get("background"))
+    assert rx.snapshot(rx.owner())["now_playing"]["under_mirror"] is True
+    assert "under_mirror" not in rx.snapshot(alex)["now_playing"]
+    # Home from the mirror: the film was left as well, also when the mirror is seen again meanwhile
+    sub, _ = rx.subscribe(rx.owner(), "ui")
+    assert (await tv("mirror.show", mirror_id=mirror_id, shown=False))["ok"]
+    assert "under_mirror" not in events(sub, "now_playing")[-1]
+    assert (await tv("mirror.show", mirror_id=mirror_id, shown=True))["ok"]
+    await rx.mirror_stop(alex)
+    await asyncio.sleep(0.05)
+    assert turns(direct) == [True] and rx.now["status"] == "paused"
+    direct.focus(True)
+    await until(lambda: rx.now["status"] == "playing")
+
+
+async def test_photos_opened_from_the_task_list_over_a_mirror_play_on(rx, coordinator, tv):
+    """Their window has the keyboard before the mirror is said to be away."""
+    alex, _ = await pair(rx)
+    await photos(rx, alex)
+    await tv.window(True, True)
+    _, mirror_id = await mirroring(rx, by=alex)
+    await tv.window(False, True)
+    await until(lambda: rx.now.get("background"))
+    await tv.window(True, True)
+    assert rx.now["status"] == "paused"
+    assert (await tv("mirror.show", mirror_id=mirror_id, shown=False))["ok"]
+    await until(lambda: rx.now["status"] == "playing")
+
+
+async def test_a_mirror_that_is_over_at_once_leaves_the_film_as_it_was(rx, coordinator):
+    alex, direct = await film(rx)
+    started = await rx.mirror_start(alex, {"command_id": uuid.uuid4().hex, "background": True})
+    async with rx.background._turning:  # the film is still being paused when the mirror ends
+        fakes_of(rx).mirror.publish(started["mirror_id"], "live", 1080, 2400)
+        direct.focus(False)
+        await asyncio.sleep(0.05)
+        await rx.mirror_stop(alex)
+    await until(lambda: turns(direct) == [True, False])
+    assert rx.now["status"] == "playing"
 
 
 async def test_photos_play_on_after_a_mirror_only_where_they_can_be_seen(rx, coordinator, tv):
@@ -666,6 +770,20 @@ async def test_only_our_own_players_are_looked_after(rx, coordinator):
     direct.focus(True)
     await asyncio.sleep(0.05)
     assert direct.controls == [] and coordinator.looks == 0
+
+
+async def test_photos_behind_a_question_rest_when_the_person_goes_home(rx, coordinator, tv):
+    alex, _ = await pair(rx)
+    await photos(rx, alex)
+    await tv.window(True, True)
+    rx._open_surface("pairing_request", "p-1")
+    await tv.window(False, True)
+    await asyncio.sleep(0.05)
+    shows = rx.registry.players["immich_viewer"]
+    assert turns(shows) == []  # they can be seen around it
+    await tv.window(False, False)
+    await until(lambda: turns(shows) == [True])
+    assert rx.surfaces and rx.now["status"] == "paused"
 
 
 async def test_photos_wait_while_the_app_is_off_the_screen(rx, coordinator, tv):

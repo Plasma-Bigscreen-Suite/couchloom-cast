@@ -2798,7 +2798,8 @@ class Receiver:
 
     def _not_under_a_mirror(self) -> None:
         if self.background.under_mirror():
-            raise ApiError("conflict", "A phone’s screen is shown on the TV. This goes on when that stops.")
+            then = "This goes on when that stops." if self.now.get("under_mirror") else "Stop that first."
+            raise ApiError("conflict", f"A phone’s screen is shown on the TV. {then}")
 
     def _control_done(self, body: dict[str, Any], fingerprint: str, result: Any) -> dict[str, Any]:
         if not result.ok:

@@ -88,6 +88,8 @@ def view_item(item: dict[str, Any], viewer: Principal, *, playing: bool = False)
         )
         if item.get("background"):
             out["background"] = True
+        if viewer.is_owner and item.get("under_mirror"):  # it goes on when the mirror ends
+            out["under_mirror"] = True
     else:
         out["added_at"] = item.get("added_at")
         out["can"] = queue_can(item, viewer)

@@ -592,6 +592,7 @@ NOW_PLAYING = OneOf(
             "volume": VOLUME,
             "detail": DETAIL,
             "background": Bool(),  # added 2026-12-28: true, or absent
+            "under_mirror": Bool(),  # added 2026-12-30: true, or absent; for the TV only
         },
         extra=True,
     ),

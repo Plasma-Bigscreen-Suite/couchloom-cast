@@ -10,8 +10,8 @@ well. So a cast only rests once something says that it cannot be seen:
 
 - Bigscreen Bridge says that another app, or none, is in front, and no panel it knows is open;
 - for photos, also: no window of the TV app is on the screen;
-- a phone's mirrored screen is shown, over everything else. What rested for it goes on when it ends, but not
-  when the person went to the home screen from it.
+- a phone's mirrored screen is shown, over everything else. What rested for it (``under_mirror``) goes on
+  when it ends, but not what the person had left before, or left with it by going to the home screen.
 
 Without either, everything stays as it is. Only a cast that has been in front since it started can go to
 the background: one that is still opening its window has not lost anything.
@@ -43,6 +43,7 @@ class Background:
         self._turning = asyncio.Lock()
         self._front = False  # a window of the TV app has the keyboard
         self._shown = False  # its window is on the screen, or nobody says that it is not
+        self._went: str | None = None  # the photos (their item) that were there when it went off the screen
         self._film_lost = False  # the film's window had it, and has not any more
         self._film_front = False  # it has it
         self._mirrored = False  # a mirror is shown over everything
@@ -63,6 +64,10 @@ class Background:
         """The TV app said something about its windows (``tv.window``), or left."""
         front = any(sub.front for sub in self.rx.subscribers)
         shown, self._shown = self._shown, any(s.tv_app and s.shown is not False for s in self.rx.subscribers)
+        if shown and not self._shown and self.rx.now is not None:
+            self._went = self.rx.now["item_id"]
+        elif self._shown:
+            self._went = None
         if front == self._front:
             if shown and not self._shown and not front:
                 self._lost(PHOTOS)  # it lost the keyboard earlier, to a panel or a mirror
@@ -92,15 +97,24 @@ class Background:
             return
         self._mirrored = shown
         if shown:
-            for player_id in (FILM, PHOTOS):
-                self.rx._spawn(self._turn(player_id, True))
+            self.rx._spawn(self._turn(FILM, True, mirror=True))
+            # What went off the screen just now was left; those whose window is still opening were not.
+            left = self.rx.now is not None and self.rx.now["item_id"] == self._went
+            self.rx._spawn(self._turn(PHOTOS, True, mirror=not left))
             return
-        if over or self._film_front:
+        now = self.rx.now
+        if not over and now is not None and now.pop("under_mirror", False):
+            self.rx.emit_now_playing()
+        if self._film_front:
             self._seen(FILM)
+        elif over:
+            self.rx._spawn(self._turn(FILM, False, mirror=True))
         # A film's window can be opened anew, also from here. The photos' belongs to the TV app: when it was
         # minimized the app opens it now, and says so.
-        if self._front or (over and self._shown):
+        if self._front:
             self._seen(PHOTOS)
+        elif over and self._shown:
+            self.rx._spawn(self._turn(PHOTOS, False, mirror=True))
 
     def under_mirror(self) -> bool:
         """What plays now waits because a phone's screen is shown over it."""
@@ -140,10 +154,10 @@ class Background:
         if self._mirrored:
             return True
         apps = [sub for sub in self.rx.subscribers if sub.tv_app]
+        if player_id == PHOTOS and all(sub.shown is False for sub in apps):
+            return True  # also while one of our questions is on the screen
         if self.rx.surfaces or any(sub.front for sub in apps):
             return False
-        if player_id == PHOTOS and all(sub.shown is False for sub in apps):
-            return True
         look = getattr(self.rx.registry.surface_coordinator, "in_front", None)
         if look is None:
             return None
@@ -154,7 +168,8 @@ class Background:
             return None
         return None if front is None else front in ("app", "home")
 
-    async def _turn(self, player_id: str, behind: bool) -> None:
+    async def _turn(self, player_id: str, behind: bool, *, mirror: bool = False) -> None:
+        """``mirror``: because one is shown over it; back again, only if it was that."""
         player: Any = self.rx.registry.players.get(player_id)
         async with self._turning:
             now = self.rx.now
@@ -166,6 +181,12 @@ class Background:
                 return
             if now.get("background", False) == behind or (self._mirrored and not behind):
                 return
+            if not behind and mirror and not now.get("under_mirror"):
+                return
+            if behind and mirror:
+                now["under_mirror"] = True
+            elif not behind:
+                now.pop("under_mirror", None)
             if not behind and getattr(player, "makes_sound", False):
                 await self.take_sound("cast")
             LOG.info("%s: %s", player.name, "in the background" if behind else "in front again")
