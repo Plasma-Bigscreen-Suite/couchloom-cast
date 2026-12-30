@@ -143,7 +143,7 @@ that sends `background` (CONTRACT section 16); with an older one, Home ends the 
 | B13 | From a mirror, press Home twice, a few seconds apart; then with Stremio TV in front and the mirror waiting | the home screen stays both times; nothing comes back into view or can be heard | manual, needs hardware |
 | B14 | From a playing film, press Home twice | the home screen stays; the film is still paused when it is opened | manual, needs hardware |
 | B15 | From a mirror, press Home and at once choose "Screen mirroring" in the task list, as fast as you can; then open the home overlay over the mirror and choose "Screen mirroring", and the same with "Couchloom Cast screen mirroring" | the picture is there within about a second each time, never black with sound | manual, needs hardware |
-| B16 | With the TV app closed, start a mirror and press Home 0, 0.5, 1 and 1.5 s after the picture comes | up to about 0.6 s the picture comes back by itself (Home was too early to be noticed; press it again); from about 0.8 to 1.2 s on, when the TV app is there, the mirror waits; never black with sound | manual, needs hardware |
+| B16 | With the TV app closed, start a mirror and press Home 0, 0.5, 1, 2 and 3 s after the picture comes | until the TV app's window is there, usually 1 to 2 s after the picture, the picture comes back by itself (Home was too early to be noticed; press it again); after that the mirror waits; never black with sound | manual, needs hardware |
 | B17 | From B01, mirror a second phone, press Home, open Couchloom Cast | the second phone's picture waits and comes back; the remote's keys are the mirror's each time | manual, needs hardware |
 | B18 | After every return in B02, press OK and Back on the remote | the mirror's controls answer | manual, needs hardware |
 | B19 | A film cast to the TV's own player, then mirror a phone; stop the mirror | the film pauses under the mirror and plays on after it; never both at once | manual, needs hardware |
@@ -154,6 +154,7 @@ that sends `background` (CONTRACT section 16); with an older one, Home ends the 
 | B24 | Two seconds after a mirror started, and one after it came back, open a Glance panel; turn the phone while it is open | the panel has the remote's keys until it closes, then the mirror | manual, needs hardware |
 | B25 | From B01 with a phone that stops capturing while it waits, open "Screen mirroring" | "Waiting for the screen of …" until the picture is there; nothing about the sound before that | manual, needs hardware |
 | B26 | From B01, end the TV app (`pkill -f couchloom_cast_tv`), cast photos, open the task list | the photos are shown; "Screen mirroring" is there and brings the mirror back | manual, needs hardware |
+| B27 | Cast a film, press Home (and again: open another app), mirror a phone, end the mirror; the same with photos | the home screen, or that app, is there again; the film or the photos stay paused until they are opened | manual, needs hardware |
 
 ## Casting
 

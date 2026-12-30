@@ -179,9 +179,9 @@ A mirrored phone is a session, not a question, so T12 holds the screen and every
   overlay or the power menu that the person opens keeps it until it closes, also when the phone is turned.
   Known: a panel that is open in the very moment when the mirror's windows open (a start or a return) loses
   it to them and stays on the screen without it; close it and open it again. After a return that moment is
-  over with the picture. After a start with the TV app closed it lasts longer: the picture is the player's, and
-  the app's windows open about a second after it, so a panel opened up to about 1.2 seconds after the first
-  picture loses the keyboard. KWin gives it to every application window that opens and has no way to open one
+  over with the picture. After a start it lasts longer: the picture is the player's, and the app's windows
+  open after it. With the TV app closed, a panel opened up to nearly 2 seconds after the first picture can lose
+  the keyboard; with the app open already, up to about half a second. KWin gives it to every application window that opens and has no way to open one
   without, and the app needs `MirrorTask` to notice Home; to open that later would leave Home unnoticed for
   as long. Without `mirror.focused` (AirPlay, an older receiver) the
   keyboard is taken back from everything for 5 seconds after the session starts or its state, picture size
@@ -194,7 +194,8 @@ A mirrored phone is a session, not a question, so T12 holds the screen and every
   `MirrorTask` stays in the list, minimized, also when a cast took the mirror's place. Couchloom Cast's window
   does not bring the mirror back while it shows photos; "Screen mirroring" does. That minimizes the app's
   window with everything else, so when the mirror ends the app opens it again for the photos, which rest until
-  then. Not after Home. An app that the receiver starts while a mirror waits (the one that had it is gone) puts
+  then. Not after Home, and not for photos that the person had left before the mirror (they have no
+  `now_playing.under_mirror`). An app that the receiver starts while a mirror waits (the one that had it is gone) puts
   "Screen mirroring" into the task list, minimized; one that a person opens does not, as it may not be the only
   one, but brings the mirror back.
   Otherwise it sends `mirror.stop` with `restore_focus: false`, and the session ends. Closing "Screen

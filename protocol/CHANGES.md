@@ -11,6 +11,7 @@ Additive; the protocol stays 1, and no fixture changes. CONTRACT section 16.
 - **Behaviour:** `play` for a film or slideshow that rests under a mirrored screen is `conflict`; it was accepted and did nothing.
 - The owner's `mirror` block has `focused`, `chosen` and `resuming` (section 8); phones do not get them. `ports.py`: the same three in `MirrorState`, optional.
 - **Behaviour:** photos under a mirror that ends stay `paused` with `background: true` until their window is on the screen; they were `playing` behind the home screen. The question about a mirror without sound is titled "Screen mirroring".
+- 2026-12-30: a film or photos that the person had left before a mirror stay away when it ends; they came to the front. The owner's `now_playing` has `under_mirror: true` for what goes on after the mirror; phones do not get it. Photos that go off the screen behind one of the TV's questions rest at once, not after the answer.
 - The receiver starts the TV app with `--surface photos` when photos are cast and none is running.
 - UI socket: `mirror.raise {mirror_id, covered?}` opens the player's window anew. `ports.py`: a mirror receiver may have `raise_window`.
 - **Behaviour:** a film or slideshow of the TV's own players pauses under a mirrored phone and goes on after it; both used to be heard. A cast with a picture that opens over a mirror sends the mirror to the background, or ends it when its phone cannot wait.

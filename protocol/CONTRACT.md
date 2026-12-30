@@ -640,11 +640,12 @@ screen, as before: a phone that cannot say it must not believe that it is shown.
 that is not `live` yet and for AirPlay, where another program draws and plays.
 
 **Films and photos** in the TV's own players (`direct`, `immich_viewer`) are paused, also under a phone's
-mirrored screen (they go on when it ends, unless the person went to the home screen from it): `now_playing.status` is
+mirrored screen (they go on when it ends; not what the person had left before the mirror, or left with it by going
+to the home screen, which stays where it is; the owner sees `under_mirror: true` on what goes on): `now_playing.status` is
 `paused`, with `background: true` (otherwise the key is absent). A client that does not know the key shows a
 paused cast, which is true. `play` brings a film to the front and plays it on; `pause` keeps it paused, also
-when it is in front again. Under a mirrored screen `play` is `conflict`, with a `message` that says so: the mirror
-is over it. What a person had paused stays paused. Casts in other apps (Stremio TV, VacuumTube,
+when it is in front again. Under a mirrored screen `play` is `conflict`, with a `message` that says so and
+whether it goes on by itself: the mirror is over it. What a person had paused stays paused. Casts in other apps (Stremio TV, VacuumTube,
 Couchside) are those apps' affair.
 
 **How the TV knows.** The TV app sends `mirror.show {mirror_id, shown: false}` when the home screen came up
@@ -656,7 +657,9 @@ Home, or never had it (`conflict`: it cannot be done). Photos are shown by the T
 running the receiver starts one with `--surface photos`, and its window opens. While they are on it, that
 window in front does not bring back a mirror that gave way to them. When a mirror over them ends and that
 window is not on the screen, they stay `paused` with `background: true` until the TV app, which opens it then,
-says that it is in front: `playing` is never said of photos that nobody can see.
+says that it is in front: `playing` is never said of photos that nobody can see. While one of the TV's own
+questions is open, Home pauses photos at once but a film only after the answer: the question has the keyboard,
+and then nobody can say whether the film's window is still under it.
 `tv.window {front, shown}` says whether the app's window has the keyboard, and whether it is on the
 screen at all. A film's window that loses the keyboard is only taken to be out of sight when Bigscreen Bridge
 says that another app or none is in front, and no panel (Glance, Ambient, Assist) is open; photos also when no
