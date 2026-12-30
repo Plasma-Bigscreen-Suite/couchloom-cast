@@ -251,6 +251,15 @@ async def test_direct_controls_follow_the_players_state(tmp_path):
     assert adapter.player.process.stopped
 
 
+async def test_direct_stops_what_it_is_still_opening(tmp_path):
+    adapter, _root, _proxies = direct(tmp_path)
+    await adapter.open(OpenRequest("c1", Media("stream", {"url": "https://media.home.example/a"})))
+    state = adapter.player.current
+    assert state.status == "opening" and "stop" not in state.capabilities
+    assert (await adapter.control("stop", None, state.item_key)).ok
+    assert adapter.player.controls == [("stop", None)]
+
+
 async def test_browser_finds_an_opener_and_reports_failures():
     fetcher = StubFetcher()
     launched = []

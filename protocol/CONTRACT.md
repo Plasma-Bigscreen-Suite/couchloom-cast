@@ -108,7 +108,8 @@ stopped, skipped or replaced, so what is queued behind it waits. A status carrie
 
 **Play now replaces** (2026-12-30). A cast that plays now ends the cast that was on: that command is
 `ended` with `detail.code` `replaced`, its player is stopped, and it does not go to the queue. Items
-already in the queue stay and follow the new one. It can be played again from history as a new command.
+already in the queue stay and follow the new one. One whose app was still opening it ends the same way,
+and is stopped if it opens after all. It can be played again from history as a new command.
 AirPlay and a mirrored phone replace nothing (sections 14 and 15). A cast that AirPlay interrupted is
 `queued` with `detail.code` `interrupted`, at the front of the queue, until it goes on.
 

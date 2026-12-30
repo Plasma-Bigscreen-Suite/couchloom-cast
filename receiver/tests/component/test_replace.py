@@ -154,13 +154,13 @@ async def test_a_cast_that_was_confirmed_late_is_replaced_by_the_one_after_it(tv
     assert tv.command_status(alex, first["command_id"])["detail"] == REPLACED
 
 
-async def test_a_late_confirmation_does_not_forget_what_was_played_since(tv):  # noqa: F811
+async def test_a_late_confirmation_does_not_forget_what_the_queue_played_since(tv):  # noqa: F811
     alex, app = await trusted(tv), fakes_of(tv).players["vacuumtube"]
     app.uncertain_next, app.uncertain_acted = True, False
     await cast(tv, alex, YT)
     await until(lambda: tv.uncertain)
     [item] = tv.uncertain.values()
-    later = await cast(tv, alex, CLIP)
+    later = await cast(tv, alex, CLIP, action="queue")
     await until(lambda: tv.now is not None)
     app.emit(status="playing", item_key=item["item_key"])
     await until(lambda: tv.now is item)
@@ -188,3 +188,111 @@ async def test_a_queued_item_does_not_forget_what_was_played_while_it_opened(tv)
     await settle(tv)
     assert tv.now["media"]["title"] == "Alpine Light"
     assert [i["command_id"] for i in tv.queue] == [played["command_id"]]
+
+
+# -- replaced while its app was still opening it -------------------------------------------------------
+
+
+async def opening(rx, alex, uncertain, action="play_now"):
+    """A video its app was asked for and has not shown: accepted, or not even answered."""
+    app = fakes_of(rx).players["vacuumtube"]
+    if uncertain:
+        app.uncertain_next, app.uncertain_acted = True, False
+    else:
+        app.accept_only = True
+    sent = await cast(rx, alex, YT, action=action)
+    await until(lambda: rx.uncertain or rx.now)
+    item = next(iter(rx.uncertain.values()), rx.now)
+    app.accept_only = False
+    return app, sent, item["item_key"]
+
+
+@pytest.mark.parametrize("uncertain", [False, True], ids=["accepted", "unanswered"])
+async def test_what_opens_after_it_was_replaced_is_stopped(tv, uncertain):  # noqa: F811
+    alex = await trusted(tv)
+    app, first, key = await opening(tv, alex, uncertain)
+    played = await cast(tv, alex, CLIP)
+    await until(lambda: tv.now and tv.now["command_id"] == played["command_id"])
+    await settle(tv)
+    assert app.current is None and tv.uncertain == {}
+    assert tv.command_status(alex, first["command_id"])["detail"] == REPLACED
+    app.emit(status="playing", item_key=key)  # only now it has loaded
+    await settle(tv)
+    assert app.current is None and verbs(tv, "vacuumtube")[-1] == "stop"  # it was playing, and is not now
+    assert tv.now["command_id"] == played["command_id"] and tv.now["status"] == "playing"
+    assert tv.queue == [] and verbs(tv, "direct") == []
+    assert tv.command_status(alex, first["command_id"])["detail"] == REPLACED
+    app.emit(status="playing", item_key=key)  # a person starts it in the app: that is theirs
+    await settle(tv)
+    assert app.current.status == "playing"
+
+
+async def test_a_refused_stop_is_tried_again_with_the_next_news(tv):  # noqa: F811
+    alex = await trusted(tv)
+    app, _, key = await opening(tv, alex, False)
+    await cast(tv, alex, CLIP)
+    await settle(tv)
+    control, refusals = app.control, []
+
+    async def busy(action, value, item_key):
+        refusals.append(action)
+        return ControlResult(False, Problem("not_ready", "It is loading"))
+
+    app.control = busy
+    app.emit(status="playing", item_key=key)
+    await settle(tv)
+    assert refusals == ["stop", "pause"] and app.current.status == "playing"
+    app.control = control
+    app.emit(position=1.0)
+    await settle(tv)
+    assert app.current is None
+
+
+async def test_playing_it_again_is_not_stopped(tv):  # noqa: F811
+    alex = await trusted(tv)
+    app, _, _key = await opening(tv, alex, False)
+    await cast(tv, alex, CLIP)
+    await settle(tv)
+    again = await cast(tv, alex, YT)
+    await settle(tv)
+    app.emit(position=1.0)
+    await settle(tv)
+    assert tv.now["command_id"] == again["command_id"] and app.current.status == "playing"
+
+
+async def test_long_after_it_was_replaced_the_app_is_left_alone(tv, monkeypatch):  # noqa: F811
+    alex = await trusted(tv)
+    monkeypatch.setattr("couchloom_receiver.core.CONFIRM_TIMEOUT", 0.0)
+    app, _, key = await opening(tv, alex, False)
+    await cast(tv, alex, CLIP)
+    await settle(tv)
+    app.emit(status="playing", item_key=key)
+    await settle(tv)
+    assert app.current.status == "playing"
+
+
+@pytest.mark.parametrize("action", ["play_now", "queue"])
+async def test_the_same_app_forgets_what_it_had_not_opened(tv, action):  # noqa: F811
+    """Its own next item is on: the app is not told to stop, and the one before never comes back."""
+    alex = await trusted(tv)
+    app, first, key = await opening(tv, alex, True, action)
+    played = await cast(tv, alex, COAST)
+    await until(lambda: tv.now is not None)
+    await settle(tv)
+    app.emit(item_key=key)  # it shows the first one for a moment
+    await settle(tv)
+    assert tv.now["command_id"] == played["command_id"] and tv.queue == [] and tv.uncertain == {}
+    assert tv.command_status(alex, first["command_id"])["detail"] == REPLACED
+    assert verbs(tv, "vacuumtube") == []
+
+
+async def test_the_same_video_asked_for_twice_plays_as_the_last_one(tv):  # noqa: F811
+    alex = await trusted(tv)
+    app, first, key = await opening(tv, alex, True)
+    app.uncertain_next = True
+    second = await cast(tv, alex, YT)
+    await until(lambda: len(tv.uncertain) == 2)
+    app.emit(status="playing", item_key=key)
+    await settle(tv)
+    assert tv.now["command_id"] == second["command_id"] and tv.queue == [] and tv.uncertain == {}
+    assert tv.command_status(alex, first["command_id"])["detail"] == REPLACED

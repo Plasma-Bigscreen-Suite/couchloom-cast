@@ -252,6 +252,9 @@ class Receiver:
         # item_id -> how it ends, while its player is being asked to stop (``_ending``)
         self.endings: dict[str, tuple[dict[str, Any], str | None]] = {}
         self.uncertain: dict[str, dict[str, Any]] = {}
+        # (player, item key) of what was replaced before its app had opened it -> until when (monotonic)
+        # it is stopped once it opens after all
+        self.replaced: dict[tuple[str, str], float] = {}
         self.showing: set[str] = set()  # command ids whose app screen is being opened now
         self._resolve_log = [0.0, 0]  # the minute being counted, lines written in it
         self.player_infos: dict[str, PlayerInfo] = {}
@@ -2193,6 +2196,8 @@ class Receiver:
             )
             if self._takes_sound(item):
                 await self.sound.take("cast")
+            # what this app opens from now on is meant to play
+            self.replaced = {k: until for k, until in self.replaced.items() if k[0] != player.id}
             try:
                 result = await asyncio.wait_for(player.open(request), OPEN_TIMEOUT)
             except TimeoutError:
@@ -2270,6 +2275,11 @@ class Receiver:
                 self._replace(previous, item)
             else:
                 self._interrupt(previous, item)
+        for other in list(self.uncertain.values()):  # asked for before, and its app has not answered yet
+            if self._replaces(other, item, cmd):
+                del self.uncertain[other["item_id"]]
+                self.queue = [q for q in self.queue if q["item_id"] != other["item_id"]]
+                self._replace(other, item, opened=False)
         status = status if status in ("opening", "ready", "playing", "paused") else "opening"
         item.update(
             {
@@ -2314,22 +2324,32 @@ class Receiver:
         """The same app replaces what it plays by itself, except when it only shows a search."""
         return previous["player"]["id"] != new["player"]["id"] or new["media"]["type"] == "music_search"
 
-    def _replace(self, previous: dict[str, Any], new: dict[str, Any]) -> None:
-        """The new item takes the place of the one before, which ends."""
+    def _replace(self, previous: dict[str, Any], new: dict[str, Any], *, opened: bool = True) -> None:
+        """The new item takes the place of the one before, which ends. An app that was still opening that
+        one may refuse to stop it, or open it afterwards: then it is stopped as soon as the app says so."""
         player = self.registry.players.get(previous["player"]["id"])
         if player is not None and self._elsewhere(previous, new):
-            self._spawn(self._silence(player, previous.get("item_key")))
+            key = previous.get("item_key")
+            if key and (not opened or previous["status"] == "opening" or previous.get("unconfirmed")):
+                self.replaced[player.id, key] = self.clock.monotonic() + CONFIRM_TIMEOUT
+            self._spawn(self._silence(player, key))
         self._set_status(self._cmd(previous["command_id"]), "ended", REPLACED)
         if previous["media"]["ref"] != new["media"]["ref"]:  # else the same file plays again
             self._release(previous)
 
-    async def _silence(self, player: Any, item_key: str | None) -> None:
+    async def _stop_late(self, player_id: str, item_key: str) -> None:
+        """A replaced item has opened after all."""
+        if await self._silence(self.registry.players[player_id], item_key):
+            self.replaced.pop((player_id, item_key), None)
+
+    async def _silence(self, player: Any, item_key: str | None) -> bool:
         """Stop what ``player`` plays; one that cannot stop it now at least pauses it."""
         for action in ("stop", "pause"):
             with contextlib.suppress(Exception):
                 result = await asyncio.wait_for(player.control(action, None, item_key), CALL_TIMEOUT)
                 if result.ok:
-                    return
+                    return True
+        return False
 
     def _interrupt(self, previous: dict[str, Any], new: dict[str, Any]) -> None:
         """The new item borrows the screen; the interrupted one goes to the front of the queue."""
@@ -2470,9 +2490,13 @@ class Receiver:
     def _on_player_state(self, player_id: str, state: PlaybackState | None) -> None:
         if state is None:
             return
+        until = self.replaced.get((player_id, state.item_key or ""), 0.0)
+        if state.status in ("playing", "paused") and self.clock.monotonic() < until:
+            self._spawn(self._stop_late(player_id, state.item_key or ""))
         for pending in list(self.uncertain.values()):
             if (
-                pending["player"]["id"] == player_id
+                pending["item_id"] in self.uncertain  # the one before it may have replaced it
+                and pending["player"]["id"] == player_id
                 and state.item_key == pending.get("item_key")
                 and state.status in ACTIVE_STATUSES
             ):

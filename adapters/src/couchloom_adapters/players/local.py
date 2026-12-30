@@ -295,6 +295,7 @@ class DirectAdapter(AdapterBase):
         if item_key is not None and item_key != state.item_key:
             return refuse("wrong_item", "Something else is playing now")
         allowed = set(state.capabilities) | {"volume_set", "volume_up", "volume_down", "mute", "unmute"}
+        allowed.add("stop")  # also while it opens: it then never starts
         if action not in allowed:
             return refuse("unsupported", f"The video player cannot {action} this")
         try:

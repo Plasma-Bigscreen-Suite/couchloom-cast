@@ -121,6 +121,19 @@ async def test_plays_through_the_proxy_from_the_start_time(real_player, real_sit
     assert player.state().status == "ended"
 
 
+async def test_stopped_while_it_opens_it_never_plays(real_player, real_media):
+    player, _proxy = real_player
+    states = []
+    player.listeners.append(states.append)
+    await player.load(str(real_media / "clip.mp4"), item_key="clip", network=False)
+    assert player.state().status == "opening"
+    await player.control("stop")
+    await asyncio.sleep(1.0)
+    assert {s.status for s in states if s} == {"opening", "ended"} and player.state().status == "ended"
+    await window_closed(player)
+    assert await player.process.command("get_property", "idle-active") is True
+
+
 async def test_a_local_transfer_plays_to_its_end_without_the_proxy(real_player, real_media):
     player, proxy = real_player
     await player.load(str(real_media / "short.mp4"), item_key="transfer", network=False)
