@@ -135,10 +135,7 @@ class ReadOnlyHttp:
                 response = await self._open(session, method, path, query, body, key)
                 async with response:
                     _raise_for(response.status)
-                    data = await response.content.read(MAX_JSON + 1)
-                    if len(data) > MAX_JSON:
-                        raise ImmichError("too_large", "The server's answer is too large")
-                    return json.loads(data)
+                    return json.loads(await _whole(response, MAX_JSON, "The server's answer is too large"))
         except ImmichError:
             raise
         except TimeoutError as exc:
@@ -154,10 +151,7 @@ class ReadOnlyHttp:
                 response = await self._open(session, "GET", path, query, None, True)
                 async with response:
                     _raise_for(response.status)
-                    data = await response.content.read(limit + 1)
-                    if len(data) > limit:
-                        raise ImmichError("too_large", "The picture is too large")
-                    return data, response.content_type
+                    return await _whole(response, limit, "The picture is too large"), response.content_type
         except ImmichError:
             raise
         except (TimeoutError, aiohttp.ClientError, OSError) as exc:
@@ -177,6 +171,17 @@ class ReadOnlyHttp:
                     yield chunk
         finally:
             await session.close()
+
+
+async def _whole(response: aiohttp.ClientResponse, limit: int, too_large: str) -> bytes:
+    """The body to its end. ``content.read(n)`` gives only what has arrived so far. One that breaks off
+    is aiohttp's ``ClientPayloadError``, so nobody gets, or keeps, a part of a picture."""
+    data = bytearray()
+    async for chunk in response.content.iter_chunked(65536):
+        data += chunk
+        if len(data) > limit:
+            raise ImmichError("too_large", too_large)
+    return bytes(data)
 
 
 def _raise_for(status: int) -> None:
