@@ -8,8 +8,10 @@ import asyncio
 import pytest
 from couchloom_protocol.ports import ControlResult, Problem
 
+from couchloom_receiver.util import ApiError
+
 from ..conftest import COAST, YT, cast, fakes_of, settle
-from .test_airplay import air, shot, song, trusted, tv  # noqa: F401 - the fixture
+from .test_airplay import air, shot, song, stop_body, trusted, tv  # noqa: F401 - the fixture
 from .test_core_media import submit, upload
 from .test_core_playback import until
 
@@ -296,3 +298,78 @@ async def test_the_same_video_asked_for_twice_plays_as_the_last_one(tv):  # noqa
     await settle(tv)
     assert tv.now["command_id"] == second["command_id"] and tv.queue == [] and tv.uncertain == {}
     assert tv.command_status(alex, first["command_id"])["detail"] == REPLACED
+
+
+# -- skipped or stopped while its app was still opening it ---------------------------------------------
+
+
+@pytest.mark.parametrize("queued", [False, True], ids=["nothing-next", "next"])
+async def test_what_opens_after_it_was_skipped_is_stopped(tv, queued):  # noqa: F811
+    alex = await trusted(tv)
+    app, first, key = await opening(tv, alex, False)
+    if queued:
+        following = await cast(tv, alex, CLIP, action="queue")
+    await tv.queue_skip(alex)
+    await settle(tv)
+    app.emit(status="playing", item_key=key)  # only now it has loaded
+    await settle(tv)
+    assert app.current is None
+    status = tv.command_status(alex, first["command_id"])
+    assert status["status"] == "ended" and status["detail"]["code"] == "skipped"
+    assert (tv.now and tv.now["command_id"]) == (following["command_id"] if queued else None)
+    assert verbs(tv, "direct") == [] and tv.queue == []
+
+
+async def test_skipping_to_the_same_video_plays_it(tv):  # noqa: F811
+    alex = await trusted(tv)
+    app, _, _key = await opening(tv, alex, False)
+    again = await cast(tv, alex, YT, action="queue")
+    await tv.queue_skip(alex)
+    await settle(tv)
+    app.emit(position=1.0)
+    await settle(tv)
+    assert tv.now["command_id"] == again["command_id"] and app.current.status == "playing"
+
+
+async def test_an_item_that_played_is_skipped_without_watching_its_app(tv):  # noqa: F811
+    alex, app = await trusted(tv), fakes_of(tv).players["vacuumtube"]
+    await cast(tv, alex, YT)
+    await settle(tv)
+    key = tv.now["item_key"]
+    await tv.queue_skip(alex)
+    app.emit(status="playing", item_key=key)  # someone starts it in the app
+    await settle(tv)
+    assert app.current.status == "playing"
+
+
+@pytest.mark.parametrize("silent", [False, True], ids=["refuses", "does-not-answer"])
+async def test_stop_works_while_the_app_opens(tv, monkeypatch, silent):  # noqa: F811
+    alex = await trusted(tv)
+    app, first, key = await opening(tv, alex, False)
+    queued = await cast(tv, alex, CLIP, action="queue")
+    control = app.control
+    if silent:
+        monkeypatch.setattr("couchloom_receiver.core.CALL_TIMEOUT", 0.01)
+
+        async def hangs(action, value, item_key):
+            await asyncio.sleep(60)
+
+        app.control = hangs
+    body = stop_body(tv)
+    assert (await tv.control(alex, body))["ok"] is True
+    app.control = control
+    app.emit(status="playing", item_key=key)
+    await settle(tv)
+    assert app.current is None and tv.now is None
+    status = tv.command_status(alex, first["command_id"])
+    assert status["status"] == "ended" and status["detail"]["code"] == "stopped"
+    assert shot(tv)["queue"]["paused_reason"] == "stopped"
+    assert [i["command_id"] for i in tv.queue] == [queued["command_id"]]
+
+
+async def test_only_stop_is_taken_while_the_app_opens(tv):  # noqa: F811
+    alex = await trusted(tv)
+    await opening(tv, alex, False)
+    with pytest.raises(ApiError) as refused:
+        await tv.control(alex, stop_body(tv, "pause"))
+    assert refused.value.code == "unsupported" and tv.now["status"] == "opening"

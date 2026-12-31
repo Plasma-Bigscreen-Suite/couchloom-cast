@@ -108,10 +108,16 @@ stopped, skipped or replaced, so what is queued behind it waits. A status carrie
 
 **Play now replaces** (2026-12-30). A cast that plays now ends the cast that was on: that command is
 `ended` with `detail.code` `replaced`, its player is stopped, and it does not go to the queue. Items
-already in the queue stay and follow the new one. One whose app was still opening it ends the same way,
-and is stopped if it opens after all. It can be played again from history as a new command.
+already in the queue stay and follow the new one. The one before goes on until the new one is opened, so one
+that was itself still opening may show or play for a moment. It can be played again from history as a new command.
 AirPlay and a mirrored phone replace nothing (sections 14 and 15). A cast that AirPlay interrupted is
 `queued` with `detail.code` `interrupted`, at the front of the queue, until it goes on.
+
+**Ended while its app was still opening it** (2026-12-31), because it was replaced, skipped or stopped: the
+command is `ended` at once and never becomes `now_playing` again. The receiver asks the app to stop, and
+once more when the app reports within 60 s that it plays, so it may show or play for a moment. An app that
+reports later, or offers neither stop nor pause (the browser), is left alone, as is one that the next item
+opens in; a restart of the receiver forgets the 60 s.
 
 Routing and progress (added 2026-12-23, `info.capabilities.player_availability` and `.command_progress`):
 
@@ -173,7 +179,7 @@ line for the person at the TV.
 ## 7. Queue, control, remote
 
 - `POST /api/v1/queue/move` `{"item_id","before": item_id|null,"base_revision"}` → `stale_revision` returns the current queue. `DELETE /api/v1/queue/{item_id}`, `POST /api/v1/queue/skip`, `POST /api/v1/queue/{item_id}/retry`, `POST /api/v1/queue/clear`. Guests: only their own `queued` items.
-- `POST /api/v1/control` `{"command_id","action":"play"|"pause"|"stop"|"seek"|"seek_by"|"next"|"previous"|"volume_set"|"volume_up"|"volume_down"|"mute"|"unmute"|"captions"|"shuffle"|"repeat","value"?,"item_id"}`. Rejected with `unsupported` unless listed in `now_playing.capabilities` / `volume.mode`; `item_id` must be the current item (no seek on something that replaced it).
+- `POST /api/v1/control` `{"command_id","action":"play"|"pause"|"stop"|"seek"|"seek_by"|"next"|"previous"|"volume_set"|"volume_up"|"volume_down"|"mute"|"unmute"|"captions"|"shuffle"|"repeat","value"?,"item_id"}`. Rejected with `unsupported` unless listed in `now_playing.capabilities` / `volume.mode` (`stop` is also accepted while `status` is `opening`, section 5); `item_id` must be the current item (no seek on something that replaced it).
 - `POST /api/v1/remote` `{"key":"up"|"down"|"left"|"right"|"ok"|"back"|"home"}` (permission `remote`; closed list). `POST /api/v1/remote/text` `{"text"}` only while the receiver reports a focused, authorized text field. `POST /api/v1/remote/power` `{"on":bool}` (permission `wake` for on).
 - Photos: `POST /api/v1/photos/control` `{"action":"next"|"previous"|"goto"|"play"|"pause"|"options","index"?,"options"?}`. `GET /api/v1/immich/albums`, `GET /api/v1/immich/albums/{id}` (permission `private_albums`), thumbnails only through `/api/v1/art/`.
 - Transfers: `POST /api/v1/transfers` `{"name","size","mime"}` → `{"transfer_id","chunk"}`; `PUT /api/v1/transfers/{id}?offset=n` (raw bytes, bounded); `DELETE /api/v1/transfers/{id}`. Size cap and free-space check on the receiver; files are removed on cancel, expiry, session end and at start-up after a crash.
