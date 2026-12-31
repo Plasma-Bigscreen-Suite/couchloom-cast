@@ -151,6 +151,61 @@ async def test_server_failures_become_plain_problems(serve, monkeypatch):
     assert not status.ok and status.problem.code == "provider_unavailable"
 
 
+def in_parts(body: bytes, kind: str, *, says: int | None = None):
+    """A body that comes piece by piece, as a large one does. ``says``: the length it claims."""
+
+    async def handler(request):
+        response = web.StreamResponse(headers={"Content-Type": kind})
+        response.content_length = len(body) if says is None else says
+        await response.prepare(request)
+        for at in range(0, len(body), 50_000):
+            await response.write(body[at : at + 50_000])
+            await asyncio.sleep(0.002)
+        if says is not None:
+            request.transport.close()
+        return response
+
+    return handler
+
+
+async def test_large_pictures_and_album_lists_come_whole(serve):
+    picture = JPEG + os.urandom(900_000)
+    albums = [{"id": fx.ITALIAN_ALBUM, "albumName": f"Album {n}", "assetCount": n} for n in range(8000)]
+    listing = json.dumps(albums).encode()
+    thumbnail = f"/api/assets/{fx.RED_BICYCLE}/thumbnail"
+    base = await serve(
+        {
+            ("GET", thumbnail): in_parts(picture, "image/jpeg"),
+            ("GET", "/api/albums"): in_parts(listing, "application/json"),
+        }
+    )
+    http = ReadOnlyHttp(base, fx.IMMICH_KEY)
+    source = ImmichPhotoSource(http)
+    assert await source.thumbnail(fx.RED_BICYCLE) == (picture, "image/jpeg")
+    assert len(listing) > 400_000 and len(await source.albums()) == 8000
+    # Exactly as much as is allowed, and one byte more
+    assert (await http.bytes(thumbnail, limit=len(picture)))[0] == picture
+    with pytest.raises(ImmichError) as info:
+        await http.bytes(thumbnail, limit=len(picture) - 1)
+    assert info.value.code == "too_large"
+
+
+async def test_a_picture_that_breaks_off_is_no_picture(serve):
+    """So the receiver keeps nothing of it, and asks again the next time."""
+    part = JPEG + os.urandom(300_000)
+    base = await serve(
+        {
+            ("GET", f"/api/assets/{fx.RED_BICYCLE}/thumbnail"): in_parts(part, "image/jpeg", says=900_000),
+            ("GET", "/api/albums"): in_parts(b"[" + b" " * 300_000, "application/json", says=900_000),
+        }
+    )
+    source = ImmichPhotoSource(ReadOnlyHttp(base, fx.IMMICH_KEY))
+    assert await source.thumbnail(fx.RED_BICYCLE) is None
+    with pytest.raises(ImmichError) as info:
+        await source.albums()
+    assert info.value.code == "provider_unavailable"
+
+
 async def test_albums_assets_share_links_and_pictures(photos, immich):
     assert [(a.title, a.count) for a in await photos.albums()] == [("Italian summer", 9)]
     album, items = await photos.album(fx.ITALIAN_ALBUM)
