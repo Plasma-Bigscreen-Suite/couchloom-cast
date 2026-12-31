@@ -1601,6 +1601,19 @@ class Receiver:
         message = f"{name} accepted this but has not confirmed that it plays"
         self._set_status(cmd, "opening", {"code": "uncertain", "message": message, **_player_of(item)})
 
+    async def _ask_controls(self, item: dict[str, Any]) -> None:
+        """A player may say what it can do before it has answered the open, when the item is not current
+        yet, and then nothing for long: photos do so until the next one. They could not be stopped."""
+        try:
+            player = self.registry.players[item["player"]["id"]]
+            state = await asyncio.wait_for(player.state(), CALL_TIMEOUT)
+        except Exception as error:
+            LOG.info("%s did not say what it can do: %s", item["player"]["name"], type(error).__name__)
+            return
+        # What it said by itself meanwhile is newer.
+        if self.now is item and not item["capabilities"] and state is not None:
+            self._on_player_state(item["player"]["id"], state)
+
     def _idle(self) -> bool:
         return self.now is None or self.now["status"] in TERMINAL_STATUSES
 
@@ -2289,6 +2302,8 @@ class Receiver:
             self._spawn(self._present(item))
         if status == "opening":
             self._spawn(self._confirm_open(item), loop=True)
+        elif status in ("playing", "paused"):
+            self._spawn(self._ask_controls(item))
         if item["media"]["type"] in PHOTO_TYPES:
             self._spawn(self._start_photos(item))
         elif self.photos is not None:

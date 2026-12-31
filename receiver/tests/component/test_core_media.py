@@ -153,6 +153,53 @@ async def test_a_photo_ending_ends_the_slideshow(rx):
     assert rx.photos is None and rx.now is None
 
 
+async def test_photos_can_be_stopped_during_the_first_one(rx):
+    """The viewer says what plays before it answers the open, and then not before the next photo."""
+    alex = await trusted(rx)
+    await show(rx, alex, {"album_id": ALBUM, "asset_ids": []})
+    offered = rx.snapshot(alex)["now_playing"]["capabilities"]
+    assert offered == ["play", "pause", "next", "previous", "stop"]
+    body = {"command_id": uuid.uuid4().hex, "item_id": rx.now["item_id"], "action": "stop"}
+    assert (await rx.control(alex, body))["ok"] is True
+    await settle(rx)
+    assert rx.now is None and rx.photos is None
+
+
+async def test_what_a_player_says_by_itself_is_not_overtaken_by_a_question(rx):
+    """Its answer to that question may be older than its news, or about something else by now."""
+    alex = await trusted(rx)
+    viewer = fakes_of(rx).players["immich_viewer"]
+    asked, answer = asyncio.Event(), asyncio.Event()
+
+    async def slow():
+        old = viewer.current
+        asked.set()
+        await answer.wait()
+        return old
+
+    viewer.state = slow
+    await show(rx, alex, {"album_id": ALBUM, "asset_ids": []})
+    await asyncio.wait_for(asked.wait(), 5)
+    viewer.emit(status="paused", rate=0.0)
+    await settle(rx)
+    answer.set()
+    await settle(rx)
+    assert rx.now["status"] == "paused"
+
+
+async def test_a_player_that_cannot_say_what_plays_keeps_its_cast(rx, caplog):
+    caplog.set_level(logging.INFO, "couchloom_receiver.core")
+    alex = await trusted(rx)
+
+    async def gone():
+        raise ConnectionError
+
+    fakes_of(rx).players["immich_viewer"].state = gone
+    await show(rx, alex, {"album_id": ALBUM, "asset_ids": []})
+    assert rx.now["status"] == "playing" and rx.now["capabilities"] == []
+    assert "Immich did not say what it can do: ConnectionError" in caplog.text
+
+
 async def test_a_cast_after_photos_ends_them(rx):
     alex = await trusted(rx)
     await show(rx, alex, {"asset_ids": ["a-red-bicycle"]})
