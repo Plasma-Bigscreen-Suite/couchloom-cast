@@ -645,8 +645,14 @@ to the home screen, which stays where it is; the owner sees `under_mirror: true`
 `paused`, with `background: true` (otherwise the key is absent). A client that does not know the key shows a
 paused cast, which is true. `play` brings a film to the front and plays it on; `pause` keeps it paused, also
 when it is in front again. Under a mirrored screen `play` is `conflict`, with a `message` that says so and
-whether it goes on by itself: the mirror is over it. What a person had paused stays paused. Casts in other apps (Stremio TV, VacuumTube,
+whether it goes on by itself: the mirror is over it. What a person had paused stays paused.
+Casts in other apps (Stremio TV, VacuumTube,
 Couchside) are those apps' affair.
+
+**Known limit:** that a film was left is only known about a second after Home. When a mirror is asked for up to
+about 1 s after Home, or just before it, the film counts as resting for the mirror (`under_mirror: true`) and comes
+to the front when that ends. Counted to the phone's first picture that is up to about 1.3 to 1.7 s after Home.
+Photos are not affected.
 
 **How the TV knows.** The TV app sends `mirror.show {mirror_id, shown: false}` when the home screen came up
 over a mirror (`conflict`: this one cannot wait; the app ends it instead), and `shown: true` when Couchloom Cast is in

@@ -154,7 +154,7 @@ that sends `background` (CONTRACT section 16); with an older one, Home ends the 
 | B24 | Two seconds after a mirror started, and one after it came back, open a Glance panel; turn the phone while it is open | the panel has the remote's keys until it closes, then the mirror | manual, needs hardware |
 | B25 | From B01 with a phone that stops capturing while it waits, open "Screen mirroring" | "Waiting for the screen of …" until the picture is there; nothing about the sound before that | manual, needs hardware |
 | B26 | From B01, end the TV app (`pkill -f couchloom_cast_tv`), cast photos, open the task list | the photos are shown; "Screen mirroring" is there and brings the mirror back | manual, needs hardware |
-| B27 | Cast a film, press Home (and again: open another app), mirror a phone, end the mirror; the same with photos | the home screen, or that app, is there again; the film or the photos stay paused until they are opened | manual, needs hardware |
+| B27 | Cast a film, press Home (and again: open another app), wait 2 seconds, mirror a phone, end the mirror; the same with photos, without the wait | the home screen, or that app, is there again; the film or the photos stay paused until they are opened. Known: a film comes to the front when the mirror was asked for up to about 1 s after Home, or just before it | manual, needs hardware |
 
 ## Casting
 

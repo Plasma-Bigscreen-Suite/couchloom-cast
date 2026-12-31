@@ -195,7 +195,9 @@ A mirrored phone is a session, not a question, so T12 holds the screen and every
   does not bring the mirror back while it shows photos; "Screen mirroring" does. That minimizes the app's
   window with everything else, so when the mirror ends the app opens it again for the photos, which rest until
   then. Not after Home, and not for photos that the person had left before the mirror (they have no
-  `now_playing.under_mirror`). An app that the receiver starts while a mirror waits (the one that had it is gone) puts
+  `now_playing.under_mirror`; a film that was left has it all the same when the mirror was asked for up to about
+  1 s after Home, or just before it, see CONTRACT section 16).
+  An app that the receiver starts while a mirror waits (the one that had it is gone) puts
   "Screen mirroring" into the task list, minimized; one that a person opens does not, as it may not be the only
   one, but brings the mirror back.
   Otherwise it sends `mirror.stop` with `restore_focus: false`, and the session ends. Closing "Screen
