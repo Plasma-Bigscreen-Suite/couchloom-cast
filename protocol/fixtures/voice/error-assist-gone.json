@@ -1,0 +1,11 @@
+{
+ "_comment": "The assistant stopped after the request had been sent: it may have been carried out.",
+ "_schema": "assist_error",
+ "value": {
+  "type": "error",
+  "code": "unavailable",
+  "reason": "assist_gone",
+  "message": "The assistant stopped",
+  "action_may_have_run": true
+ }
+}

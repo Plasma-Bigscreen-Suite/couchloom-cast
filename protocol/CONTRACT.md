@@ -35,6 +35,12 @@ With no `browser_origin` configured, the browser listener serves only a page tha
 enable browser pairing; nothing is ever served that asks a person to bypass a certificate warning.
 The bridge's bearer token and the Immich, Music Assistant and Home Assistant credentials never leave the receiver.
 
+On each network listener the TLS handshake and then the first whole request, with its body, have 10 s each, and
+so has the body of a later request. At most 128 connections that never carried a valid credential are open,
+counted from the moment they are accepted, before TLS: one more closes another, of the address that holds the
+most, idle ones first. A connection that carried a valid credential (a token, a cookie, or in a pairing or a
+guest's joining the code, offer or invite) has no such limit.
+
 Discovery: mDNS `_couchloom-cast._tcp`, TXT `tv_id`, `name`, `protocol=1`, `fp=<first 16 chars of the pin>`. Never a secret.
 
 ## 3. Identities and roles
@@ -44,7 +50,7 @@ Discovery: mDNS `_couchloom-cast._tcp`, TXT `tv_id`, `name`, `protocol=1`, `fp=<
 | Role | Gets |
 |---|---|
 | `owner` | Local UI socket only. Everything. |
-| `device` | A paired phone or browser. Permissions per device: `interrupt` (`play_now`, `ask`, `queue_only`, `block`; new devices start at `ask`), `wake`, `remote`, `private_albums`, `history`, `configure` (section 13; false for new devices). A device can never change its own permissions. |
+| `device` | A paired phone or browser. Permissions per device: `interrupt` (`play_now`, `ask`, `queue_only`, `block`; new devices start at `ask`), `wake`, `remote`, `private_albums`, `history`, `configure` (section 13; false for new devices), `assist_use`, `assist_remote_audio`, `assist_text` (section 17; false for every device until the owner grants them). A device can never change its own permissions. |
 | `guest` | One TV, until the invite ends. May resolve, queue, ask to play now, see the queue (titles and first names only), manage its own pending items. Nothing else. |
 
 Every route checks the role and permission on the receiver. Errors use
@@ -415,10 +421,11 @@ and when the TV asks (`couchloom-cast-update.path`). The receiver never installs
 - **Local socket.** `update.request {force?: bool}` → the `update` object. `unavailable` without an
   updater; `conflict` while something would be interrupted (`busy` below) unless `force` is true,
   so the TV app asks the person first. A request while one is under way changes nothing unless
-  `force`. `update.status` → [`update_status`] `{"busy": "playing"|"mirroring"|"transfer"|null,
+  `force`. `update.status` → [`update_status`] `{"busy": "playing"|"mirroring"|"transfer"|"assistant"|null,
   "update"}`: the updater asks this before it installs. `busy`: `playing` while `now_playing` is
   `opening`, `ready`, `playing` or `paused` or a slideshow plays; `mirroring` while a mirror is
-  open; `transfer` while a file is `receiving` or `validating`.
+  open; `transfer` while a file is `receiving` or `validating`; `assistant` while a phone's
+  request to the assistant runs (section 17).
 - **After a start-up (2026-12-25).** 60 s after the receiver starts or the TV wakes from sleep, when
   the last result is `failed` or `skipped` or the run was interrupted, `update.auto` is true and no
   updater runs, the receiver writes `request` with `"auto": true` by itself: once for each start-up, at
@@ -596,3 +603,192 @@ film plays on untouched.
   trusted. With `anyone` it is a guest: when something plays the receiver disconnects it, and the TV asks
   with a `note` to connect again. Allowed, it gets in within two minutes; declined or unanswered, it is
   turned away for two minutes without another question.
+
+## 17. The assistant from a phone (2026-12-29)
+
+Additive; logged in `CHANGES.md`. A paired phone is the TV's microphone and keyboard for its assistant
+(Couchloom Assist): it sends speech or a typed request, and gets what was heard and the answer. The
+receiver checks who asks and passes the request on inside the TV; speech is recognised and actions are
+decided by the TV's own Home Assistant pipeline. Neither the receiver nor the phone holds a Home Assistant
+credential for it. This section is all a client needs; the fixtures are `responses/info-assist.json`,
+`assist-status*.json`, `snapshot-device-assist.json`, `event-assist.json` and the folder `voice/`.
+
+### 17.1 Whether to offer it
+
+`GET /api/v1/info` has `"capabilities": {"assist": {"protocol": 1}}` when this receiver speaks this
+section. **Only then** may a client use the routes below. It does not say whether an assistant is
+installed or who may use it.
+
+Three permissions, set by the owner on the TV (`devices.set_permission`), all false for every device until
+then, also for one paired before they existed:
+
+| Permission | Allows |
+|---|---|
+| `assist_use` | Any use of the assistant from this device. The other two do nothing without it. |
+| `assist_remote_audio` | Sending this device's microphone audio (`source` `phone_microphone`). |
+| `assist_text` | Sending typed requests (`source` `text`). |
+
+Guests never have them. They are in `you.permissions` and the `permissions` event like the others. A device
+with `assist_use` also gets `"assist": {"available": bool, "reason": string|null}` in its snapshot, and the
+event `assist` with the same body when it changes; when `assist_use` is granted, the `permissions` event is
+followed by an `assist` event. Nobody else gets either, and a busy assistant is not announced.
+
+### 17.2 Status
+
+`GET /api/v1/assist` [`assist_status`], for a paired device with any permissions; a guest gets `403`.
+
+```jsonc
+{"protocol":1,"available":true,
+ "reason":null|"not_installed"|"outdated"|"not_configured"|"disconnected"|"locked",
+ "busy":false,                                       // a turn runs on this TV, anybody's
+ "allowed":{"use":true,"audio":true,"text":false},   // this device
+ "sources":["phone_microphone","text"],              // what the TV takes now; empty while unavailable
+ "destinations":["tv","silent"],
+ "audio":{"encoding":"pcm_s16le","sample_rate":16000,"channels":1,"frame_ms":20},
+ "live_transcription":false,                         // true: `transcript` messages with final false come
+ "limits":{"listen_seconds":15,"hold_seconds":30,"text_chars":500,"burst_ms":2000,"starts_per_minute":12},
+ "conversation":{"open":false,"expires_in":0}}       // this device's own; seconds
+```
+
+`reason`: no assistant on this TV; one too old for this; not set up with Home Assistant; Home Assistant does
+not answer; the TV's screen is locked. Ignore sources, destinations and keys you do not know.
+
+### 17.3 A session
+
+`GET /api/v1/assist/session` upgrades to a WebSocket: **one socket, one turn**. Everything about the turn
+stays on it. Authentication is that of `GET /api/v1/events`: the bearer token in the `Authorization` header
+on the native listener; the cookie and an exact `Host` and `Origin` on the browser listener, without the CSRF
+header, which a browser cannot send with a WebSocket. Never put a token or text in the
+URL. Refused before the upgrade with an ordinary error body: `401 unauthorized`; `403 forbidden` (a guest, or
+no `assist_use`); `429 rate_limited` with `Retry-After` (more than 12 sockets in a minute from this device).
+
+Text frames are JSON objects with `type`; binary frames are audio. The receiver refuses unknown types and
+unknown keys; a client ignores unknown types and keys from the TV.
+
+**Phone → TV**
+
+`start` [`assist_start`], the first message, within 5 s of the upgrade:
+
+```jsonc
+{"type":"start","command_id":"…","source":"phone_microphone","mode":"tap"|"hold",
+ "audio":{"encoding":"pcm_s16le","sample_rate":16000,"channels":1},
+ "destination":"tv"|"silent","new_conversation":false}
+{"type":"start","command_id":"…","source":"text","text":"turn off the hallway light",
+ "destination":"tv"|"silent","new_conversation":false}
+```
+
+| Key | Rule |
+|---|---|
+| `command_id` | 16 to 64 of `[A-Za-z0-9_-]`, made once for each press or sent text. Used again within 10 minutes, it is `conflict`/`duplicate` and nothing runs; the receiver keeps every one for that long. |
+| `source` | Needs its permission. |
+| `mode` | Audio only, required. `tap`: Home Assistant hears when the speech ends. `hold`: the phone says so with `audio_end`. |
+| `audio` | Audio only, required. These values are the only ones. |
+| `text` | Text only, required. 1 to 500 Unicode code points after trimming, one line, no control characters. |
+| `destination` | Optional, `tv`. `tv`: the TV shows and speaks the answer, and ducks what plays as for its own remote. `silent`: the TV shows and says nothing; the answer is text on the phone. What the request does happens either way. |
+| `new_conversation` | Optional, false. True forgets this device's open conversation first. |
+
+Binary frames: only after `ready`, only for `phone_microphone`, only while the state is `listening`. Raw PCM,
+signed 16-bit little-endian, 16 kHz, mono; an even number of bytes from 320 to 3200 (10 to 100 ms); 640
+(20 ms) is best. The phone fills a last piece shorter than 320 bytes with zero bytes up to 320, or drops it: a
+shorter frame ends the turn. A frame that comes after the state left `listening` was on its way and is dropped.
+
+`{"type":"audio_end"}` [`assist_audio_end`]: no more audio, in either mode. Once. One that crosses the end
+of `listening` on its way is ignored.
+
+`{"type":"cancel"}` [`assist_cancel`]: stop the turn. At any time after `start`, any number of times. It also
+stops the TV speaking the answer. It cannot undo what Home Assistant has already done.
+
+**TV → phone**
+
+- `ready` [`assist_ready`] `{"state":"listening"|"processing","continues":bool,"limits":{"listen_seconds",
+  "hold_seconds"},"live_transcription":bool}`: the turn was accepted. `processing` for text. `continues`: it
+  goes on with this device's conversation.
+- `state` [`assist_state`] `{"state":"listening"|"processing"|"executing"|"responding"}`, on a change.
+  **Leaving `listening` means: stop the recorder.**
+- `transcript` [`assist_transcript`] `{"text","final"}`: all that was heard so far; `final: false` only with
+  `live_transcription`. Not for a typed request.
+- `response` [`assist_response`] `{"text","final"}`: all of the answer so far. May not come at all.
+- Then exactly one of these, and the socket closes:
+  - `result` [`assist_result`] `{"transcript","response","action","follow_up","reply_seconds","spoken"}`.
+    `action`: Home Assistant did something, not only answered. `follow_up`: it asked back; offer "Tap to
+    answer" for `reply_seconds`. The TV never opens the phone's microphone. `spoken` `tv`|`none`. It comes when
+    the answer is known: the TV may still be speaking.
+  - `cancelled` [`assist_cancelled`] `{"reason"}`: `client`, `tv` (somebody at the TV cancelled or took over),
+    `locked`, `revoked` (this device was removed, signed out or got a new token; close 4401), `permission`
+    (`assist_use` or the permission of the source was taken away; close 4403), `shutdown` (close 1001). Act on the
+    reason: some platforms cannot read close codes from 4000 up.
+  - `error` [`assist_error`] `{"code","reason","message","action_may_have_run"}`. `message` is for a person and
+    never holds what was said. `action_may_have_run`: the request had reached the agent, so say that it may
+    have been carried out.
+
+Texts are at most 4000 characters.
+
+| `code` | `reason` | When |
+|---|---|---|
+| `invalid_request` | `malformed`, `unexpected` | Bad JSON, an unknown key or type, a bad frame size; a message that does not belong here. |
+| `forbidden` | `permission` | The permission of this `source` is missing. |
+| `conflict` | `busy` | Another turn runs on this TV, or this device has another session. |
+| `conflict` | `duplicate` | This device used this `command_id` in the last 10 minutes. |
+| `unavailable` | `not_installed`, `outdated`, `not_configured`, `disconnected`, `locked` | As in the status. |
+| `unavailable` | `assist_gone` | The assistant stopped during the turn. |
+| `unavailable` | `stalled` | No audio for 3 s while listening, or the TV could not take it on. |
+| `unsupported` | `source`, `destination`, `encoding` | Not offered by this TV. |
+| `too_large` | `too_long`, `overflow` | More audio than a turn may have; audio faster than allowed, or Home Assistant taking more than about three seconds to start while the speech waits on the TV. |
+| `expired` | `no_speech`, `timeout` | Nothing was heard; no answer in time. |
+| `internal` | `speech`, `intent`, `internal` | Recognition failed, the agent failed, anything else. |
+
+Close codes: 1000 after a terminal message; 1001 the receiver stops; 1008 after `invalid_request`; 4401 the
+device was removed, signed out or got a new token; 4403 `assist_use` or the permission of the source was taken
+away; 4408 no `start` in 5 s (without a terminal message); 4409 after `overflow` and `too_long`, or when the
+phone does not read what it is sent; 1009 after a message of more than 8192 bytes.
+
+### 17.4 Limits
+
+One turn for each TV, whoever started it, and one session socket for each device. 12 sockets a minute for each
+device. Audio comes at the speed of speech: 32 000 bytes/s, with 96 000 bytes of slack, so the first 2 s may be
+sent at once. A turn takes at most `hold_seconds` + 2 s of audio with `hold`, `listen_seconds` + 60 s with
+`tap`, and never more than 90 s. On its way to the assistant at most 160 000 bytes (5 s) wait: a full start buffer
+and three seconds of live audio. Three seconds without a frame while listening end the turn. A session ends 200 s
+after `start`. A text message has at most 8192 bytes. The receiver pings every 10 s.
+
+### 17.5 When the socket breaks
+
+- While listening, before `audio_end`: the turn is cancelled. A broken socket is never the end of the speech, so
+  half a sentence is never carried out.
+- After `audio_end` or the end of listening, and for text after `ready`: the turn runs to its end on the TV, as
+  its destination says. Nothing is kept for the phone. Say that the request may have been carried out.
+- **Never send a `start` again by yourself.** A person's second try is a new `command_id`.
+- The receiver remembers nothing over a restart: no turn, conversation or `command_id`.
+
+### 17.6 The button
+
+- Button down: record into a buffer (2 s at most) and open the socket, both at once.
+- Up within 400 ms: a tap. Send `start` with `mode` `tap`; a second tap sends `audio_end`.
+- Still down at 400 ms: a hold. Send `start` with `mode` `hold`; letting go sends `audio_end`.
+- After `ready` send the buffer first, then live frames, so the first word is not lost. Letting go, or the
+  second tap, before `ready` keeps the buffer: after `ready` send it, then `audio_end`.
+- If `ready` has not come when the buffer is full, do not drop the oldest audio: stop recording, close the
+  socket and say that the TV did not answer.
+- Record only between button down and the end of `listening`, only with the app in front, and show it.
+
+### 17.7 Conversations
+
+The receiver keeps one conversation for each device in memory, for the time the assistant gives (300 s), and
+uses it for that device's next turn unless `new_conversation` is set. Its id is never sent to a phone and never
+used for another device or for the TV's own remote and wake word. It is forgotten when the device is removed,
+when `assist_use` is taken away and when the assistant restarts.
+
+### 17.8 Privacy
+
+Audio, transcripts, typed requests and answers are held in memory while the turn runs. They are not
+written to disk, not put into the history and not logged; the log has one line for each turn with the device id,
+source, mode, destination, duration, bytes and outcome. They go only to the socket that started the turn: the
+events socket, the TV app's socket and Home Assistant's view of Couchloom Cast never carry them.
+
+### 17.9 Flows
+
+`fixtures/voice/flows/*.json` [`assist_flow`] are whole sessions as ordered lists of `{"from":"phone"|"tv",
+"message"|"binary_bytes"|"close", "note"?}`: `tap`, `hold`, `text`, `follow-up` (two sockets), `cancel`, `busy`,
+`revoke`. A client and a receiver are right when each can play its side. How many frames there are and how
+`state` and `response` are split is an example; the order of the others is not. `fixtures/voice/invalid/*.json`
+are `start` messages to refuse, with the answer in `_error`; `voice/tone-1s.pcm` is one second of a 440 Hz tone.

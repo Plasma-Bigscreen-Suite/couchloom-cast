@@ -1,0 +1,13 @@
+{
+ "_comment": "The assistant lost its connection to Home Assistant. Only devices with `assist_use` get this event.",
+ "_schema": "event",
+ "value": {
+  "type": "event",
+  "revision": 31,
+  "event": "assist",
+  "data": {
+   "available": false,
+   "reason": "disconnected"
+  }
+ }
+}

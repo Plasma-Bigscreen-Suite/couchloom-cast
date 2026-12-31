@@ -1,0 +1,12 @@
+{
+  "_comment": "The caller does not own org.bigscreen.Cast.",
+  "_schema": "assist_input_reply",
+  "value": {
+    "id": "7f3c0000000000000000000000000001",
+    "ok": false,
+    "error": {
+      "code": "untrusted",
+      "message": "only Couchloom Cast may open an input"
+    }
+  }
+}

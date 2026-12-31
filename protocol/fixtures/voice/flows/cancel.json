@@ -1,0 +1,60 @@
+{
+ "_comment": "The phone cancels while it is still recording.",
+ "_schema": "assist_flow",
+ "value": [
+  {
+   "from": "phone",
+   "message": {
+    "type": "start",
+    "command_id": "fixture-voice-command-cancel-1",
+    "source": "phone_microphone",
+    "mode": "tap",
+    "destination": "tv",
+    "new_conversation": false,
+    "audio": {
+     "encoding": "pcm_s16le",
+     "sample_rate": 16000,
+     "channels": 1
+    }
+   }
+  },
+  {
+   "from": "tv",
+   "message": {
+    "type": "ready",
+    "state": "listening",
+    "continues": false,
+    "limits": {
+     "listen_seconds": 15,
+     "hold_seconds": 30
+    },
+    "live_transcription": false
+   }
+  },
+  {
+   "from": "phone",
+   "binary_bytes": 640
+  },
+  {
+   "from": "phone",
+   "binary_bytes": 640
+  },
+  {
+   "from": "phone",
+   "message": {
+    "type": "cancel"
+   }
+  },
+  {
+   "from": "tv",
+   "message": {
+    "type": "cancelled",
+    "reason": "client"
+   }
+  },
+  {
+   "from": "tv",
+   "close": 1000
+  }
+ ]
+}

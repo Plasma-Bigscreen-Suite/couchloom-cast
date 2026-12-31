@@ -54,7 +54,9 @@ class RateLimiter:
         while queue and now - queue[0] > self.window:
             queue.popleft()
         if len(queue) >= self.limit:
-            raise ApiError("rate_limited", "Too many attempts; wait a minute")
+            error = ApiError("rate_limited", "Too many attempts; wait a minute")
+            error.retry_after = int(self.window - (now - queue[0])) + 1
+            raise error
         queue.append(now)
         if len(self.attempts) > 4096:
             for stale in [k for k, q in self.attempts.items() if not q or now - q[-1] > self.window]:

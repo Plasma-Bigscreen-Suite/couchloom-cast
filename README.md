@@ -71,7 +71,7 @@ nothing is sent), never installs an older version, downloads over HTTPS and chec
 SHA-256 before installing (the tarball against `SHA256SUMS`, the Flatpak bundle against its
 `.sha256`). It installs the per-user release with its own `install.sh`, or the Flatpak with
 `flatpak install --user --bundle --or-update`, and restarts the receiver only when it installed
-something. While something is playing, mirroring or receiving a file it waits (every 10 minutes,
+something. While something is playing, mirroring or receiving a file, or a phone's request to the assistant runs, it waits (every 10 minutes,
 for up to 4 hours; it looks again before it installs and before it restarts the receiver) and otherwise tries again at the next start-up
 or night. Update now while something plays
 asks on the TV first. T16 shows the version, the last check and its result, and the step under
@@ -145,6 +145,36 @@ changes that.
 **Is it alive**: the same place shows since when AirPlay runs and how often it had to be started again; the
 receiver restarts it when it ends or stops answering. `journalctl --user -t couchloom-uxplay` is its log.
 Ports and problems: [DIAGNOSTICS](packaging/docs/DIAGNOSTICS.md#airplay).
+
+## The TV's assistant from a phone
+
+A paired phone can be the microphone and the keyboard of the TV's assistant, Couchloom Assist (plasma-assist): hold or
+tap the microphone in the app and speak, or type. The TV shows and speaks the answer, or only the phone
+shows it. The TV needs no microphone of its own. It needs Couchloom Assist, set up with Home Assistant,
+in a version that takes requests from Couchloom Cast; until then the app says why it cannot.
+
+**Off until you allow it**, for each phone, on the TV under the phone's permissions. An update gives no phone
+anything, and guests never have it:
+
+| Permission | Allows |
+|---|---|
+| `assist_use` | Using the assistant at all. The other two do nothing without it. |
+| `assist_remote_audio` | Sending what this phone's microphone hears while its button is in use. |
+| `assist_text` | Sending typed requests. |
+
+Whoever has them can ask for anything the TV's own assistant can do in your home. Home Assistant decides that, by what
+you expose to it, not Couchloom Cast.
+
+**What happens to what is said**: it goes over the paired, encrypted connection to the TV and from there to your Home
+Assistant, like the TV's own microphone. The phone gets no Home Assistant credential. The receiver holds
+speech, transcripts, typed text and answers in memory for that one request only: never on disk, in the history, in
+the log or in Home Assistant's view of Couchloom Cast, and only the phone that asked gets them. The log has
+one line for each request: the device's id, how it was sent, how long it took and how it ended. Taking the
+permission away or removing the phone stops a running request at once. What Home Assistant and
+its speech services keep is set there.
+
+How a client speaks to it: [protocol/CONTRACT.md](protocol/CONTRACT.md), section 17. When it does not work:
+[docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md#the-assistant-from-a-phone).
 
 ## Share links from a phone
 

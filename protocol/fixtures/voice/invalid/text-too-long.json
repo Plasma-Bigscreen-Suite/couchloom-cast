@@ -1,0 +1,17 @@
+{
+ "_comment": "501 characters.",
+ "_schema": "assist_start",
+ "_error": {
+  "code": "invalid_request",
+  "reason": "malformed",
+  "close": 1008
+ },
+ "value": {
+  "type": "start",
+  "command_id": "fixture-voice-command-0003",
+  "source": "text",
+  "text": "rn off the hallway light and turn off the hallway light and turn off the hallway light and turn off the hallway light and turn off the hallway light and turn off the hallway light and turn off the hallway light and turn off the hallway light and turn off the hallway light and turn off the hallway light and turn off the hallway light and turn off the hallway light and turn off the hallway light and turn off the hallway light and turn off the hallway light and turn off the hallway light and turn of",
+  "destination": "silent",
+  "new_conversation": false
+ }
+}

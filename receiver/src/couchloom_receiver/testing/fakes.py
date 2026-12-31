@@ -19,6 +19,9 @@ from urllib.parse import parse_qs, urlsplit
 
 from couchloom_protocol.media import media_key
 from couchloom_protocol.ports import (
+    AssistRefused,
+    AssistRequest,
+    AssistState,
     Availability,
     Candidate,
     ControlResult,
@@ -721,6 +724,95 @@ class FakeSoundOutput:
             self.films, self.paused = (self.films + self.paused if resume else self.films), []
 
 
+class FakeAssistTurn:
+    """What a phone's turn did to the assistant; ``say`` is what the assistant tells back."""
+
+    def __init__(self, assistant: FakeAssistant, request: AssistRequest):
+        self.assistant, self.request = assistant, request
+        self.heard = bytearray()
+        self.ended = self.cancelled = self.closed = False
+        self.takes = True  # False: audio is not taken on in time
+        self._events: asyncio.Queue[Mapping[str, Any] | None] = asyncio.Queue()
+
+    def say(self, kind: str, **values: Any) -> None:
+        self._events.put_nowait({"type": kind, **values})
+
+    def vanish(self) -> None:
+        """The stream closes without a last word: the assistant stopped."""
+        self._events.put_nowait(None)
+
+    def answer(self, text: str = "Turned off the light", **values: Any) -> None:
+        heard = self.request.text or "turn off the hallway light"
+        if self.request.source != "text":
+            self.say("state", state="processing")
+            self.say("transcript", text=heard, final=True)
+        spoken = "tv" if self.request.destination == "tv" else "none"
+        result = {"action": True, "follow_up": False, "conversation_id": "conversation-1", "spoken": spoken}
+        self.say("result", **{"transcript": heard, "response": text, **result, **values})
+
+    async def audio(self, data: bytes) -> bool:
+        self.heard += data
+        return self.takes
+
+    def end(self) -> None:
+        self.ended = True
+        if self.assistant.answers:
+            self.answer()
+
+    async def receive(self) -> Mapping[str, Any] | None:
+        return await self._events.get()
+
+    def cancel(self) -> None:
+        self.cancelled = True
+        self.vanish()
+
+    async def close(self) -> None:
+        self.closed = True
+
+
+class FakeAssistant:
+    """``answers``: every request gets an answer by itself (``couchloom-castd --fakes``); otherwise a test
+    says what comes back, through ``turns[-1]``. ``opening`` cleared: ``open`` does not come back."""
+
+    def __init__(self) -> None:
+        self.now = AssistState(None, True, True, ("tv", "silent"), instance=":1.1")
+        self.listeners: list[Callable[[AssistState], None]] = []
+        self.turns: list[FakeAssistTurn] = []
+        self.answers = True
+        self.refuse: AssistRefused | None = None
+        self.broken = False
+        self.opening = asyncio.Event()
+        self.opening.set()
+
+    def state(self) -> AssistState:
+        return self.now
+
+    def subscribe(self, listener: Callable[[AssistState], None]) -> Callable[[], None]:
+        self.listeners.append(listener)
+        return lambda: self.listeners.remove(listener)
+
+    async def refresh(self) -> None:
+        if self.broken:
+            raise OSError
+
+    def change(self, **values: Any) -> None:
+        self.now = replace(self.now, **values)
+        for listener in list(self.listeners):
+            listener(self.now)
+
+    async def open(self, request: AssistRequest) -> FakeAssistTurn | AssistRefused:
+        if self.broken:
+            raise OSError(request.text)
+        await self.opening.wait()
+        if self.refuse is not None:
+            return self.refuse
+        turn = FakeAssistTurn(self, request)
+        self.turns.append(turn)
+        if self.answers and request.source == "text":
+            turn.answer()
+        return turn
+
+
 class FakeConnection:
     def __init__(self, cid: str, name: str, state: str = "not_configured"):
         self.id, self.name, self.state = cid, name, state
@@ -782,6 +874,7 @@ class Fakes:
     connections: dict[str, FakeConnection]
     publisher: FakePublisher
     sound: FakeSoundOutput
+    assistant: FakeAssistant
 
 
 def install_fakes(registry: Any, *, artwork_dir: Path | None = None) -> Fakes:
@@ -801,6 +894,8 @@ def install_fakes(registry: Any, *, artwork_dir: Path | None = None) -> Fakes:
     registry.set_mirror_receiver(mirror)
     sound = FakeSoundOutput()
     registry.set_sound_output(sound)
+    assistant = FakeAssistant()
+    registry.set_assistant(assistant)
     connections = {
         "immich": FakeConnection("immich", "Immich", "connected"),
         "music_assistant": FakeConnection("music_assistant", "Music Assistant", "connected"),
@@ -811,4 +906,4 @@ def install_fakes(registry: Any, *, artwork_dir: Path | None = None) -> Fakes:
         registry.add_connection(connection)
     publisher = FakePublisher()
     registry.add_publisher(publisher)
-    return Fakes(players, resolver, photos, transfers, room, mirror, connections, publisher, sound)
+    return Fakes(players, resolver, photos, transfers, room, mirror, connections, publisher, sound, assistant)

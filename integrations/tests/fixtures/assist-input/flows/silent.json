@@ -1,0 +1,81 @@
+{
+  "_comment": "A typed request in a conversation; the television shows and says nothing.",
+  "_schema": "assist_input_flow",
+  "value": {
+    "home_assistant": {
+      "transcript": "turn off the hallway light",
+      "answer": "Turned off the light",
+      "conversation": "01JG0000000000000000000000",
+      "vad_bytes": 4480,
+      "deltas": [
+        "Turned off",
+        " the light"
+      ]
+    },
+    "steps": [
+      {
+        "from": "cast",
+        "open": {
+          "id": "7f3c0000000000000000000000000003",
+          "input": "text",
+          "text": "turn off the hallway light",
+          "destination": "silent",
+          "conversation_id": "01JG0000000000000000000000",
+          "label": "Pixel 8"
+        }
+      },
+      {
+        "from": "assist",
+        "reply": {
+          "state": "processing"
+        }
+      },
+      {
+        "from": "assist",
+        "message": {
+          "type": "state",
+          "state": "responding"
+        }
+      },
+      {
+        "from": "assist",
+        "message": {
+          "type": "response",
+          "text": "Turned off",
+          "final": false
+        }
+      },
+      {
+        "from": "assist",
+        "message": {
+          "type": "response",
+          "text": "Turned off the light",
+          "final": false
+        }
+      },
+      {
+        "from": "assist",
+        "message": {
+          "type": "state",
+          "state": "executing"
+        }
+      },
+      {
+        "from": "assist",
+        "message": {
+          "type": "result",
+          "transcript": "turn off the hallway light",
+          "response": "Turned off the light",
+          "action": true,
+          "follow_up": false,
+          "conversation_id": "01JG0000000000000000000000",
+          "spoken": "none"
+        }
+      },
+      {
+        "from": "assist",
+        "close": true
+      }
+    ]
+  }
+}

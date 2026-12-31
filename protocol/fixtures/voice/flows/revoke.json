@@ -1,0 +1,55 @@
+{
+ "_comment": "The owner removes the phone in the middle of its turn.",
+ "_schema": "assist_flow",
+ "value": [
+  {
+   "from": "phone",
+   "message": {
+    "type": "start",
+    "command_id": "fixture-voice-command-revoke-1",
+    "source": "phone_microphone",
+    "mode": "hold",
+    "destination": "tv",
+    "new_conversation": false,
+    "audio": {
+     "encoding": "pcm_s16le",
+     "sample_rate": 16000,
+     "channels": 1
+    }
+   }
+  },
+  {
+   "from": "tv",
+   "message": {
+    "type": "ready",
+    "state": "listening",
+    "continues": false,
+    "limits": {
+     "listen_seconds": 15,
+     "hold_seconds": 30
+    },
+    "live_transcription": false
+   }
+  },
+  {
+   "from": "phone",
+   "binary_bytes": 640
+  },
+  {
+   "from": "phone",
+   "binary_bytes": 640
+  },
+  {
+   "from": "tv",
+   "message": {
+    "type": "cancelled",
+    "reason": "revoked"
+   },
+   "note": "the owner removes this phone on the TV"
+  },
+  {
+   "from": "tv",
+   "close": 4401
+  }
+ ]
+}

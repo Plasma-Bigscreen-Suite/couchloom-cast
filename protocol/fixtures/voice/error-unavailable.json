@@ -1,0 +1,11 @@
+{
+ "_comment": "Home Assistant does not answer the TV.",
+ "_schema": "assist_error",
+ "value": {
+  "type": "error",
+  "code": "unavailable",
+  "reason": "disconnected",
+  "message": "The assistant is not connected to Home Assistant",
+  "action_may_have_run": false
+ }
+}

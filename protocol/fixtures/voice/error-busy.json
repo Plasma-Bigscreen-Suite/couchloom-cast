@@ -1,0 +1,11 @@
+{
+ "_comment": "Another turn runs on this TV. Nothing on it changes.",
+ "_schema": "assist_error",
+ "value": {
+  "type": "error",
+  "code": "conflict",
+  "reason": "busy",
+  "message": "The assistant is in use",
+  "action_may_have_run": false
+ }
+}

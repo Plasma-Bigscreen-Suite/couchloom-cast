@@ -1,0 +1,11 @@
+{
+ "_comment": "Audio came faster than allowed. Then close 4409.",
+ "_schema": "assist_error",
+ "value": {
+  "type": "error",
+  "code": "too_large",
+  "reason": "overflow",
+  "message": "Too much audio at once",
+  "action_may_have_run": false
+ }
+}

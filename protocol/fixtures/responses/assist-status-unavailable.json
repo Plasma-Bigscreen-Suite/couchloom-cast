@@ -1,0 +1,35 @@
+{
+ "_comment": "This TV has no assistant. `sources` and `destinations` are empty then, and `limits` holds the usual values.",
+ "_schema": "assist_status",
+ "value": {
+  "protocol": 1,
+  "available": false,
+  "reason": "not_installed",
+  "busy": false,
+  "allowed": {
+   "use": true,
+   "audio": true,
+   "text": true
+  },
+  "sources": [],
+  "destinations": [],
+  "audio": {
+   "encoding": "pcm_s16le",
+   "sample_rate": 16000,
+   "channels": 1,
+   "frame_ms": 20
+  },
+  "live_transcription": false,
+  "limits": {
+   "listen_seconds": 15,
+   "hold_seconds": 30,
+   "text_chars": 500,
+   "burst_ms": 2000,
+   "starts_per_minute": 12
+  },
+  "conversation": {
+   "open": false,
+   "expires_in": 0
+  }
+ }
+}

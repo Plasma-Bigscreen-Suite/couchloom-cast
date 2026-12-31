@@ -1,0 +1,23 @@
+{
+ "_comment": "Both a text and audio.",
+ "_schema": "assist_start",
+ "_error": {
+  "code": "invalid_request",
+  "reason": "malformed",
+  "close": 1008
+ },
+ "value": {
+  "type": "start",
+  "command_id": "fixture-voice-command-0001",
+  "source": "phone_microphone",
+  "mode": "tap",
+  "destination": "tv",
+  "new_conversation": false,
+  "audio": {
+   "encoding": "pcm_s16le",
+   "sample_rate": 16000,
+   "channels": 1
+  },
+  "text": "turn off the hallway light"
+ }
+}

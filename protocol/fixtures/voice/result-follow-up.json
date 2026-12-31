@@ -1,0 +1,13 @@
+{
+ "_comment": "The assistant asked back: the phone offers \"Tap to answer\" for 30 seconds and does not open its microphone by itself.",
+ "_schema": "assist_result",
+ "value": {
+  "type": "result",
+  "transcript": "set a timer",
+  "response": "For how long?",
+  "action": false,
+  "follow_up": true,
+  "reply_seconds": 30,
+  "spoken": "tv"
+ }
+}

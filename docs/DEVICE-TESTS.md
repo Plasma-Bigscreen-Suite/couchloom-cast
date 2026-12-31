@@ -145,6 +145,25 @@ sound; T10 needs older ones.
 | C18 | | C03 with Couchside unable to open (its window closed at once) | the music plays once; the phone says Couchside did not open and opens it on request, without starting the song again | manual, needs hardware |
 | C19 | | Settings, Connections, Music Assistant, **Use Couchside's sign-in** on the TV, with both Flatpaks; then with Couchside signed out; then with Couchside installed after the receiver started | connected, and C03 works; the TV says Couchside is not signed in; found after one restart of the receiver | manual, needs hardware |
 
+## The assistant from a phone
+
+Needs Couchloom Assist with Home Assistant on the TV, and the phone's three assistant permissions
+([README](../README.md#the-tvs-assistant-from-a-phone)). No sound of a real voice, microphone or speaker is in any automated test.
+
+| # | Do | Expect | Status |
+|---|---|---|---|
+| A01 | Hold the phone's microphone button, ask the TV to turn on a light, let go; again with a tap | the light, the answer on the TV and the phone, the first word not cut off | manual, needs hardware |
+| A02 | The same on a TV with no microphone at all | works the same | manual, needs hardware |
+| A03 | Type a request; one with "only on this phone" while a film plays | typed text works; the silent one shows and says nothing on the TV and the film is not turned down | manual, needs hardware |
+| A04 | Speak while a film plays | the film gets quieter or pauses as with the TV's own remote, and is back as it was, in the same place and volume | manual, needs hardware |
+| A05 | Two phones start at once; then one while somebody uses the TV's own microphone | one runs, the other says that the assistant is busy; neither sees the other's words | manual, needs hardware |
+| A06 | Take the permission away on the TV while the phone listens; then remove the phone in the same way | the phone stops recording at once and says why | manual, needs hardware |
+| A07 | Turn the phone's Wi-Fi off in the middle of a sentence; then again just after letting go | the first does nothing; the second is carried out once | manual, needs hardware |
+| A08 | A phone paired before the update, and a guest | no microphone until the owner allows it; a guest never | manual, needs hardware |
+| A09 | Lock the TV's session; stop Home Assistant; stop Assist | the reason each time, and it works again by itself afterwards | manual, needs hardware |
+| A10 | On N2 (routed VLANs): ten requests, also with weak Wi-Fi | no cut words; note the time from letting go to the answer | manual, needs hardware |
+| A11 | The Flatpak install and the per-user install | A01 works on both: the socket passes the sandbox's bus proxy | manual, needs hardware |
+
 ## GrapheneOS
 
 Without Play services. Run N1 or N2, V01, V07, S01, S05, S10, C01, C06 and C16, and D01 and D12 of the

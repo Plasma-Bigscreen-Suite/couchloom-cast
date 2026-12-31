@@ -1,0 +1,11 @@
+{
+  "_comment": "No id to answer with.",
+  "_schema": "assist_input_open",
+  "value": {
+    "input": "audio",
+    "mode": "listen",
+    "destination": "tv",
+    "conversation_id": null,
+    "label": "Pixel 8"
+  }
+}

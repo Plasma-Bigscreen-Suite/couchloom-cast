@@ -1,0 +1,11 @@
+{
+ "_comment": "This command_id was used before. Nothing runs.",
+ "_schema": "assist_error",
+ "value": {
+  "type": "error",
+  "code": "conflict",
+  "reason": "duplicate",
+  "message": "This request was already sent",
+  "action_may_have_run": false
+ }
+}

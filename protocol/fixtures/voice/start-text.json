@@ -1,0 +1,12 @@
+{
+ "_comment": "A typed request whose answer stays off the TV.",
+ "_schema": "assist_start",
+ "value": {
+  "type": "start",
+  "command_id": "fixture-voice-command-0003",
+  "source": "text",
+  "text": "turn off the hallway light",
+  "destination": "silent",
+  "new_conversation": false
+ }
+}

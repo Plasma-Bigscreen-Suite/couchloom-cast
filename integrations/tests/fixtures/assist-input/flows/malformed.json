@@ -1,0 +1,46 @@
+{
+  "_comment": "A frame that is not of this protocol: the turn is cancelled and the stream closed.",
+  "_schema": "assist_input_flow",
+  "value": {
+    "home_assistant": {
+      "transcript": "turn off the hallway light",
+      "answer": "Turned off the light",
+      "conversation": "01JG0000000000000000000000",
+      "vad_bytes": 4480
+    },
+    "steps": [
+      {
+        "from": "cast",
+        "open": {
+          "id": "7f3c0000000000000000000000000002",
+          "input": "audio",
+          "mode": "hold",
+          "destination": "tv",
+          "conversation_id": null,
+          "label": "Pixel 8"
+        }
+      },
+      {
+        "from": "assist",
+        "reply": {
+          "state": "listening"
+        }
+      },
+      {
+        "from": "cast",
+        "bytes": "7f0000"
+      },
+      {
+        "from": "assist",
+        "message": {
+          "type": "cancelled",
+          "reason": "caller"
+        }
+      },
+      {
+        "from": "assist",
+        "close": true
+      }
+    ]
+  }
+}

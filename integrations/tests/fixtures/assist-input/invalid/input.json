@@ -1,0 +1,12 @@
+{
+  "_comment": "An input Assist does not have.",
+  "_schema": "assist_input_open",
+  "value": {
+    "id": "7f3c0000000000000000000000000001",
+    "input": "video",
+    "mode": "listen",
+    "destination": "tv",
+    "conversation_id": null,
+    "label": "Pixel 8"
+  }
+}

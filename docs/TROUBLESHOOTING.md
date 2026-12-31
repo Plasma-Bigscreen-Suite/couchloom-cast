@@ -259,6 +259,35 @@ The TV then searches Couchside for the title and artist the link's public page n
 itself. The phone shows the reason, and the same recording from a service that does work as another choice.
 To play such links directly, set the service up in Music Assistant.
 
+### The assistant from a phone
+
+The phone shows the microphone only when the owner allowed it: on the TV, the phone's permissions, "assistant" and
+one of its two sources. Then the reason the phone gives says where to look:
+
+| Reason | Look at |
+|---|---|
+| no assistant on this TV (`not_installed`) | Couchloom Assist (plasma-assist) is not running: `systemctl --user status plasma-assist` |
+| too old (`outdated`) | update Couchloom Assist: this version takes no request from Couchloom Cast |
+| not set up (`not_configured`) | `plasma-assist setup` on the TV |
+| not connected (`disconnected`) | Home Assistant does not answer the TV, or the assistant has only just started: try again |
+| locked (`locked`) | the TV's session is locked |
+| busy (`busy`) | another request runs on this TV, from a phone or its own microphone. One at a time |
+| stopped during the request (`assist_gone`) | Couchloom Assist's log; it may have been carried out |
+| too slow (`overflow`, "Home Assistant was too slow to take the speech") | Home Assistant took more than about three seconds to start listening, while the speech waited on the TV: its load, and the network between the TV and it. Nothing was carried out; try again |
+| no audio (`stalled`) | the connection between phone and TV: [NETWORK.md](NETWORK.md). The TV hears it over the same TCP port as everything else |
+
+The receiver logs one line for each request, with the device id, source, duration, bytes and how it ended, and never
+what was said:
+
+```sh
+journalctl --user _COMM=couchloom-castd -n 200 | grep -i -e "voice turn" -e assistant
+```
+
+`0 bytes` or a very short request that ended `error/no_speech` means that the phone's microphone gave nothing. With the
+Flatpak, "The assistant could not be asked" in the log can mean that its permission for the assistant was taken away:
+`flatpak info --show-permissions io.github.plasmabigscreensuite.CouchloomCast` must list
+`org.bigscreen.Assist=talk`.
+
 ### An update did not install
 
 TV preferences shows the last result under **Update now**. On the TV's host, the same with its details,

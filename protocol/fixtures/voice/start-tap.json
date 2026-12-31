@@ -1,0 +1,17 @@
+{
+ "_comment": "The button was tapped: Home Assistant hears when the speech ends.",
+ "_schema": "assist_start",
+ "value": {
+  "type": "start",
+  "command_id": "fixture-voice-command-0001",
+  "source": "phone_microphone",
+  "mode": "tap",
+  "destination": "tv",
+  "new_conversation": false,
+  "audio": {
+   "encoding": "pcm_s16le",
+   "sample_rate": 16000,
+   "channels": 1
+  }
+ }
+}

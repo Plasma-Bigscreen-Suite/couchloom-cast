@@ -1,0 +1,9 @@
+{
+ "_comment": "What was heard so far. Only from a TV with live_transcription.",
+ "_schema": "assist_transcript",
+ "value": {
+  "type": "transcript",
+  "text": "turn off the",
+  "final": false
+ }
+}

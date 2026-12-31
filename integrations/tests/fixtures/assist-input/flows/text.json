@@ -1,0 +1,54 @@
+{
+  "_comment": "A typed request, answered on the television.",
+  "_schema": "assist_input_flow",
+  "value": {
+    "home_assistant": {
+      "transcript": "turn off the hallway light",
+      "answer": "Turned off the light",
+      "conversation": "01JG0000000000000000000000",
+      "vad_bytes": 4480
+    },
+    "steps": [
+      {
+        "from": "cast",
+        "open": {
+          "id": "7f3c0000000000000000000000000003",
+          "input": "text",
+          "text": "turn off the hallway light",
+          "destination": "tv",
+          "conversation_id": null,
+          "label": "Pixel 8"
+        }
+      },
+      {
+        "from": "assist",
+        "reply": {
+          "state": "processing"
+        }
+      },
+      {
+        "from": "assist",
+        "message": {
+          "type": "state",
+          "state": "executing"
+        }
+      },
+      {
+        "from": "assist",
+        "message": {
+          "type": "result",
+          "transcript": "turn off the hallway light",
+          "response": "Turned off the light",
+          "action": true,
+          "follow_up": false,
+          "conversation_id": "01JG0000000000000000000000",
+          "spoken": "tv"
+        }
+      },
+      {
+        "from": "assist",
+        "close": true
+      }
+    ]
+  }
+}

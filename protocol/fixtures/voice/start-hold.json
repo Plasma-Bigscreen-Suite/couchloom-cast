@@ -1,0 +1,17 @@
+{
+ "_comment": "The button is held: the phone says when the speech ends, with audio_end.",
+ "_schema": "assist_start",
+ "value": {
+  "type": "start",
+  "command_id": "fixture-voice-command-0002",
+  "source": "phone_microphone",
+  "mode": "hold",
+  "destination": "tv",
+  "new_conversation": false,
+  "audio": {
+   "encoding": "pcm_s16le",
+   "sample_rate": 16000,
+   "channels": 1
+  }
+ }
+}

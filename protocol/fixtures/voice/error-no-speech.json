@@ -1,0 +1,11 @@
+{
+ "_comment": "Nothing was heard.",
+ "_schema": "assist_error",
+ "value": {
+  "type": "error",
+  "code": "expired",
+  "reason": "no_speech",
+  "message": "Nothing was heard",
+  "action_may_have_run": false
+ }
+}

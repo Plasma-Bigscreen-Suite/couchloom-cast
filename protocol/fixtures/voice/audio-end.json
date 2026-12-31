@@ -1,0 +1,7 @@
+{
+ "_comment": "The phone has no more audio: the button was released, or tapped a second time.",
+ "_schema": "assist_audio_end",
+ "value": {
+  "type": "audio_end"
+ }
+}

@@ -483,6 +483,10 @@ class Leave:
     waits: Iterator[int]
 
 
+def doing(busy: str, still: str = "") -> str:
+    return f"The assistant is{still} in use" if busy == "assistant" else f"Something is{still} {busy}"
+
+
 def wait_until_free(places: Places, state: State, leave: Leave, world: World) -> None:
     """Return once nothing plays (or a person asked to go ahead); ``Skipped`` when something still
     plays after the last wait. A receiver that never says is updated then: it hangs."""
@@ -493,9 +497,9 @@ def wait_until_free(places: Places, state: State, leave: Leave, world: World) ->
         if next(leave.waits, None) is None:
             if busy == UNKNOWN:
                 return
-            raise Skipped("busy", f"Something is still {busy}; trying again at the next start-up or tonight")
+            raise Skipped("busy", f"{doing(busy, ' still')}; trying again at the next start-up or tonight")
         state.write(phase="waiting")
-        what = "The receiver does not answer" if busy == UNKNOWN else f"Something is {busy}"
+        what = "The receiver does not answer" if busy == UNKNOWN else doing(busy)
         world.say(f"{what}; looking again in {WAIT_SECONDS // 60} minutes")
         for _ in range(WAIT_SECONDS // STEP_SECONDS):
             world.sleep(STEP_SECONDS)

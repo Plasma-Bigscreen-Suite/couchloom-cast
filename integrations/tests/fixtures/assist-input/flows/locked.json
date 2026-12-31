@@ -1,0 +1,50 @@
+{
+  "_comment": "The session is locked during the turn.",
+  "_schema": "assist_input_flow",
+  "value": {
+    "home_assistant": {
+      "transcript": "turn off the hallway light",
+      "answer": "Turned off the light",
+      "conversation": "01JG0000000000000000000000",
+      "vad_bytes": 4480
+    },
+    "steps": [
+      {
+        "from": "cast",
+        "open": {
+          "id": "7f3c0000000000000000000000000002",
+          "input": "audio",
+          "mode": "hold",
+          "destination": "tv",
+          "conversation_id": null,
+          "label": "Pixel 8"
+        }
+      },
+      {
+        "from": "assist",
+        "reply": {
+          "state": "listening"
+        }
+      },
+      {
+        "from": "cast",
+        "audio_bytes": 640
+      },
+      {
+        "from": "television",
+        "locked": true
+      },
+      {
+        "from": "assist",
+        "message": {
+          "type": "cancelled",
+          "reason": "locked"
+        }
+      },
+      {
+        "from": "assist",
+        "close": true
+      }
+    ]
+  }
+}

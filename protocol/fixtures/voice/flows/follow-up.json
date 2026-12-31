@@ -1,0 +1,143 @@
+{
+ "_comment": "The assistant asks back, and the person taps to answer: a new socket.",
+ "_schema": "assist_flow",
+ "value": [
+  {
+   "from": "phone",
+   "message": {
+    "type": "start",
+    "command_id": "fixture-voice-command-ask-1",
+    "source": "phone_microphone",
+    "mode": "tap",
+    "destination": "tv",
+    "new_conversation": false,
+    "audio": {
+     "encoding": "pcm_s16le",
+     "sample_rate": 16000,
+     "channels": 1
+    }
+   }
+  },
+  {
+   "from": "tv",
+   "message": {
+    "type": "ready",
+    "state": "listening",
+    "continues": false,
+    "limits": {
+     "listen_seconds": 15,
+     "hold_seconds": 30
+    },
+    "live_transcription": false
+   }
+  },
+  {
+   "from": "phone",
+   "binary_bytes": 640
+  },
+  {
+   "from": "phone",
+   "binary_bytes": 640
+  },
+  {
+   "from": "tv",
+   "message": {
+    "type": "state",
+    "state": "processing"
+   }
+  },
+  {
+   "from": "tv",
+   "message": {
+    "type": "transcript",
+    "text": "set a timer",
+    "final": true
+   }
+  },
+  {
+   "from": "tv",
+   "message": {
+    "type": "result",
+    "transcript": "set a timer",
+    "response": "For how long?",
+    "action": false,
+    "follow_up": true,
+    "reply_seconds": 30,
+    "spoken": "tv"
+   }
+  },
+  {
+   "from": "tv",
+   "close": 1000
+  },
+  {
+   "from": "phone",
+   "message": {
+    "type": "start",
+    "command_id": "fixture-voice-command-ask-2",
+    "source": "phone_microphone",
+    "mode": "tap",
+    "destination": "tv",
+    "new_conversation": false,
+    "audio": {
+     "encoding": "pcm_s16le",
+     "sample_rate": 16000,
+     "channels": 1
+    }
+   },
+   "note": "a new socket, after a tap on \"Tap to answer\""
+  },
+  {
+   "from": "tv",
+   "message": {
+    "type": "ready",
+    "state": "listening",
+    "continues": true,
+    "limits": {
+     "listen_seconds": 15,
+     "hold_seconds": 30
+    },
+    "live_transcription": false
+   }
+  },
+  {
+   "from": "phone",
+   "binary_bytes": 640
+  },
+  {
+   "from": "phone",
+   "binary_bytes": 640
+  },
+  {
+   "from": "tv",
+   "message": {
+    "type": "state",
+    "state": "processing"
+   }
+  },
+  {
+   "from": "tv",
+   "message": {
+    "type": "transcript",
+    "text": "ten minutes",
+    "final": true
+   }
+  },
+  {
+   "from": "tv",
+   "message": {
+    "type": "result",
+    "transcript": "ten minutes",
+    "response": "Timer set for ten minutes",
+    "action": true,
+    "follow_up": false,
+    "reply_seconds": 0,
+    "spoken": "tv"
+   }
+  },
+  {
+   "from": "tv",
+   "close": 1000
+  }
+ ]
+}

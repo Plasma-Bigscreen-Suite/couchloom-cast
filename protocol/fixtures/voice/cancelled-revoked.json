@@ -1,0 +1,8 @@
+{
+ "_comment": "The owner removed the phone, or it signed out or got a new token. Then close 4401.",
+ "_schema": "assist_cancelled",
+ "value": {
+  "type": "cancelled",
+  "reason": "revoked"
+ }
+}

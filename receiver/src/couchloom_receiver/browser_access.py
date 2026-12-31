@@ -35,6 +35,7 @@ import aiohttp
 from aiohttp import web
 from couchloom_protocol.constants import PROXY_HEADER, PROXY_KINDS
 
+from .connections import Site
 from .fetcher import Resolve, _Pinned, system_resolve
 from .identity import IDENTITY_HOST, Identity
 from .util import ApiError, Clock, iso, mac, read_json, same, token, write_json_private
@@ -234,9 +235,7 @@ class BrowserAccess:
             await runner.setup()
             host = "::" if ":" in want else "0.0.0.0"
             try:
-                await web.TCPSite(
-                    runner, host, self.lan_port, ssl_context=self.lan_tls, reuse_address=True
-                ).start()
+                await Site(runner, host, self.lan_port, ssl_context=self.lan_tls, reuse_address=True).start()
             except OSError as error:
                 LOG.warning("The port for the reverse proxy could not be opened: %s", error.strerror)
                 self._listen_failed = True

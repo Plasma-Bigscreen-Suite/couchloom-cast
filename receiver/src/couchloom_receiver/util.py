@@ -26,6 +26,7 @@ class ApiError(Exception):
         self.code = code
         self.message = message
         self.extra = extra
+        self.retry_after: int | None = None  # seconds, for the header of a 429
 
     @property
     def http_status(self) -> int:

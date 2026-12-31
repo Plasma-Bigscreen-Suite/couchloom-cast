@@ -1,0 +1,62 @@
+{
+ "_comment": "A typed request, answered on the phone only.",
+ "_schema": "assist_flow",
+ "value": [
+  {
+   "from": "phone",
+   "message": {
+    "type": "start",
+    "command_id": "fixture-voice-command-text-1",
+    "source": "text",
+    "text": "turn off the hallway light",
+    "destination": "silent",
+    "new_conversation": false
+   }
+  },
+  {
+   "from": "tv",
+   "message": {
+    "type": "ready",
+    "state": "processing",
+    "continues": false,
+    "limits": {
+     "listen_seconds": 15,
+     "hold_seconds": 30
+    },
+    "live_transcription": false
+   }
+  },
+  {
+   "from": "tv",
+   "message": {
+    "type": "response",
+    "text": "Turned off",
+    "final": false
+   }
+  },
+  {
+   "from": "tv",
+   "message": {
+    "type": "response",
+    "text": "Turned off the light",
+    "final": false
+   }
+  },
+  {
+   "from": "tv",
+   "message": {
+    "type": "result",
+    "transcript": "turn off the hallway light",
+    "response": "Turned off the light",
+    "action": true,
+    "follow_up": false,
+    "reply_seconds": 0,
+    "spoken": "none"
+   }
+  },
+  {
+   "from": "tv",
+   "close": 1000
+  }
+ ]
+}
