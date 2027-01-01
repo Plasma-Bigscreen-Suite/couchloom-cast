@@ -3,6 +3,12 @@
 Additive changes to `CONTRACT.md` and `ports.py`, newest first. One line each: date, who, what, why.
 Read this before relying on anything not in the base contract.
 
+### 2026-12-31: Stop is offered while an app opens a cast (`feat/stop-while-opening`)
+
+No new message or field; the protocol stays 1, and no schema or fixture changes. CONTRACT section 7.
+
+- **Behaviour:** `now_playing.capabilities` lists `stop` while the app is still opening the item, or accepted it and said nothing since; it was `[]`, though `stop` was accepted already. A phone that shows its controls by `capabilities` then offers Stop a little earlier. Guests still get `[]`.
+
 ### 2026-12-31: how long a photo stays is a whole number (`fix/photo-duration-whole`)
 
 No new message or field; the protocol stays 1. CONTRACT section 7.

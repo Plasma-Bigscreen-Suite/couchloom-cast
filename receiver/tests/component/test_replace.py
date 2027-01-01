@@ -10,7 +10,7 @@ from couchloom_protocol.ports import ControlResult, Problem
 
 from couchloom_receiver.util import ApiError
 
-from ..conftest import COAST, YT, cast, fakes_of, settle
+from ..conftest import COAST, YT, cast, fakes_of, guest, settle
 from .test_airplay import air, shot, song, stop_body, trusted, tv  # noqa: F401 - the fixture
 from .test_core_media import submit, upload
 from .test_core_playback import until
@@ -373,3 +373,27 @@ async def test_only_stop_is_taken_while_the_app_opens(tv):  # noqa: F811
     with pytest.raises(ApiError) as refused:
         await tv.control(alex, stop_body(tv, "pause"))
     assert refused.value.code == "unsupported" and tv.now["status"] == "opening"
+
+
+async def test_stop_is_offered_while_the_app_opens(tv):  # noqa: F811
+    alex = await trusted(tv)
+    jules, _ = await guest(tv)
+
+    def offered(viewer):
+        return tv.snapshot(viewer)["now_playing"]["capabilities"]
+
+    app, _, key = await opening(tv, alex, False)
+    assert tv.now["status"] == "opening" and offered(alex) == offered(tv.owner()) == ["stop"]
+    assert offered(jules) == []  # a guest has no controls
+    tv.now.update(status="ready", unconfirmed=True)  # accepted, and nothing heard of it since
+    assert offered(alex) == ["stop"]
+    app.emit(status="playing", item_key=key, capabilities=("pause",))
+    await settle(tv)
+    assert tv.now["status"] == "playing" and offered(alex) == ["pause"]  # what the app says
+
+
+async def test_stop_is_offered_once_by_an_app_that_can_stop_while_it_opens(tv):  # noqa: F811
+    alex = await trusted(tv)
+    await opening(tv, alex, False)
+    tv.now["capabilities"] = ["stop", "pause"]
+    assert tv.snapshot(alex)["now_playing"]["capabilities"] == ["stop", "pause"]
