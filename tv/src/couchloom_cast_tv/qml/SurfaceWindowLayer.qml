@@ -55,8 +55,19 @@ Window {
             appWasActive = !!appWindow && appWindow.active
             requestActivate()
             content.forceActiveFocus()
-        } else if (appWasActive && appWindow) {
+        } else if (appWasActive && !appLeft && appWindow) {
             appWindow.requestActivate()
+        }
+    }
+
+    // Home minimizes the app's window under this surface. Asking for the focus would open it again.
+    property bool appLeft: false
+    Component.onCompleted: if (appWindow) windowWatch.watch(appWindow)
+    Connections {
+        target: windowWatch
+        function onExposedChanged(window, exposed) {
+            if (window === surfaceWindow.appWindow)
+                surfaceWindow.appLeft = !exposed
         }
     }
 

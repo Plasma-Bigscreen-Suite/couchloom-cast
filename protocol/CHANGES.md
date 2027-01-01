@@ -3,6 +3,12 @@
 Additive changes to `CONTRACT.md` and `ports.py`, newest first. One line each: date, who, what, why.
 Read this before relying on anything not in the base contract.
 
+### 2026-12-31: how long a photo stays is a whole number (`fix/photo-duration-whole`)
+
+No new message or field; the protocol stays 1. CONTRACT section 7.
+
+- 2026-12-31 media, schemas: `photos.options.duration` is sent as `8`, as the contract's example shows; before, `8.0`. Its schema is now an integer there too, as it always was in `photos/control`. Why: the Android app up to 0.5.0 reads an integer and could read nothing of the TV's state while photos were shown. The value could never be a fraction: `photos/control` refuses one, and it is not stored. Clients should go on reading both, as receivers up to 0.10.1 stay in use.
+
 ### 2026-12-29: after the first look at it on a screen (`feat/background-rest`)
 
 Additive; the protocol stays 1, and no fixture changes. CONTRACT section 16.
