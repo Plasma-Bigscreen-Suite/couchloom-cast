@@ -336,6 +336,7 @@ async def on_the_screen(window: MpvWindow, log, shot) -> tuple[float, float, flo
 
     shot.unlink(missing_ok=True)  # never an earlier one
     # Over the window's own connection: mpv opens no other beside it.
+    asyncio.get_running_loop().remove_reader(window._control)
     ask = {"command": ["screenshot-to-file", str(shot), "video"], "request_id": 7}
     window._control.send(json.dumps(ask).encode() + b"\n")
     said = b""
@@ -343,6 +344,7 @@ async def on_the_screen(window: MpvWindow, log, shot) -> tuple[float, float, flo
         await asyncio.sleep(0.05)
         with contextlib.suppress(BlockingIOError):
             said += window._control.recv(65536)
+    window._listen()
     left, top, across, down = places(log)[-1]
     with av.open(str(shot)) as png:
         shown = next(png.decode(video=0)).reformat(format="gray")
@@ -417,3 +419,25 @@ async def test_the_setting_changes_the_picture_that_is_on_the_screen(tmp_path):
     await window.close()
     log = (tmp_path / "mpv.log").read_text()
     assert re.findall(r"VO: \[null\] (\d+x\d+)", log) == ["1280x570", "1012x570", "1280x570"]
+
+
+async def test_a_film_waits_in_the_background_and_comes_back_in_a_new_window(real_player, real_media):
+    player, _proxy = real_player
+    await player.load(str(real_media / "clip.mp4"), item_key="clip", network=False)
+    await wait_for(player, lambda s: s.status == "playing" and (s.position or 0) > 0.5)
+    await player.background(True)
+    assert (player.state().status, player.state().background) == ("paused", True)
+    await asyncio.sleep(0.3)
+    stood = await player.process.command("get_property", "time-pos")
+    await asyncio.sleep(0.5)
+    assert await player.process.command("get_property", "time-pos") == stood
+    began = time.monotonic()
+    await player.background(False)
+    state = await wait_for(player, lambda s: s.status == "playing" and (s.position or 0) > stood + 0.2)
+    assert time.monotonic() - began < 2 and state.position < stood + 2 and not state.background
+    assert await player.process.command("get_property", "vo-configured") is True
+    # the next film does not open in the window that was left
+    await player.background(True)
+    await player.load(str(real_media / "short.mp4"), item_key="short", network=False)
+    state = await wait_for(player, lambda s: s.item_key == "short" and s.status == "playing")
+    assert not state.background

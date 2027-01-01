@@ -254,6 +254,32 @@ def test_incoming_cast_ok_takes_the_default_and_back_declines(run):
     assert app.sent("request.decide")[-1]["request_id"] == request["request_id"]
 
 
+def test_a_declined_cast_gives_the_keys_back_to_the_app(run):
+    app = decision(run, "guest-request")
+    assert app.surface.property("appWasActive")
+    app.press("back")
+    assert not app.surface.isVisible() and pump(2, app.window.isActive)
+
+
+def test_home_stays_when_a_cast_is_declined_over_it(run):
+    """Home minimizes the app's window and leaves the question, which is an overlay."""
+    app = decision(run, "guest-request")
+    watch = app.engine.rootContext().contextProperty("windowWatch")
+    watch.exposedChanged.emit(app.window, False)
+    app.press("back")
+    assert not app.surface.isVisible()
+    assert not pump(1, app.window.isActive)
+
+
+def test_the_app_opened_again_under_a_question_gets_the_keys_back(run):
+    app = decision(run, "guest-request")
+    watch = app.engine.rootContext().contextProperty("windowWatch")
+    for shown in (False, True):
+        watch.exposedChanged.emit(app.window, shown)
+    app.press("back")
+    assert not app.surface.isVisible() and pump(2, app.window.isActive)
+
+
 def test_incoming_cast_play_now(run):
     app = decision(run, "guest-request")
     app.find("playNowButton", app.surface).forceActiveFocus()

@@ -12,6 +12,10 @@ import org.kde.bigscreen.ui as BigscreenUI
 // snapshot's `mirror` goes, this surface stays up and keeps the remote's keys. A decision that
 // comes in between is shown over it, and mirroring is back the moment that is decided.
 //
+// A person who goes to the home screen leaves the mirror, but the phone goes on: nothing is shown or
+// heard (`resting`) until Couchloom Cast is in front again. A phone that could not tell its person so
+// has no `background` in its `mirror`: its session ends, as does one that is not live yet.
+//
 // A surface can only be answered through the receiver. When the receiver is gone for `lostAfter`
 // (not the blink of a reconnect), nothing here can be, so everything is hidden and the keys let go.
 FocusScope {
@@ -29,8 +33,21 @@ FocusScope {
     property string mirrorRaised: ""        // the session the receiver raised the surface for
     property string mirrorStopped: ""       // the session stopped here (hidden until it is gone)
     property string stopId: ""              // that command's id, to bring it back if refused
-    readonly property bool mirroring: mirrorId !== "" && mirrorId === mirrorRaised && mirrorId !== mirrorStopped
-                                      && !receiverLost
+    property string mirrorLeft: ""          // the session put into the background here
+    property string mirrorWanted: ""        // the one asked back into the front here
+    property string mirrorElsewhere: ""     // the one another window of this app brought back: it is there
+    property string mirrorSeen: ""          // the one that is on the screen here, until somebody left it
+    property string showId: ""              // the id of the command that said either
+    property string raiseId: ""             // the id of the command that has to bring the player's window back
+    readonly property bool background: !!mirror && mirror.background === true
+    readonly property bool raised: mirrorId !== "" && mirrorId === mirrorRaised && mirrorId !== mirrorStopped
+                                   && !receiverLost
+    // This window's, on the screen or waiting, whoever sent it away (the person, or a cast that opened
+    // over it); steady while it goes from one to the other: for an instant of neither, the mirror's window
+    // would close and an app without another one quit.
+    readonly property bool held: raised && mirrorId !== mirrorElsewhere
+    readonly property bool resting: held && (background || mirrorId === mirrorLeft)
+    readonly property bool mirroring: held && !resting
     property int lostAfter: 3000
     property bool receiverLost: false
 
@@ -70,11 +87,89 @@ FocusScope {
     // or the receiver no longer answers: a stop that did not arrive is sent again on reconnection.
     // `wentHome`: the person pressed Home, so the app from before must not come to the front.
     function stopMirror(wentHome: bool): void {
-        if (!mirroring)
+        if (!mirroring && !resting)
             return
         const id = mirrorId
         stopId = cast.send("mirror.stop", wentHome ? { mirror_id: id, restore_focus: false } : { mirror_id: id })
         mirrorStopped = id
+        if (wentHome)
+            mirrorSeen = ""
+    }
+
+    // The person went to the home screen.
+    function leaveMirror(): void {
+        if (!mirroring)
+            return
+        if (mirror.background !== false || mirror.state !== "live")
+            return stopMirror(true)
+        mirrorLeft = mirrorId
+        showId = cast.send("mirror.show", { mirror_id: mirrorId, shown: false })
+    }
+
+    // The player's window may be minimized while the mirror is to be seen. `covered`: only if that happened
+    // before this app's windows came over it, so many seconds ago.
+    function raisePlayer(covered: var): void {
+        if (!mirroring)
+            return
+        if (covered === undefined || covered === null)
+            raiseId = cast.send("mirror.raise", { mirror_id: mirrorId })
+        else
+            cast.send("mirror.raise", { mirror_id: mirrorId, covered: covered })
+    }
+
+    // Couchloom Cast is in front again.
+    function bringBack(): void {
+        if (mirrorId === "" || mirrorId === mirrorWanted || !(background || resting))
+            return
+        mirrorWanted = mirrorId
+        mirrorElsewhere = ""
+        showId = cast.send("mirror.show", { mirror_id: mirrorId, shown: true })
+    }
+
+    onBackgroundChanged: {
+        if (background || mirrorId === "")
+            return
+        if (mirrorWanted !== mirrorId)
+            mirrorElsewhere = mirrorId
+        mirrorLeft = mirrorWanted = ""
+    }
+
+    // The person opened the player's own window from the task list, with everything else minimized.
+    readonly property int playerChosen: mirror ? mirror.chosen || 0 : 0
+    property int chosenBefore: 0
+    signal playerOpened()
+    onMirroringChanged: {
+        chosenBefore = playerChosen
+        if (mirroring)
+            mirrorSeen = mirrorId
+    }
+    onRestingChanged: if (resting) mirrorSeen = ""
+
+    // The mirror ended while it was on the screen: what was there before it is wanted again.
+    signal mirrorOver()
+    onMirrorIdChanged: {
+        const over = mirrorSeen !== "" && mirrorId === ""
+        if (mirrorId !== mirrorSeen)
+            mirrorSeen = ""
+        if (over)
+            mirrorOver()
+    }
+
+    // The receiver starts an app only when none is there. A mirror that waits then has lost the one that
+    // had it, and this one has it now: else "Screen mirroring" would be missing in the task list.
+    property bool alone: typeof surfaceOnly !== "undefined" && surfaceOnly
+    function adopt(): void {
+        if (!alone || !cast.ready)
+            return
+        alone = false
+        if (background)
+            mirrorRaised = mirrorId
+    }
+    onPlayerChosenChanged: {
+        const again = mirroring && playerChosen > chosenBefore
+        chosenBefore = playerChosen
+        if (again)
+            playerOpened()
     }
 
     function raise(): void {
@@ -82,7 +177,7 @@ FocusScope {
             mirrorRaised = info.id
     }
     onInfoChanged: raise()
-    Component.onCompleted: raise()
+    Component.onCompleted: { raise(); adopt() }
 
     Timer {
         interval: content.lostAfter
@@ -103,13 +198,25 @@ FocusScope {
             // refused, and not because the session is over already: it is still on the screen
             if (id === content.stopId && !ok && (error || {}).code !== "not_found")
                 content.mirrorStopped = ""
+            if (id === content.raiseId && !ok && (error || {}).code !== "not_found")
+                content.stopMirror(true)            // its window stays away: it is over, as with Home
+            if (id === content.showId && !ok) {
+                content.mirrorWanted = ""
+                if (content.resting && !content.background) {     // it cannot wait: end it, as Home did
+                    content.stopMirror(true)
+                    content.mirrorLeft = ""
+                }
+            }
         }
+        function onSnapshotChanged() { content.adopt() }
         function onConnectionChanged() {
             if (cast.connection !== "online")
                 return
             content.receiverLost = false
             if (content.mirrorId !== "" && content.mirrorId === content.mirrorStopped)
                 content.stopId = cast.send("mirror.stop", { mirror_id: content.mirrorId })
+            else if (content.resting && !content.background)
+                content.showId = cast.send("mirror.show", { mirror_id: content.mirrorId, shown: false })
         }
     }
 

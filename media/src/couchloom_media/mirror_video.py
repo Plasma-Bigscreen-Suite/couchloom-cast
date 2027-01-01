@@ -83,6 +83,7 @@ MPV_ARGS = (
     "--hwdec=no",
 )
 DISPLAY = ("display-width", "display-height")  # mpv's properties
+FOCUS = "focused"  # and another: whether the window has the keyboard
 BLOCK = 4096  # FFmpeg reads the pipe in blocks of this size and waits for a whole one
 
 
@@ -164,6 +165,10 @@ class WindowError(Exception):
 class Window(Protocol):
     async def show(self, frame: Any) -> None: ...  # returns once the window took the whole picture
     async def close(self) -> None: ...  # at once, also while ``show`` is blocked
+
+    # Optional: ``prepare(like)`` gets it ready for a picture like this one. ``opened`` says since when
+    # (``time.monotonic()``) it is there, ``had`` whether it ever had the keyboard, ``lost`` since when it
+    # has not had it any more. ``told(focused, again)`` is called when it gets the keyboard or loses it.
 
 
 TELEVISION = 16 / 9  # the shape of the screen until mpv has said it
@@ -361,7 +366,12 @@ class MpvWindow:
         self._pipe: int | None = None
         self._control: socket.socket | None = None  # mpv's JSON IPC
         self._said = b""  # the start of a line that is still coming
+        self.had = False  # the keyboard, at some time
+        self.opened: float | None = None  # since when there is a window
+        self.told: Callable[[bool, bool], None] = lambda _focused, _again: None
         self._display: dict[str, Any] = {}
+        self.lost: float | None = None  # since when the window has not had the keyboard that it once had
+        self._loop: asyncio.AbstractEventLoop | None = None
         self._placement = Placement()
         self._thread = ThreadPoolExecutor(1, thread_name_prefix="mirror-window")
         self._writing: asyncio.Future | None = None
@@ -371,7 +381,7 @@ class MpvWindow:
         self._control, theirs = socket.socketpair()
         self._control.setblocking(False)
         # The screen's own pixels, whatever the desktop's scale; changes are announced as well.
-        for n, name in enumerate(DISPLAY, start=1):
+        for n, name in enumerate((*DISPLAY, FOCUS), start=1):
             self._control.send(json.dumps({"command": ["observe_property", n, name]}).encode() + b"\n")
         control = f"--input-ipc-client=fd://{theirs.fileno()}"
         try:
@@ -399,26 +409,50 @@ class MpvWindow:
             os.close(reader)
             theirs.close()
         self._pipe = writer
+        if self._loop is not None:
+            self._loop.call_soon_threadsafe(self._listen)
+
+    def _listen(self) -> None:
+        """In the loop: mpv's news is read as it comes, so that ``lost`` is right to the moment."""
+        if self._loop is not None and self._control is not None:  # else closed already
+            self._loop.add_reader(self._control, self._hear)
+
+    def _hear(self) -> None:
+        assert self._control is not None and self._loop is not None
+        try:
+            news = self._control.recv(65536)
+        except BlockingIOError:
+            return
+        except OSError:
+            news = b""
+        if not news:  # mpv is gone: the pipe says so too
+            self._loop.remove_reader(self._control)
+            return
+        *whole, self._said = (self._said + news).split(b"\n")
+        for line in whole:
+            with contextlib.suppress(ValueError, AttributeError):
+                message = json.loads(line)
+                name, data = message.get("name"), message.get("data")
+                if name in DISPLAY:
+                    self._display[name] = data
+                    if data and self.opened is None:
+                        self.opened = time.monotonic()
+                elif name == FOCUS and data is True:
+                    again, self.lost, self.had = self.lost is not None, None, True
+                    self.told(True, again)
+                elif name == FOCUS and self.had and self.lost is None:
+                    self.lost = time.monotonic()
+                    self.told(False, False)
 
     def _screen(self) -> float:
         """The shape of the screen the window is on, from what mpv has said about it so far."""
-        assert self._control is not None
-        with contextlib.suppress(OSError):  # nothing new, or mpv is gone: the pipe says so
-            while news := self._control.recv(65536):
-                *whole, self._said = (self._said + news).split(b"\n")
-                for line in whole:
-                    with contextlib.suppress(ValueError, AttributeError):
-                        message = json.loads(line)
-                        if message.get("name") in DISPLAY:
-                            self._display[message["name"]] = message.get("data")
         width, height = (self._display.get(name) for name in DISPLAY)
         return width / height if width and height else TELEVISION
 
     def _write(self, frame: Any) -> None:
         """In the window's thread. A picture is written whole or the window is given up."""
-        if self.proc is None:
-            self._start("bt.709" if getattr(frame, "colorspace", None) == BT709 else "bt.601")
-        screen = self._screen()  # also when it is not needed: mpv's news must not pile up
+        self._open(frame)
+        screen = self._screen()
         frame = _even(frame)
         cut = sides(frame.width, frame.height, screen) if self.fill() else 0
         left = self._placement.left(frame, cut, time.monotonic())
@@ -430,13 +464,25 @@ class MpvWindow:
         except OSError as error:
             raise WindowError("mpv stopped") from error
 
+    def _open(self, frame: Any) -> None:
+        if self.proc is None:
+            self._start("bt.709" if getattr(frame, "colorspace", None) == BT709 else "bt.601")
+
+    def prepare(self, like: Any) -> None:
+        """Starts mpv before the first picture, which will be one like this. Its window opens with it."""
+        self._run(self._open, like)
+
     async def show(self, frame: Any) -> None:
-        self._writing = asyncio.get_running_loop().run_in_executor(self._thread, self._write, frame)
+        # Shielded: canceling the caller must not leave a thread nobody waits for.
+        await asyncio.shield(self._run(self._write, frame))
+
+    def _run(self, work: Callable[[Any], None], frame: Any) -> asyncio.Future:
+        self._loop = asyncio.get_running_loop()
+        self._writing = self._loop.run_in_executor(self._thread, work, frame)
         # Closing breaks a picture that is being written. With its caller canceled, and ``close`` perhaps
         # too, nobody would ask how it went, and asyncio would log that as an error.
         self._writing.add_done_callback(lambda writing: writing.cancelled() or writing.exception())
-        # Shielded: canceling the caller must not leave a thread nobody waits for.
-        await asyncio.shield(self._writing)
+        return self._writing
 
     async def close(self) -> None:
         """Ends mpv at once; a write that is blocked on it fails and returns."""
@@ -449,7 +495,10 @@ class MpvWindow:
             os.close(self._pipe)
             self._pipe = None
         if self._control is not None:
+            if self._loop is not None:
+                self._loop.remove_reader(self._control)
             self._control.close()
+            self._control = None
         self._thread.shutdown(wait=False)
 
     def _end(self) -> None:

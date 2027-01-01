@@ -85,6 +85,20 @@ ends and the phone is told. A phone that vanishes is `stalled` after 3 seconds w
 and its session ends after 10. Its Wayland app id is
 `io.github.plasmabigscreensuite.CouchloomCast.mirror`, its title "Couchloom Cast screen mirroring".
 
+**In the background** (`background`). The window and the sound output are closed, and the encoded pictures and
+packets of sound are dropped before the decoder. What comes before that stays: connection checks, counting,
+feedback about bitrate and losses, so the phone's estimate of the link is as good as before when it returns.
+Then a new window and output are opened and a whole picture is asked for; the cut and the wait for lip sync
+start anew, without the phone's old sender reports: the stamps of a sound that was not recorded stood still.
+A phone may say goodbye to its senders (RTCP BYE) while it waits; the tracks are kept.
+
+**A minimized window** cannot be raised by its program. `raise_window` closes it and opens another, which the
+compositor puts in front, and shows the last picture in it at once. mpv is not told that it was minimized, so
+the keyboard has to tell: KWin gives it to every window that opens. One that lost it before the TV app's own
+windows came (`lost`), or has not had it half a second after it opened (`had`, `opened`), went with the others
+at Home and is replaced; one that was only covered is left alone. The new window is looked at in the same way,
+once.
+
 **Network.** UDP both ways on one port per home address of the TV, no STUN or TURN. The port is any the
 system picks (`/proc/sys/net/ipv4/ip_local_port_range`), or one of a range for a firewall between
 networks: `<config>/media/mirror.json` with `{"ports": "47800-47819"}`, read when the receiver starts.

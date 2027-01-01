@@ -189,6 +189,7 @@ class PlaybackState:
     subtitle: str | None = None
     artwork_url: str | None = None
     problem: Problem | None = None
+    background: bool = False  # added 2026-12-28: the TV shows something else (``BackgroundPlayer``)
 
 
 @dataclass(frozen=True, slots=True)
@@ -430,6 +431,10 @@ class MirrorState:
     problem: Problem | None = None
     stalled: bool = False  # added 2026-12-23: live, and nothing at all has come from the phone for seconds
     window: int = 0  # added 2026-12-23: how many picture windows have shown a picture so far
+    # Added 2026-12-29, all about the TV's own windows, which the TV app needs to know:
+    resuming: bool = False  # back from the background, and the phone's picture has not come yet
+    focused: bool | None = None  # whether the picture's window has the keyboard; None: nobody can say
+    chosen: int = 0  # how often that window got it back, which only a person who chooses the window does
 
 
 @runtime_checkable
@@ -455,6 +460,29 @@ class MirrorFill(Protocol):
     given at start and at every change. A mirror that is running follows."""
 
     def fill_landscape(self, on: bool) -> None: ...
+
+
+@runtime_checkable
+class MirrorBackground(Protocol):
+    """Optional extra of a ``MirrorReceiver`` (added 2026-12-28), with ``background: true`` in its
+    ``capabilities()``. On: nothing is decoded, shown or heard, and the connection to the phone stays.
+    Off: as before, within about a second. False when the session cannot (it is gone, or not live)."""
+
+    async def background(self, mirror_id: str, on: bool) -> bool: ...
+
+    # Added 2026-12-29: `async raise_window(mirror_id, covered: float | None = None) -> bool` opens the
+    # picture's window anew, in front, as it may be minimized; with `covered`, only if it lost the keyboard
+    # longer ago than so many seconds.
+
+
+@runtime_checkable
+class BackgroundPlayer(Protocol):
+    """Optional extra of a ``PlayerAdapter`` whose window is this TV's own (added 2026-12-28). On: what
+    plays pauses. Off: it comes to the front, and plays on if ``background`` paused it. Its
+    ``PlaybackState.background`` says so meanwhile. ``on_focus(listener)``, optional as well, tells when
+    its window got or lost the keyboard."""
+
+    async def background(self, on: bool) -> None: ...
 
 
 @runtime_checkable

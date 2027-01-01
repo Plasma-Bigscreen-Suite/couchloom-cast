@@ -40,6 +40,7 @@ import json
 import logging
 import uuid
 from dataclasses import dataclass
+from typing import Any
 
 from .bus import SessionBus, call, ok
 from .screensaver import ScreenSaver
@@ -54,6 +55,12 @@ STATUS = "org.bigscreen.Bridge.Status"
 OWNER = "cast"
 SURFACES = ("incoming_cast", "pairing_request", "match", "recovery", "mirror", "airplay_pin")
 APPS = ("couchside", "stremio", "flimmer", "vacuumtube")  # the bridge's fixed application list
+# The components' states in which they take the keyboard from the app under them.
+PANELS = {
+    "glance": ("interactive", "fullscreen"),
+    "ambient": ("active",),
+    "assist": ("wake", "listening", "processing", "executing", "responding", "error"),
+}
 FOCUS_TIMEOUT_S = 12.0  # the bridge waits for KWin to confirm the window; give it time
 
 
@@ -132,16 +139,31 @@ class SurfaceCoordinator:
         for ticket in list(self._open):
             await self.closed(ticket, restore_focus=False)
 
+    async def in_front(self) -> str | None:
+        """What the TV shows, for a window of ours that lost the keyboard: ``app`` (another of the
+        bridge's apps), ``panel`` (Glance, Ambient or Assist, over whatever was there) or ``home`` (no
+        app the bridge knows). None without a bridge, or when KWin does not tell it."""
+        bus = await self.bus.get()
+        snapshot = await self._snapshot(bus) if bus is not None else {}
+        if snapshot.get("available") is not True:
+            return None
+        components = snapshot.get("components") or {}
+        for name, over in PANELS.items():
+            if (components.get(name) or {}).get("state") in over:
+                return "panel"
+        return "home" if snapshot.get("active_app") is None else "app"
+
     @staticmethod
-    async def _active_app(bus) -> str | None:
+    async def _snapshot(bus) -> dict[str, Any]:
         reply = await call(bus, BRIDGE, BRIDGE_PATH, STATUS, "Status")
-        if not ok(reply):
-            return None
         try:
-            snapshot = json.loads(reply.body[0]).get("snapshot") or {}  # type: ignore[union-attr]
+            snapshot = json.loads(reply.body[0]).get("snapshot") if ok(reply) else None  # type: ignore[union-attr]
         except (ValueError, AttributeError, IndexError):
-            return None
-        active = snapshot.get("active_app")
+            return {}
+        return snapshot if isinstance(snapshot, dict) else {}
+
+    async def _active_app(self, bus) -> str | None:
+        active = (await self._snapshot(bus)).get("active_app")
         return active if isinstance(active, str) else None
 
 

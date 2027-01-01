@@ -444,3 +444,88 @@ async def test_stopping_a_process_that_never_started():
     process = MpvProcess("/run/x", binary="mpv")
     await process.stop()
     assert process.socket_path is None and not process.running
+
+
+# -- in the background ---------------------------------------------------------------------------------
+
+
+async def showing(**load) -> tuple[DirectPlayer, FakeProcess, list]:
+    direct, process, states = player()
+    await direct.load("https://cast.home.example/a.mp4", item_key="k1", **load)
+    change(direct, "path", "https://cast.home.example/a.mp4")
+    change(direct, "pause", False)
+    await opened(direct, duration=60.0, seekable=True)
+    change(direct, "focused", True)
+    process.commands.clear()
+    return direct, process, states
+
+
+async def test_a_film_in_the_background_is_paused_and_plays_on():
+    direct, process, states = await showing()
+    seen: list[bool] = []
+    direct.focus_listeners.append(seen.append)
+    said = len(states)
+    change(direct, "focused", False)
+    change(direct, "focused", None)  # a window that is gone has no focus either
+    assert seen == [False] and len(states) == said  # the keyboard is no news of what plays
+    await direct.background(False)  # it is not there
+    assert process.commands == []
+    await direct.background(True)
+    await direct.background(True)
+    change(direct, "pause", True)
+    assert process.commands == [("set_property", "pause", True)]
+    assert states[-1].status == "paused" and states[-1].background and states[-1].rate == 0
+    # brought back by its own window
+    change(direct, "focused", True)
+    await direct.background(False)
+    change(direct, "pause", False)
+    assert process.commands[1:] == [("set_property", "pause", False)]
+    assert states[-1].status == "playing" and not states[-1].background
+    # and by something else: a minimized window has to be opened anew
+    process.commands.clear()
+    change(direct, "focused", False)
+    await direct.background(True)
+    change(direct, "pause", True)
+    await direct.control("play")
+    assert process.commands[1:] == [
+        ("set_property", "vid", "no"),
+        ("set_property", "vid", "auto"),
+        ("set_property", "pause", False),
+    ]
+    assert not direct.behind
+
+
+async def test_what_a_person_paused_stays_paused():
+    direct, process, _ = await showing()
+    change(direct, "pause", True)
+    await direct.background(True)
+    assert process.commands == [] and direct.state().background
+    change(direct, "focused", True)
+    await direct.background(False)
+    assert process.commands == []
+    change(direct, "pause", False)
+    await direct.background(True)
+    await direct.control("pause")  # from the phone, meanwhile
+    process.commands.clear()
+    await direct.background(False)
+    assert process.commands == []
+
+
+async def test_a_new_item_and_the_end_leave_the_background():
+    direct, process, _ = await showing()
+    await direct.background(True)
+    process.commands.clear()
+    await direct.load("https://cast.home.example/b.mp4", item_key="k2")
+    assert process.commands[0] == ("stop",) and not direct.behind  # its window opens in front
+    await direct.background(True)
+    await direct.control("stop")
+    assert not direct.behind and direct.state().status == "ended"
+    process.commands.clear()
+    await direct.background(True)
+    assert process.commands == [] and not direct.behind
+
+
+async def test_a_photo_has_nothing_to_pause():
+    direct, process, _ = await showing(image=True)
+    await direct.background(True)
+    assert process.commands == [] and direct.state().status == "playing" and direct.state().background

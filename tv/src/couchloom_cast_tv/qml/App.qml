@@ -152,6 +152,14 @@ BigscreenUI.ApplicationWindow {
         }
     }
 
+    // A window can't raise itself, but one that opens anew is in front.
+    function openInFront(): void {
+        if (inFront)
+            return
+        root.hide()
+        root.bringUp()
+    }
+
     // Show the app window (it is hidden when the app was started only for a decision).
     function bringUp(): void {
         if (windowedHere)
@@ -194,9 +202,14 @@ BigscreenUI.ApplicationWindow {
             const player = (np.player || {}).id
             if (player === "direct")
                 open("player")
-            else if (player === "immich_viewer")
+            else if (player === "immich_viewer") {
                 open("slideshow")
+                // Nothing but this window shows them: it opens in front of whatever is there.
+                if (photosHere && (followed || !visible))
+                    openInFront()
+            }
         }
+        followed = true
     }
 
     // Fixture mode only: open the screen a screenshot or test asks for (T01 ... T20, T21 Phones,
@@ -215,6 +228,55 @@ BigscreenUI.ApplicationWindow {
             const page = open(views[id])
             if (id === "T11" && page)
                 Qt.callLater(page.openOptions)
+        }
+    }
+
+    // -- in the background --------------------------------------------------------------------
+
+    // On the home screen, and behind another app, nothing here moves or counts (`cast.awake`), and the
+    // receiver knows. A mirror that was left comes back with this window, but not over photos that were
+    // cast after it.
+    readonly property bool inFront: visible && windowWatch.focusWindow === root
+    property bool followed: false       // the first snapshot was looked at
+    // What this window shows is the photos, and a mirror that waits was sent away for them.
+    readonly property bool photosHere: photosCast && !snap.now_playing.background
+    readonly property bool photosCast: {
+        const np = snap.now_playing
+        return !!np && (np.player || {}).id === "immich_viewer"
+               && ["opening", "ready", "playing", "paused"].indexOf(np.status) >= 0
+    }
+    // They are wanted again after a mirror that was over them (`under_mirror`: not what was left before).
+    // Choosing the mirror in the task list minimized this window, and they rest until it is back.
+    Connections {
+        target: root.surfaceWindow ? root.surfaceWindow.content : null
+        function onMirrorOver() {
+            if (root.photosCast && root.snap.now_playing.under_mirror === true && !root.onScreen)
+                root.openInFront()
+        }
+    }
+    readonly property bool wantsMirror: inFront && !photosHere
+    property bool onScreen: false
+    readonly property bool surfaceUp: !!surfaceWindow && surfaceWindow.visible
+    readonly property bool seen: onScreen || surfaceUp
+    readonly property bool awake: seen && !!windowWatch.focusWindow     // Qt may leave the focus with a hidden window
+    readonly property string windowState: [awake, seen, inFront, onScreen].join()
+    onWindowStateChanged: settled.restart()
+    Component.onCompleted: windowWatch.watch(root)
+    Connections {
+        target: windowWatch
+        function onExposedChanged(window, exposed) {
+            if (window === root)
+                root.onScreen = exposed
+        }
+    }
+    Timer {
+        // Between two of our own windows the keyboard is nobody's for a moment.
+        id: settled
+        interval: 250
+        onTriggered: {
+            cast.windowState(root.awake, root.seen, root.inFront, root.onScreen)
+            if (root.wantsMirror && root.surfaceWindow)
+                root.surfaceWindow.content.bringBack()
         }
     }
 

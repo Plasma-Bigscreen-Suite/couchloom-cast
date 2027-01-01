@@ -234,3 +234,21 @@ async def test_a_mirror_without_portal_and_ambient_opens_all_the_same(private_bu
     assert await ticket.awake is None
     assert "does not hold the screen saver off" in caplog.text and "could not be asked" in caplog.text
     await surfaces.closed(ticket)
+
+
+async def test_what_is_in_front(private_bus):
+    surfaces = await coordinator(private_bus)
+    assert await surfaces.in_front() is None  # no bridge
+    bridge = await FakeBridge(active_app="stremio").start(private_bus.address)
+    assert await surfaces.in_front() == "app"
+    bridge.active_app = None
+    assert await surfaces.in_front() == "home"
+    for name, state in (("glance", "interactive"), ("ambient", "active"), ("assist", "listening")):
+        bridge.components = {name: {"state": state}}
+        assert await surfaces.in_front() == "panel"
+    bridge.components = {"glance": {"state": "passive"}, "ambient": {"state": "idle"}, "assist": None}
+    assert await surfaces.in_front() == "home"  # a notice takes no keyboard
+    bridge.available = False  # KWin does not say
+    assert await surfaces.in_front() is None
+    bridge.stop()
+    assert await SurfaceCoordinator(SessionBus("unix:path=/nowhere")).in_front() is None
