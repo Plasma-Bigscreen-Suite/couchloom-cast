@@ -144,6 +144,8 @@ sound; T10 needs older ones.
 | C17 | | `couchloom-cast-connect music_assistant --from-couchside`, in the Flatpak | connected without typing a token; C03 works after it | manual, needs hardware |
 | C18 | | C03 with Couchside unable to open (its window closed at once) | the music plays once; the phone says Couchside did not open and opens it on request, without starting the song again | manual, needs hardware |
 | C19 | | Settings, Connections, Music Assistant, **Use Couchside's sign-in** on the TV, with both Flatpaks; then with Couchside signed out; then with Couchside installed after the receiver started | connected, and C03 works; the TV says Couchside is not signed in; found after one restart of the receiver | manual, needs hardware |
+| C20 | | Cast an album; during the first photo press Stop on the phone | the photos end at once; Pause, Next and Previous were offered too | manual, needs hardware |
+| C21 | | With photos on the TV a guest asks; press Home over the question, then decline; the same without Home | the home screen stays; without Home the photos have the remote's keys again | manual, needs hardware |
 
 ## GrapheneOS
 

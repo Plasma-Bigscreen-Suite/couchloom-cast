@@ -76,6 +76,7 @@ class FakePlayer:
     accept_only: bool = False  # accepts an open and says nothing about playback
     shown: str | None = None
     tells_of_stop: bool = False  # the direct player: says "ended" before it has answered a stop
+    tells_early: bool = False  # the photo viewer: says what plays only before it has answered an open
     makes_sound: bool = False  # the receiver's own player (``OwnSound``)
     show_next: bool = False  # Couchside: the music plays first, then its screen is opened
     show_problem: Problem | None = None
@@ -178,7 +179,10 @@ class FakePlayer:
             volume=self.volume,
             title=request.media.title,
         )
-        if notify:
+        if self.tells_early:
+            for listener in list(self.listeners):
+                listener(self.id, self.current)
+        elif notify:
             self._notify()
 
     async def control(
@@ -271,7 +275,8 @@ def default_players() -> list[FakePlayer]:
             "immich_viewer",
             "Immich",
             ("immich_assets", "immich_album"),
-            capabilities=("play", "pause", "next", "previous"),
+            capabilities=("play", "pause", "next", "previous", "stop"),
+            tells_early=True,
         ),
         FakePlayer(
             "browser", "Web browser", ("webpage",), capabilities=(), verified=False, fail_rule=_sign_in_rule

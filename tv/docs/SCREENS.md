@@ -187,7 +187,8 @@ The receiver opens and closes surfaces with `surface` events. The TV app:
 - shows the top surface on the overlay layer, keyboard exclusive, focused on its default button;
 - hides it at once when a choice is sent, and brings it back if the receiver refuses the choice;
 - hides it when the receiver's `surface` becomes null or names another decision;
-- if the app's own window had focus before the surface opened, gives focus back to it;
+- if the app's own window had focus before the surface opened, gives focus back to it, unless the
+  person went to the home screen meanwhile: then that stays;
 - if the app was started only for the decision (`couchloom-cast --surface`), quits once nothing
   is left to decide, or after 20 seconds if nothing came up.
 

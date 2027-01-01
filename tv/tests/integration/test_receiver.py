@@ -499,3 +499,43 @@ def test_a_failed_update_and_the_setting_reach_the_update_rows(qapp, castd, tmp_
     model.send("settings.set", {"key": "update.auto", "value": False})
     assert pump(5, lambda: auto.property("description") == "Every night, never while something plays")
     engine.deleteLater()
+
+
+def cast_an_album(receiver, model) -> None:
+    asked = {"kind": "immich", "album_id": "al-italian-summer", "asset_ids": [], "start_index": 0}
+    preview = call(receiver.socket, "resolve", input=asked)["preview_id"]
+    body = {"command_id": "photos-0001", "tv_id": model.snapshot["tv"]["id"], "preview_id": preview}
+    call(receiver.socket, "commands.submit", action="play_now", candidate=0, **body)
+
+
+def test_photos_can_be_stopped_during_the_first_one(qapp, castd):
+    receiver = castd("household-owner")
+    model, _finished, _resyncs = connect(receiver.socket)
+    cast_an_album(receiver, model)
+
+    def now() -> dict:
+        return model.snapshot.get("now_playing") or {}
+
+    assert pump(3, lambda: now().get("command_id") == "photos-0001")
+    assert pump(3, lambda: "stop" in now()["capabilities"]), now()
+    call(receiver.socket, "control", command_id="stop-0001", item_id=now()["item_id"], action="stop")
+    assert pump(5, lambda: now().get("command_id") != "photos-0001"), now()
+
+
+@pytest.mark.parametrize("home", [True, False])
+def test_declining_a_cast_over_photos_leaves_what_is_shown(qapp, castd, home):
+    """Home over the question stays; without it the photos have the keys again."""
+    receiver = castd("guest-request")
+    engine, model, _finished, _press = start_app(receiver, "T01")
+    entry = engine.rootObjects()[0]
+    window, surface = entry.property("window"), entry.property("surfaceWindow")
+    assert pump(5, surface.isVisible)
+    assert surface.property("appWasActive")
+    cast_an_album(receiver, model)
+    assert pump(5, lambda: (model.snapshot.get("now_playing") or {}).get("command_id") == "photos-0001")
+    if home:
+        engine.rootContext().contextProperty("windowWatch").exposedChanged.emit(window, False)
+    call(receiver.socket, "request.decide", request_id="r-coast", decision="decline")
+    assert pump(5, lambda: not surface.isVisible())
+    assert pump(2, window.isActive) is not home
+    engine.deleteLater()
