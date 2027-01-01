@@ -1,10 +1,12 @@
 """Scenario 4, photos (docs/TEST-PLAN.md): Immich read-only, through the real receiver."""
 
+import json
 import os
 import uuid
 from pathlib import Path
 
 from couchloom_adapters.testing import fixtures as fx
+from couchloom_protocol import schemas
 
 
 async def connected(world):
@@ -54,7 +56,20 @@ async def test_one_asset_then_an_album_from_photo_four_with_zero_immich_writes(w
 
     nine = await world.until(album, within=15)
     assert nine.get("index") in (3, None)
+    assert '"options": {"duration": 8,' in await photos_text(phone)
+    answer = await phone.post("/photos/control", {"action": "options", "options": {"duration": 12}})
+    assert json.dumps(answer["options"]).startswith('{"duration": 12,')
+    assert '"options": {"duration": 12,' in await photos_text(phone)
     assert [m for m, _ in world.immich.requests if m not in ("GET", "HEAD")] == []  # read-only on the wire
+
+
+async def photos_text(phone) -> str:
+    """The phone's state as it is on the wire: to the Android app up to 0.5.0, 8.0 is not a whole number."""
+    url = f"{phone.base}/api/v1/state"
+    async with phone.session.get(url, headers=phone.headers("GET")) as response:
+        text = await response.text()
+    schemas.validate("snapshot", json.loads(text))
+    return text
 
 
 def files() -> set[Path]:

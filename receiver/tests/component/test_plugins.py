@@ -7,6 +7,7 @@ no Music Assistant, no bridge and no mpv are configured, so every adapter report
 
 from __future__ import annotations
 
+import json
 import uuid
 
 import pytest
@@ -104,6 +105,11 @@ class _Source:
         return await self.fake.items(ids)
 
 
+def options_text(photos: dict) -> str:
+    """As it goes to a phone. The Android app up to 0.5.0 cannot read 8.0, nor the rest of the state then."""
+    return json.dumps(photos["options"])
+
+
 async def test_slideshow_kept_by_the_real_viewer(paths):
     from couchloom_adapters.players.local import ImmichViewerAdapter
 
@@ -129,6 +135,8 @@ async def test_slideshow_kept_by_the_real_viewer(paths):
         assert viewer.session is not None
         assert rx.photos["delegated"] and [i["asset_id"] for i in rx.photos["items"]] == ids
         assert rx.photos["items"][0]["thumb"].startswith("/api/v1/art/")
+        phone, _ = rx.subscribe(alex, "ws")
+        assert '"duration": 8,' in options_text(rx.snapshot(alex)["photos"])
         await rx.photos_control(alex, {"action": "next"})
         assert viewer.session.index == 1 and rx.photos["index"] == 1
         await rx.photos_control(alex, {"action": "goto", "index": 2})
@@ -136,7 +144,11 @@ async def test_slideshow_kept_by_the_real_viewer(paths):
         await rx.photos_control(alex, {"action": "pause"})
         assert rx.photos["playing"] is False
         result = await rx.photos_control(alex, {"action": "options", "options": {"duration": 12}})
-        assert result["options"]["duration"] == 12.0
+        assert result["options"]["duration"] == 12
+        told = [phone.queue.get_nowait() for _ in range(phone.queue.qsize())]
+        last = [m["data"] for m in told if m.get("event") == "photos"][-1]
+        for sent in (result, last, rx.snapshot(alex)["photos"]):
+            assert '"duration": 12,' in options_text(sent)
         for bad in ({"action": "goto", "index": 9}, {"action": "options", "options": {"live": True}}):
             with pytest.raises(ApiError):
                 await rx.photos_control(alex, bad)
