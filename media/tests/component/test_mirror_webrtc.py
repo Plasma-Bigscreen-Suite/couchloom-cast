@@ -9,6 +9,7 @@ import logging
 import sys
 import threading
 import time
+from dataclasses import replace
 from itertools import pairwise
 from pathlib import Path
 
@@ -41,6 +42,10 @@ class FakeWindow:
         self.open.set()
         self.broken = False
         self.closed = False
+        self.prepared: list[tuple[int, int]] = []
+
+    def prepare(self, like) -> None:
+        self.prepared.append((like.width, like.height))
 
     async def show(self, frame) -> None:
         await self.open.wait()
@@ -748,6 +753,7 @@ async def test_what_this_tv_can_do(need):
         "video_codecs": ["VP8", "H264"],
         "stats": True,
         "sound_ahead": True,
+        "background": True,
     }
     there = True
     receiver = WebRTCMirrorReceiver(Windows(), output=FakeOutput, sound=lambda: there)
@@ -887,3 +893,385 @@ async def test_nobody_outside_the_home_network_becomes_a_candidate(lan_connectio
     assert len(refused) == 4 and len(connection.remote_candidates) == 1
     connection._add_remote_candidate(named, "192.168.1.41")
     assert len(connection.remote_candidates) == 2
+
+
+async def test_behind_something_else_a_mirror_costs_nothing_and_comes_back(need, caplog):
+    need(aiortc_available(), "aiortc is not installed")
+    caplog.set_level(logging.INFO)
+    windows, outputs = Windows(), []
+
+    def output() -> FakeOutput:
+        outputs.append(FakeOutput())
+        return outputs[-1]
+
+    receiver = WebRTCMirrorReceiver(windows, output=output, connect_timeout=20)
+    receiver.reports, receiver.report_every = (), 0.2
+    receiver.silent, receiver.gone = 2.0, 4.0
+    said = []
+    receiver.subscribe(lambda state: said.append((state.state, state.stalled)))
+    assert not await receiver.background("m1", True)  # no such mirror
+    screen = pictures(lambda _n: (320, 240))
+    phone, *_ = await connect_phone(receiver, "m1", screen, need, offer_audio=True, audio=True)
+    assert not await receiver.background("m1", True)  # it has not shown anything yet
+    await until_state(
+        receiver, lambda: receiver.state("m1").state == "live" and receiver.state("m1").audio == "playing"
+    )
+
+    assert await receiver.background("m1", True)
+    assert windows.made[0].closed and outputs[0].closed.is_set()  # blank and silent when it returns
+    assert receiver.state("m1").audio == "off" and receiver.state("m1").state == "live"
+    assert await receiver.background("m1", True)  # said twice
+    await asyncio.sleep(0.3)  # what the decoders had left
+    caplog.clear()
+    session = receiver.sessions["m1"]
+    decoded, packets, played = session.stats.decoded, session.stats.packets, outputs[0].played
+    await asyncio.sleep(4.5)  # longer than a phone may be silent
+    assert session.stats.decoded == decoded and outputs[0].played == played
+    assert session.stats.packets > packets and set(said) <= {("connecting", False), ("live", False)}
+    assert len(windows.made) == 1 and "pictures per second" not in caplog.text
+    stats = await receiver.stats("m1")
+    assert stats["connection"] == "connected" and stats["video"]["presented_fps"] == 0
+
+    began = time.monotonic()
+    assert await receiver.background("m1", False)
+    await until_state(
+        receiver, lambda: receiver.state("m1").window == 2 and receiver.state("m1").audio == "playing"
+    )
+    assert time.monotonic() - began < 2  # with a whole picture that was asked for, on the same connection
+    assert len(windows.made) == len(outputs) == 2 and windows.made[1].shown[0][0] - began < 1.5
+    # it opens while the picture is still asked for, which only the first window has to wait for
+    assert [window.prepared for window in windows.made] == [[], [(320, 240)]]
+    assert session.stats.longest_stall < 2 and session.stats.restarts == 0  # not the time in the background
+    assert await receiver.background("m1", False)
+    await phone.close()
+    await receiver.stop("m1")
+    assert windows.made[1].closed and outputs[1].closed.is_set()
+
+
+async def test_what_the_decoders_had_left_is_dropped_in_the_background(need):
+    need(aiortc_available(), "aiortc is not installed")
+    windows, outputs = Windows(), []
+
+    def output() -> FakeOutput:
+        outputs.append(FakeOutput())
+        return outputs[-1]
+
+    receiver = WebRTCMirrorReceiver(windows, output=output, connect_timeout=20)
+    screen = pictures(lambda _n: (320, 240))
+    phone, *_ = await connect_phone(receiver, "m1", screen, need, offer_audio=True, audio=True)
+    await until_state(
+        receiver, lambda: receiver.state("m1").state == "live" and receiver.state("m1").audio == "playing"
+    )
+    assert await receiver.background("m1", True)
+    await asyncio.sleep(0.2)
+    session = receiver.sessions["m1"]
+    shown, played, kept = len(windows.made[0].shown), outputs[0].played, session.player
+    late = asyncio.Queue()  # a sound frame that was decoded before, like the picture below
+
+    class Left:
+        async def recv(self):
+            return await late.get()
+
+    session.slot.put(object())
+    late.put_nowait(object())
+    again = asyncio.create_task(receiver._sound("m1", session, Left()))
+    await asyncio.sleep(0.2)
+    assert session.slot.pending == 0 and late.empty() and not again.done()  # taken, and not looked at
+    receiver._sound_changed("m1", "playing")  # said just before its output closed
+    assert receiver.state("m1").audio == "off"
+    assert len(windows.made[0].shown) == shown and outputs[0].played == played and len(windows.made) == 1
+    again.cancel()
+    await asyncio.gather(again, return_exceptions=True)
+    session.player.close()
+    session.player = kept
+    await phone.close()
+    await receiver.stop("m1")
+
+
+@pytest.mark.parametrize("ending", ["breaks", "hangs"])
+async def test_a_window_closed_for_the_background_has_not_failed(need, caplog, ending):
+    need(aiortc_available(), "aiortc is not installed")
+    windows = Windows()
+    receiver = WebRTCMirrorReceiver(windows, connect_timeout=20)
+    phone, *_ = await connect_phone(receiver, "m1", pictures(lambda _n: (320, 240)), need)
+    await until_state(receiver, lambda: receiver.state("m1").state == "live")
+    window = windows.made[0]
+    window.open.clear()  # it is taking a picture when the person goes home
+    session = receiver.sessions["m1"]
+    async with asyncio.timeout(5):
+        while session.stats._handed is None:
+            await asyncio.sleep(0.01)
+    if ending == "breaks":
+        assert await receiver.background("m1", True)
+        window.broken = True
+        window.open.set()
+        await asyncio.sleep(0.2)
+        assert await receiver.background("m1", False)
+    else:  # it only answers when its successor is there
+        assert await receiver.background("m1", True) and await receiver.background("m1", False)
+        window.broken = True
+        window.open.set()
+    await until_state(receiver, lambda: receiver.state("m1").window == 2)
+    assert session.stats.restarts == 0 and len(windows.made) == 2 and "the window failed" not in caplog.text
+    await phone.close()
+    await receiver.stop("m1")
+
+
+async def test_a_mirror_that_ends_on_its_way_back_opens_nothing(need):
+    need(aiortc_available(), "aiortc is not installed")
+    windows = Windows()
+    receiver = WebRTCMirrorReceiver(windows, connect_timeout=20)
+    phone, *_ = await connect_phone(receiver, "m1", pictures(lambda _n: (320, 240)), need)
+    await until_state(receiver, lambda: receiver.state("m1").state == "live")
+    assert await receiver.background("m1", True)
+    session = receiver.sessions["m1"]
+    async with session.turning:
+        back = asyncio.create_task(receiver.background("m1", False))
+        await asyncio.sleep(0)
+        await receiver.stop("m1")
+    await back
+    assert len(windows.made) == 1
+    await phone.close()
+
+
+async def test_a_picture_whose_window_is_minimized_gets_a_new_one_in_front(need, caplog):
+    need(aiortc_available(), "aiortc is not installed")
+    windows = Windows()
+    receiver = WebRTCMirrorReceiver(windows, connect_timeout=20)
+    assert not await receiver.raise_window("m1")  # no such mirror
+    phone, *_ = await connect_phone(receiver, "m1", pictures(lambda _n: (320, 240)), need)
+    session = receiver.sessions["m1"]
+    await until_state(receiver, lambda: receiver.state("m1").state == "live")
+    first, live = session.window, session.state
+    session.state = replace(live, state="connecting")
+    for covered in (None, 2.0):  # there is nothing to raise yet
+        assert await receiver.raise_window("m1", covered) and session.window is first
+    session.state = live
+    made = len(windows.made)
+    working = set(session.tasks)
+    now = time.monotonic()
+    for lost in (None, now - 1):  # it has the keyboard, or lost it to what came over it 2 s ago
+        first.lost = lost
+        assert await receiver.raise_window("m1", 2.0)
+        await asyncio.sleep(0.1)
+        assert session.window is first and not first.closed
+    first.lost = now - 5
+    assert await receiver.raise_window("m1", 2.0)  # it was minimized before anything came over it
+    await until_state(receiver, lambda: receiver.state("m1").window == 2)
+    assert first.closed and len(windows.made) == made + 1
+    assert await receiver.raise_window("m1")  # Home, and back at once
+    await until_state(receiver, lambda: receiver.state("m1").window == 3)
+    assert session.stats.restarts == 0 and "the window failed" not in caplog.text
+    await asyncio.sleep(0.6)
+    assert session.tasks <= working  # what looked after a window is not kept
+    assert await receiver.background("m1", True)
+    assert not await receiver.raise_window("m1") and not await receiver.raise_window("m1", 2.0)
+    assert len(windows.made) == made + 2
+    await phone.close()
+    await receiver.stop("m1")
+
+
+class KeyWindow(FakeWindow):
+    """One that says whether it has the keyboard, as mpv does."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.had, self.lost, self.opened = False, None, None
+        self.told = lambda _focused, _again: None
+
+    def focus(self, on: bool, again: bool = False) -> None:
+        self.opened = self.opened or time.monotonic()
+        self.had = self.had or on
+        self.lost = None if on else time.monotonic()
+        self.told(on, again)
+
+
+async def mirrored(need):
+    need(aiortc_available(), "aiortc is not installed")
+    made: list[KeyWindow] = []
+
+    def window() -> KeyWindow:
+        made.append(KeyWindow())
+        return made[-1]
+
+    receiver = WebRTCMirrorReceiver(window, connect_timeout=20)
+    receiver.keys_wait, receiver.open_wait = 0.1, 0.4
+    phone, *_ = await connect_phone(receiver, "m1", pictures(lambda _n: (320, 240)), need)
+    await until_state(receiver, lambda: receiver.state("m1").state == "live")
+    return receiver, phone, made
+
+
+async def test_a_window_that_never_had_the_keyboard_was_minimized_as_it_opened(need):
+    """Home in the very moment the player's window appears: it did not come to have the keyboard."""
+    receiver, phone, made = await mirrored(need)
+    assert await receiver.raise_window("m1", 0.2)
+    await asyncio.sleep(0.2)
+    assert len(made) == 1  # it is not open yet
+    made[0].opened = time.monotonic()
+    await until_state(receiver, lambda: receiver.state("m1").window == 2)
+    assert made[0].closed
+    # one that gets it a moment after it opened is fine, and so is one of which nothing is known
+    for opens in (True, False):
+        assert await receiver.raise_window("m1", 0.2)
+        if opens:
+            made[1].opened = time.monotonic()
+            await asyncio.sleep(0.05)
+            made[1].focus(True)
+        else:
+            made[1].had, made[1].opened = False, None
+        await asyncio.sleep(0.6)
+        assert len(made) == 2 and not made[1].closed
+    await phone.close()
+    await receiver.stop("m1")
+
+
+async def test_a_new_window_that_does_not_come_to_the_front_is_tried_once_more(need):
+    receiver, phone, made = await mirrored(need)
+    assert await receiver.raise_window("m1")
+    made[1].opened = time.monotonic()
+    await until_state(receiver, lambda: len(made) == 3)
+    made[2].opened = time.monotonic()
+    await asyncio.sleep(0.3)
+    assert len(made) == 3  # not for ever
+    assert await receiver.raise_window("m1")
+    made[3].focus(True)
+    made[3].focus(False)  # the overlay takes the keys
+    await asyncio.sleep(0.3)
+    assert len(made) == 4
+    # it is looked at while the mirror goes to the background
+    assert await receiver.raise_window("m1")
+    assert await receiver.background("m1", True)
+    await asyncio.sleep(0.6)
+    assert len(made) == 5
+    await phone.close()
+    await receiver.stop("m1")
+
+
+async def test_who_has_the_keyboard_is_told(need):
+    receiver, phone, made = await mirrored(need)
+
+    def says() -> tuple[bool | None, int]:
+        state = receiver.state("m1")
+        return state.focused, state.chosen
+
+    assert says() == (False, 0)
+    made[0].focus(True)
+    assert says() == (True, 0)
+    made[0].focus(False)
+    assert says() == (False, 0)
+    made[0].focus(True, again=True)  # chosen in the task list
+    assert says() == (True, 1)
+    assert await receiver.raise_window("m1")
+    assert says() == (False, 1)
+    made[0].focus(True, again=True)  # the last words of the one before
+    assert says() == (False, 1)
+    made[1].focus(True)
+    assert await receiver.background("m1", True)
+    assert says() == (False, 1)
+    await phone.close()
+    await receiver.stop("m1")
+
+
+async def test_a_mirror_that_is_back_waits_for_the_phones_picture(need):
+    """A phone that stopped capturing takes its time. What was shown last is not passed off as its screen."""
+    receiver, phone, made = await mirrored(need)
+    session = receiver.sessions["m1"]
+    assert not receiver.state("m1").resuming
+    assert await receiver.background("m1", True)
+    assert not receiver.state("m1").resuming
+    decode = session.video._handle_encoded_frames
+    assert await receiver.background("m1", False)
+    session.video._handle_encoded_frames = decode  # nothing comes yet
+    assert receiver.state("m1").resuming and receiver.state("m1").state == "live"
+    assert await receiver.raise_window("m1")
+    await asyncio.sleep(0.3)
+    assert receiver.state("m1").resuming and made[-1].shown == []
+    del session.video._handle_encoded_frames
+    await until_state(receiver, lambda: not receiver.state("m1").resuming)
+    assert made[-1].shown
+    await phone.close()
+    await receiver.stop("m1")
+
+
+async def test_a_new_window_shows_a_still_screen_at_once(need):
+    need(aiortc_available(), "aiortc is not installed")
+    windows = Windows()
+    receiver = WebRTCMirrorReceiver(windows, connect_timeout=20)
+    phone, *_ = await connect_phone(receiver, "m1", pictures(lambda _n: (320, 240), still_after=5), need)
+    await until_state(receiver, lambda: receiver.state("m1").state == "live")
+    await asyncio.sleep(0.5)
+    began = time.monotonic()
+    assert await receiver.raise_window("m1")
+    await until_state(receiver, lambda: receiver.state("m1").window == 2)
+    assert windows.made[-1].shown[0][0] - began < 0.3
+    await phone.close()
+    await receiver.stop("m1")
+
+
+async def test_a_window_that_fails_while_another_takes_its_place(need):
+    need(aiortc_available(), "aiortc is not installed")
+    windows = Windows()
+    receiver = WebRTCMirrorReceiver(windows, connect_timeout=20)
+    phone, *_ = await connect_phone(receiver, "m1", pictures(lambda _n: (320, 240)), need)
+    await until_state(receiver, lambda: receiver.state("m1").state == "live")
+    session = receiver.sessions["m1"]
+    first = session.window
+    closing = asyncio.Event()
+
+    async def slow() -> None:
+        first.closed = True
+        closing.set()
+        await asyncio.sleep(0.1)
+
+    first.close, first.broken = slow, True
+    await asyncio.wait_for(closing.wait(), 5)
+    assert await receiver.raise_window("m1")
+    await until_state(receiver, lambda: receiver.state("m1").window == 2)
+    await asyncio.sleep(0.2)
+    assert len(windows.made) == 2 and session.window is windows.made[1] and not windows.made[1].closed
+    await phone.close()
+    await receiver.stop("m1")
+
+
+async def test_a_phone_that_stopped_everything_comes_back_late(need):
+    """It ended its sound with a goodbye, stopped its picture, and needs seconds to begin again."""
+    need(aiortc_available(), "aiortc is not installed")
+    from aiortc.rtp import RtcpByePacket
+
+    windows, outputs = Windows(), []
+
+    def output() -> FakeOutput:
+        outputs.append(FakeOutput())
+        return outputs[-1]
+
+    receiver = WebRTCMirrorReceiver(windows, output=output, connect_timeout=20)
+    receiver.silent, receiver.gone = 2.0, 4.0
+    screen = pictures(lambda _n: (320, 240))
+    phone, *_ = await connect_phone(receiver, "m1", screen, need, offer_audio=True, audio=True)
+    await until_state(
+        receiver, lambda: receiver.state("m1").state == "live" and receiver.state("m1").audio == "playing"
+    )
+    assert await receiver.background("m1", True)
+    session = receiver.sessions["m1"]
+    senders = [s for s in phone.getSenders() if s.track is not None]
+    tracks = [s.track for s in senders]
+    for sender in senders:
+        sender.replaceTrack(None)
+    for stream in (session.audio, session.video):
+        ssrc = next(iter(stream._RTCRtpReceiver__remote_streams))
+        await stream._handle_rtcp_packet(RtcpByePacket(sources=[ssrc]))
+    await asyncio.sleep(1)
+    packets = session.stats.packets
+    assert await receiver.background("m1", False)
+    assert session.sync.video.captured(1) is None and session.sync.audio.captured(1) is None
+    await asyncio.sleep(3)  # its control connection was down
+    assert session.stats.packets == packets and receiver.state("m1").state == "live"
+    began = time.monotonic()
+    for sender, track in zip(senders, tracks, strict=True):
+        sender.replaceTrack(track)
+    await until_state(
+        receiver, lambda: receiver.state("m1").window == 2 and receiver.state("m1").audio == "playing"
+    )
+    assert time.monotonic() - began < 3 and len(windows.made) == len(outputs) == 2
+    await phone.close()
+    await receiver.stop("m1")

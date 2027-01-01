@@ -1,0 +1,11 @@
+{
+ "_comment": "The same from a phone that shows what `background` in the `mirror` block says, to a receiver whose capabilities.mirror has background: true (others refuse the key).",
+ "_schema": "mirror_start",
+ "value": {
+  "command_id": "0123456789abcdef",
+  "audio": true,
+  "profile": "balanced",
+  "sound_ahead": 0.054,
+  "background": true
+ }
+}

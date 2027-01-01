@@ -27,6 +27,7 @@ from .ui import UiServer
 from .util import write_json_private
 
 LOG = logging.getLogger("couchloom_receiver")
+SHUTDOWN_WAIT = 3.0  # seconds for a phone to answer our goodbye
 
 
 class _Redact(logging.Filter):
@@ -146,7 +147,12 @@ async def run(args: argparse.Namespace, stop: asyncio.Event | None = None) -> in
             ("native", config.native_host, config.native_port, context),
             ("browser", config.browser_host, config.browser_port, None),
         ):
-            runner = web.AppRunner(Gateway(receiver, listener).app(), access_log=None, handle_signals=False)
+            runner = web.AppRunner(
+                Gateway(receiver, listener).app(),
+                access_log=None,
+                handle_signals=False,
+                shutdown_timeout=SHUTDOWN_WAIT,
+            )
             await runner.setup()
             site = web.TCPSite(runner, host, port, ssl_context=ssl_context, reuse_address=True)
             await site.start()
@@ -205,6 +211,7 @@ async def run(args: argparse.Namespace, stop: asyncio.Event | None = None) -> in
         if advertiser is not None:
             with contextlib.suppress(Exception):
                 await advertiser.close()
+        receiver.hang_up()
         for ui in uis:
             with contextlib.suppress(Exception):
                 await ui.stop()

@@ -11,7 +11,7 @@ session bus only. The suite-side changes it relies on are listed in [UPSTREAM.md
 | `home_assistant.py`, `redact.py`, `settings.py` | `org.bigscreen.Cast` (the bridge's `cast` component), the `StatePublisher` that feeds it, the `home_assistant` `Connection` (T13) |
 | `receiver_client.py` | Home Assistant's requests, handed to the receiver over `ui.sock` |
 | `glance.py` | `GlanceToasts`, a `StatePublisher`: "Added to queue by Jules" as a passive Glance notification |
-| `focus.py` | `SurfaceCoordinator`: guard the player and give focus back around T05, T08, T12, T17 and T20 |
+| `focus.py` | `SurfaceCoordinator`: guard the player and give focus back around T05, T08, T12, T17 and T20; `in_front()`: the app, a panel or the home screen, as far as the bridge knows |
 | `screensaver.py` | `ScreenSaver`: while a `mirror` surface is open, an idle inhibition through the desktop portal, and `stop` on Couchloom Ambient (`org.bigscreen.Ambient`) when it opens |
 | `testing/` | `PrivateBus` and fakes of Remote, the bridge's local interfaces, Glance, Ambient and the desktop portal, for private buses only |
 

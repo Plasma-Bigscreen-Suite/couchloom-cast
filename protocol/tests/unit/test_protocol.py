@@ -375,7 +375,12 @@ def fixture(name):
 
 def test_request_fixtures_validate():
     names = {path.stem for path in (fixtures.fixture_dir() / "requests").glob("*.json")}
-    assert names == {"mirror-start", "mirror-start-sound", "mirror-start-sound-ahead"}
+    assert names == {
+        "mirror-start",
+        "mirror-start-sound",
+        "mirror-start-sound-ahead",
+        "mirror-start-background",
+    }
     assert set(fixture("requests/mirror-start")) == {"command_id"}  # all an older receiver takes
     sound = fixture("requests/mirror-start-sound")
     assert sound["audio"] is True
@@ -385,12 +390,23 @@ def test_request_fixtures_validate():
     for wrong in (0.6, -0.6, None, "0.05"):
         with pytest.raises(schemas.SchemaError):
             schemas.validate("mirror_start", {**ahead, "sound_ahead": wrong})
+    behind = fixture("requests/mirror-start-background")
+    assert behind == {**ahead, "background": True}
+    with pytest.raises(schemas.SchemaError):
+        schemas.validate("mirror_start", {**behind, "background": "yes"})
+
+
+def test_the_phone_is_told_what_is_in_the_background():
+    snapshot = fixture("responses/snapshot-device-background")
+    assert snapshot["mirror"]["state"] == "live" and snapshot["mirror"]["background"] is True
+    assert snapshot["now_playing"]["status"] == "paused" and snapshot["now_playing"]["background"] is True
 
 
 def test_capabilities_say_what_this_receiver_can_do():
     info = fixture("responses/info")
     assert info["capabilities"]["command_progress"] and info["capabilities"]["player_availability"]
     assert info["capabilities"]["mirror"]["audio"] is info["capabilities"]["mirror"]["sound_ahead"] is True
+    assert info["capabilities"]["mirror"]["background"] is True
     older = {key: value for key, value in info.items() if key != "capabilities"}
     schemas.validate("info", older)
     schemas.validate("info", {**older, "capabilities": {"mirror": None, "later": {"x": 1}}})

@@ -9,6 +9,33 @@ No new message or field; the protocol stays 1. CONTRACT section 7.
 
 - 2026-12-31 media, schemas: `photos.options.duration` is sent as `8`, as the contract's example shows; before, `8.0`. Its schema is now an integer there too, as it always was in `photos/control`. Why: the Android app up to 0.5.0 reads an integer and could read nothing of the TV's state while photos were shown. The value could never be a fraction: `photos/control` refuses one, and it is not stored. Clients should go on reading both, as receivers up to 0.10.1 stay in use.
 
+### 2026-12-29: after the first look at it on a screen (`feat/background-rest`)
+
+Additive; the protocol stays 1, and no fixture changes. CONTRACT section 16.
+
+- **Behaviour:** a phone that has to ask before it interrupts is now asked about when a mirror is shown or waits: for a cast, for a mirror in the place of a waiting one, for AirPlay with `anyone`, and its queued items wait (`tv_in_use`). `will_pause` is "a phone’s screen". Trusted phones are not affected. Why: the owner's rule is that trusted devices go at once and guests ask, and a mirror was not taken for something that is on.
+- **Behaviour:** `play` for a film or slideshow that rests under a mirrored screen is `conflict`; it was accepted and did nothing.
+- The owner's `mirror` block has `focused`, `chosen` and `resuming` (section 8); phones do not get them. `ports.py`: the same three in `MirrorState`, optional.
+- **Behaviour:** photos under a mirror that ends stay `paused` with `background: true` until their window is on the screen; they were `playing` behind the home screen. The question about a mirror without sound is titled "Screen mirroring".
+- 2026-12-30: a film or photos that the person had left before a mirror stay away when it ends; they came to the front. The owner's `now_playing` has `under_mirror: true` for what goes on after the mirror; phones do not get it. Photos that go off the screen behind one of the TV's questions rest at once, not after the answer.
+- The receiver starts the TV app with `--surface photos` when photos are cast and none is running.
+- UI socket: `mirror.raise {mirror_id, covered?}` opens the player's window anew. `ports.py`: a mirror receiver may have `raise_window`.
+- **Behaviour:** a film or slideshow of the TV's own players pauses under a mirrored phone and goes on after it; both used to be heard. A cast with a picture that opens over a mirror sends the mirror to the background, or ends it when its phone cannot wait.
+- A phone may stop capturing and recording altogether while it waits, and resume late. An RTCP BYE no longer ends a mirror's sound.
+- The receiver says goodbye to everyone who is connected before it stops, and waits 3 s for an answer.
+
+### 2026-12-28: what nobody sees waits (`feat/background-rest`)
+
+Additive; the protocol stays 1. CONTRACT section 16. Why: the owner asked that casting costs nothing while the TV shows something else, and comes back by itself.
+
+- `capabilities.mirror` gains `background: true`: send the key `background: true` in `POST /mirror` only then, and only from a phone that shows its person what it means. That mirror's block has `background` (bool): true while it is connected but neither shown nor heard. Fixture `requests/mirror-start-background.json`.
+- **Behaviour:** Home during such a mirror no longer ends it. For a phone that does not send the key it still does; an app that wants the new behaviour has to be changed.
+- **Behaviour:** `POST /mirror` while another mirror is in the background takes its place, where it was `409`.
+- `now_playing` gains `background: true` while a film or a slideshow of the TV's own players was paused because the TV shows something else; absent otherwise. **Behaviour:** they used to go on unseen. Fixture `responses/snapshot-device-background.json`.
+- UI socket: `mirror.show {mirror_id, shown}` and `tv.window {front, shown}`. An older receiver answers "Unknown command"; it never sends `mirror.background`, so the first is not sent to it.
+- `ports.py`: optional `MirrorBackground` and `BackgroundPlayer`; `PlaybackState.background`.
+- Requested of the phone app: send the key; show "in the background on the TV" for `mirror.background: true` in the app and its notification; turn its picture and sound tracks off meanwhile, without closing the connection or the screen capture; send a whole picture at once when it is false again; word `now_playing.background` as "waiting" rather than "paused" if it likes.
+
 ### 2026-12-27: a landscape phone fills the screen (`feat/mirror-fill-landscape`)
 
 Additive; the protocol stays 1. CONTRACT sections 8 and 10.

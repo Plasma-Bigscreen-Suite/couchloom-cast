@@ -530,6 +530,15 @@ async def test_open_airplay_asks_before_it_interrupts(tv):
     assert tv.now["player"]["id"] == "airplay" and calls(tv) == [("take", False)]
 
 
+async def test_open_airplay_asks_before_it_takes_the_tv_from_a_mirror(tv):
+    alex = await trusted(tv)
+    await open_to_anyone(tv)
+    await tv.mirror_start(alex, mirror_body())
+    air(tv).say(device="Sample iPhone")
+    assert (await asked(tv))["will_pause"] == "a phone’s screen"
+    assert air(tv).ended == 1 and tv.mirror["kind"] == "webrtc"
+
+
 async def test_open_airplay_that_is_refused_leaves_the_cast_alone(tv):
     alex = await trusted(tv)
     await open_to_anyone(tv)

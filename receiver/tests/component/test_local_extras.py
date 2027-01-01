@@ -28,6 +28,14 @@ class FakeCoordinator:
         self.delay = delay
         self.calls: list[tuple] = []
         self.counter = 0
+        self.front: str | None = None  # what the bridge says is in front; an exception is raised
+        self.looks = 0
+
+    async def in_front(self):
+        self.looks += 1
+        if isinstance(self.front, Exception):
+            raise self.front
+        return self.front
 
     async def opening(self, surface):
         await asyncio.sleep(self.delay)
