@@ -411,6 +411,18 @@ def test_mirror_stats_may_be_mostly_null_but_never_partly_missing():
         schemas.validate("mirror_stats", {**before, "video": video})
 
 
+def test_how_long_a_photo_stays_is_a_whole_number_both_ways():
+    """JSON text tells 8 from 8.0, and a client with an integer there cannot read the second."""
+    snapshot = fixtures.load_fixture("photos")
+    options = snapshot["photos"]["options"]
+    for wrong in (8.0, 2.5):
+        photos = {**snapshot["photos"], "options": {**options, "duration": wrong}}
+        with pytest.raises(schemas.SchemaError):
+            schemas.validate("snapshot", {**snapshot, "photos": photos})
+        with pytest.raises(schemas.SchemaError):
+            schemas.validate("photos_control", {"action": "options", "options": {"duration": wrong}})
+
+
 def test_mirror_block_of_older_and_newer_receivers():
     snapshot = fixtures.load_fixture("mirror")
     assert snapshot["mirror"]["audio"] in C.MIRROR_AUDIO and snapshot["mirror"]["stalled"] is False

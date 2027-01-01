@@ -640,7 +640,7 @@ PHOTOS = Obj(
         "index": Int(0),
         "playing": Bool(),
         "options": Obj(
-            {"duration": Num(1, 600), "transition": Str(32), "loop": Bool(), "fit": Str(16), "live": Bool()},
+            {"duration": Int(1, 600), "transition": Str(32), "loop": Bool(), "fit": Str(16), "live": Bool()},
             extra=True,
         ),
     },
