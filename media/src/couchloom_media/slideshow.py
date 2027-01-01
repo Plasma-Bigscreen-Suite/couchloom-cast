@@ -34,22 +34,24 @@ class SessionError(Exception):
 
 @dataclass(frozen=True, slots=True)
 class Options:
-    duration: float = 8.0
+    duration: int = 8  # whole seconds, and an int: phones cannot read 8.0 (CONTRACT section 7)
     transition: str = "crossfade"
     loop: bool = True
     fit: str = "fit"
     live: bool = False
 
     def validated(self) -> Options:
-        if not isinstance(self.duration, (int, float)) or not 2 <= float(self.duration) <= 600:
+        if not isinstance(self.duration, (int, float)) or not 2 <= self.duration <= 600:
             raise SessionError("unsupported", "Photo duration must be between 2 seconds and 10 minutes")
+        if self.duration != int(self.duration):
+            raise SessionError("unsupported", "Photo duration must be a whole number of seconds")
         if self.transition not in TRANSITIONS:
             raise SessionError("unsupported", "Unknown transition")
         if self.fit not in FITS:
             raise SessionError("unsupported", "Unknown fit")
         if not isinstance(self.loop, bool) or not isinstance(self.live, bool):
             raise SessionError("unsupported", "Loop and live are on or off")
-        return replace(self, duration=float(self.duration))
+        return replace(self, duration=int(self.duration))
 
 
 class PhotoSession:
