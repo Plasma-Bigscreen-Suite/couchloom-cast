@@ -171,7 +171,7 @@ def test_settings_lists_in_the_receiver_shapes(qapp, castd):
 
 def test_the_surface_answers_with_the_remote(qapp, castd):
     """The real app, started like the receiver starts it (--surface): OK on T05 queues the cast."""
-    from PySide6.QtCore import Qt
+    from PySide6.QtCore import QObject, Qt
     from PySide6.QtTest import QTest
 
     from couchloom_cast_tv.app import QML_DIR, build, parse_args
@@ -189,6 +189,8 @@ def test_the_surface_answers_with_the_remote(qapp, castd):
     assert not window.isVisible()  # started for a decision: only the surface shows
     surface.requestActivate()
     pump(0.3)
+    effect = surface.findChild(QObject, "incomingEffect")
+    assert effect.property("text") == "This will replace Alpine Light."
     focused = surface.activeFocusItem()
     assert focused is not None and focused.objectName() in ("queueButton", "playNowButton")
     QTest.keyClick(surface, Qt.Key.Key_Return)

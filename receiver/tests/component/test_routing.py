@@ -224,7 +224,8 @@ async def test_a_search_comes_first_and_plays_nothing(rx):
     await settle(rx)
     status = rx.command_status(alex, result["command_id"])
     assert status["status"] == "ready" and status["detail"]["shown"] == "search"
-    assert ("pause", None) in [c[:2] for c in couchside.controls]  # the interrupted song waits, silent
+    assert ("stop", None) in [c[:2] for c in couchside.controls]  # showing a search does not stop the song
+    assert rx.queue == []
 
 
 async def test_a_search_that_cannot_be_shown_gives_way_to_real_matches(rx):

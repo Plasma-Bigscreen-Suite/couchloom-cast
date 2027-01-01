@@ -106,6 +106,19 @@ is on the TV, with `capabilities` `["stop"]` and no `position` or `duration`; it
 stopped, skipped or replaced, so what is queued behind it waits. A status carries
 `"detail": {"code","message","player"?}` when there is something to say.
 
+**Play now replaces** (2026-12-30). A cast that plays now ends the cast that was on: that command is
+`ended` with `detail.code` `replaced`, its player is stopped, and it does not go to the queue. Items
+already in the queue stay and follow the new one. The one before goes on until the new one is opened, so one
+that was itself still opening may show or play for a moment. It can be played again from history as a new command.
+AirPlay and a mirrored phone replace nothing (sections 14 and 15). A cast that AirPlay interrupted is
+`queued` with `detail.code` `interrupted`, at the front of the queue, until it goes on.
+
+**Ended while its app was still opening it** (2026-12-31), because it was replaced, skipped or stopped: the
+command is `ended` at once and never becomes `now_playing` again. The receiver asks the app to stop, and
+once more when the app reports within 60 s that it plays, so it may show or play for a moment. An app that
+reports later, or offers neither stop nor pause (the browser), is left alone, as is one that the next item
+opens in; a restart of the receiver forgets the 60 s.
+
 Routing and progress (added 2026-12-23, `info.capabilities.player_availability` and `.command_progress`):
 
 - `players[]` in a preview and in `GET /api/v1/players` carry `availability`: `ready` (running and
@@ -156,7 +169,7 @@ strictly increasing revisions per `session_id`: `now_playing`, `queue`, `request
 `revoked`. A client that sees a gap, a new `session_id` or a reconnect takes a new snapshot.
 Position is not streamed; clients interpolate from `position`, `position_at` and `rate`.
 
-`paused_reason` `stopped`: someone stopped playback, or a cast that interrupted something is over
+`paused_reason` `stopped`: someone stopped playback, or the AirPlay session that interrupted a cast is over
 (section 15); `tv_in_use` (2026-12-23): something plays that nobody cast, and the next item's sender has
 to ask first. `queue.skip` from the owner or a trusted phone starts the queue in both cases. A request
 with `default_action` `"decline"` (2026-12-23) is about a mirrored screen or AirPlay, which cannot wait
@@ -166,7 +179,7 @@ line for the person at the TV.
 ## 7. Queue, control, remote
 
 - `POST /api/v1/queue/move` `{"item_id","before": item_id|null,"base_revision"}` → `stale_revision` returns the current queue. `DELETE /api/v1/queue/{item_id}`, `POST /api/v1/queue/skip`, `POST /api/v1/queue/{item_id}/retry`, `POST /api/v1/queue/clear`. Guests: only their own `queued` items.
-- `POST /api/v1/control` `{"command_id","action":"play"|"pause"|"stop"|"seek"|"seek_by"|"next"|"previous"|"volume_set"|"volume_up"|"volume_down"|"mute"|"unmute"|"captions"|"shuffle"|"repeat","value"?,"item_id"}`. Rejected with `unsupported` unless listed in `now_playing.capabilities` / `volume.mode`; `item_id` must be the current item (no seek on something that replaced it).
+- `POST /api/v1/control` `{"command_id","action":"play"|"pause"|"stop"|"seek"|"seek_by"|"next"|"previous"|"volume_set"|"volume_up"|"volume_down"|"mute"|"unmute"|"captions"|"shuffle"|"repeat","value"?,"item_id"}`. Rejected with `unsupported` unless listed in `now_playing.capabilities` / `volume.mode` (`stop` is also accepted while `status` is `opening`, section 5); `item_id` must be the current item (no seek on something that replaced it).
 - `POST /api/v1/remote` `{"key":"up"|"down"|"left"|"right"|"ok"|"back"|"home"}` (permission `remote`; closed list). `POST /api/v1/remote/text` `{"text"}` only while the receiver reports a focused, authorized text field. `POST /api/v1/remote/power` `{"on":bool}` (permission `wake` for on).
 - Photos: `POST /api/v1/photos/control` `{"action":"next"|"previous"|"goto"|"play"|"pause"|"options","index"?,"options"?}`. `options.duration`, how long a photo stays, is a whole number of seconds both ways (2 to 600), written without a fraction: `8`, never `8.0`; receivers up to 0.10.1 wrote `8.0` into the snapshot and the `photos` event, so read both. `GET /api/v1/immich/albums`, `GET /api/v1/immich/albums/{id}` (permission `private_albums`), thumbnails only through `/api/v1/art/`.
 - Transfers: `POST /api/v1/transfers` `{"name","size","mime"}` → `{"transfer_id","chunk"}`; `PUT /api/v1/transfers/{id}?offset=n` (raw bytes, bounded); `DELETE /api/v1/transfers/{id}`. Size cap and free-space check on the receiver; files are removed on cancel, expiry, session end and at start-up after a crash.
@@ -532,7 +545,7 @@ with the UI socket command `airplay.close_pin {pin_id}`. No other viewer gets it
 - A picture raises the `mirror` surface over what is on the TV. UxPlay draws it over the whole
   screen; the surface only says whose it is and offers Stop.
 - What played before goes to the front of the queue. When the phone leaves it waits there, or goes on
-  when `cast.after` is `resume` (section 15), as for any Play now with sound. A Play now cast ends the AirPlay session, which never goes back to the queue: only the
+  when `cast.after` is `resume` (section 15). A Play now cast ends the AirPlay session, which never goes back to the queue: only the
   phone can start it again. Other casts queue or ask as usual. The TV shows one mirror at a time:
   while another phone mirrors, an AirPlay picture is refused, and the reverse is a `conflict`.
 - `mirror.stop`, `DELETE /api/v1/mirror/{id}` and `control` `stop` end it. The iPhone is not paired,
@@ -569,8 +582,9 @@ was paused goes on, if at all, after the last of them.
 
 **Afterwards.** Setting `cast.after`: `keep_paused` (default) leaves what was paused paused; `resume`
 lets it go on. The value when the cast ends counts; when the receiver dies in the middle of one, the
-value when it began. It is the same for a film and for an earlier cast, which waits at the front of the queue with
-`paused_reason` `stopped`. Skipping goes on with it at once.
+value when it began. It is the same for a film that nobody cast and for a cast that AirPlay interrupted, which waits
+at the front of the queue with `paused_reason` `stopped`. Skipping goes on with it at once. A cast that another
+one replaced (section 5) does not come back.
 
 **Bridge calls.** `Interruptions.Begin("cast", reason, {"release_audio":true,"resume":bool})` once the
 receiver owns `org.bigscreen.Cast`, and `End(id, {"resume":bool})`. A bridge that answers `InvalidArgs`

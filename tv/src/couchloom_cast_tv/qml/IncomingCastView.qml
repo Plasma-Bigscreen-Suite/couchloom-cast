@@ -18,6 +18,10 @@ FocusScope {
     readonly property var media: request.media || {}
     readonly property var sender: request.sender || {}
     readonly property bool cannotWait: request.default_action === "decline"
+    // Play now ends an earlier cast; a film that nobody cast, or what a phone's screen covers, only pauses.
+    readonly property var current: cast.snapshot.now_playing || null
+    readonly property bool replaces: !cannotWait && current !== null && request.will_pause
+                                     === (current.private ? "something private" : (current.media || {}).title)
 
     function resetFocus(): void {
         (cannotWait ? declineButton : request.default_action === "play_now" ? playButton : queueButton).forceActiveFocus()
@@ -79,8 +83,10 @@ FocusScope {
                     Accessible.role: Accessible.Heading
                 }
                 BigscreenUI.Label {
+                    objectName: "incomingEffect"
                     Layout.fillWidth: true
-                    text: view.request.will_pause ? i18n("This will pause %1.", view.request.will_pause)
+                    text: view.replaces ? i18n("This will replace %1.", view.request.will_pause)
+                          : view.request.will_pause ? i18n("This will pause %1.", view.request.will_pause)
                           : i18n("On %1", (view.request.player || {}).name || i18n("this TV"))
                     color: Theme.secondary
                     font.pixelSize: 18

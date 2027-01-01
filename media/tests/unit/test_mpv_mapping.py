@@ -303,6 +303,18 @@ async def test_stop_ends_and_announces():
     assert process.commands[-1] == ("stop",) and states[-1].status == "ended"
 
 
+async def test_stopped_while_opening_it_never_plays():
+    direct, process, states = player()
+    await direct.load("https://cast.home.example/alpine.mp4", item_key="k1")
+    direct._event({"event": "file-loaded"})  # mpv is being asked how long it is
+    await direct.control("stop")
+    await direct._opened
+    direct._event({"event": "file-loaded"})
+    direct._event({"event": "end-file", "reason": "stop"})
+    assert process.commands.count(("stop",)) == 1
+    assert [s.status for s in states] == ["opening", "ended", "ended"]  # stopped, and mpv says so itself
+
+
 def test_problem_mapping_and_hardening():
     assert _problem_for("HTTP error 401 Unauthorized").code == "expired"
     assert _problem_for("Unrecognized file format").code == "unsupported_media"

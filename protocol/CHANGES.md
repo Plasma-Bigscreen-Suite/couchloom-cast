@@ -9,6 +9,17 @@ No new message or field; the protocol stays 1. CONTRACT section 7.
 
 - 2026-12-31 media, schemas: `photos.options.duration` is sent as `8`, as the contract's example shows; before, `8.0`. Its schema is now an integer there too, as it always was in `photos/control`. Why: the Android app up to 0.5.0 reads an integer and could read nothing of the TV's state while photos were shown. The value could never be a fraction: `photos/control` refuses one, and it is not stored. Clients should go on reading both, as receivers up to 0.10.1 stay in use.
 
+### 2026-12-30: Play now forgets what it replaces (`feat/replace-forgets`)
+
+No new message, status or field; the protocol stays 1, and no schema or fixture changes. CONTRACT sections 5, 6, 14 and 15.
+
+- **Behaviour:** a cast that plays now ends the cast that was on: `ended` with `detail` `{"code":"replaced","message":"Replaced by another cast"}`. Before, that one went back to the front of the queue (`queued`, `interrupted`) and played again afterwards. Why: the owner asked that the queue holds only what someone put there. Phones already know `ended`; `replaced` is a new value of `detail.code`, which is free text to them.
+- A cast that its app had not opened, or not confirmed, when another one played is replaced too, and never becomes `now_playing` again. The one before goes on until the new one is opened, so it may show or play for a moment first.
+- **Behaviour** (2026-12-31): a cast that is replaced or skipped while its app is still opening it is stopped when the app reports within 60 s that it plays. Before, a skipped video played anyway, under the next item or with `now_playing` null. The limits are in CONTRACT section 5.
+- **Behaviour** (2026-12-31): `control` `stop` is accepted while `now_playing.status` is `opening`, also when `capabilities` does not list it; it was `unsupported`. A phone may offer Stop then; none has to.
+- Unchanged: AirPlay still puts the cast it interrupts at the front of the queue, a mirrored phone leaves it where it is, and `cast.after` decides whether it goes on.
+- TV app: the question about a cast (T05) says "This will replace …" when an earlier cast would end, and still "This will pause …" for a film that nobody cast.
+
 ### 2026-12-29: after the first look at it on a screen (`feat/background-rest`)
 
 Additive; the protocol stays 1, and no fixture changes. CONTRACT section 16.

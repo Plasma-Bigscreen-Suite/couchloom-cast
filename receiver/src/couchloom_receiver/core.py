@@ -46,6 +46,7 @@ from couchloom_protocol.media import (
 from couchloom_protocol.ports import (
     Availability,
     Candidate,
+    ControlResult,
     Media,
     OpenRequest,
     OpenResult,
@@ -115,6 +116,7 @@ SURFACE_GUARD_TIMEOUT = 3.0  # the coordinator answers within about 1.5 s
 FOCUS_TIMEOUT = 15.0  # giving the focus back waits for the window manager
 SKIPPED = {"code": "skipped", "message": "Skipped"}  # how an item ends when a person ends it
 STOPPED = {"code": "stopped", "message": "Stopped"}
+REPLACED = {"code": "replaced", "message": "Replaced by another cast"}  # someone played something instead
 RECONCILE_DELAYS = (0.0, 0.25, 0.5, 1.0, 2.0, 4.0)  # seconds between asking a player what it shows
 SUBSTITUTE_NOTE = "Found on a different service than the link; check it is the right one."
 CONFIRM_NOTE = "confirm"  # a marker, never shown: a person confirms this match (CHANGES 2026-12-23)
@@ -262,6 +264,9 @@ class Receiver:
         # item_id -> how it ends, while its player is being asked to stop (``_ending``)
         self.endings: dict[str, tuple[dict[str, Any], str | None]] = {}
         self.uncertain: dict[str, dict[str, Any]] = {}
+        # (player, item key) of what was replaced, skipped or stopped before its app had opened it ->
+        # until when (monotonic) it is stopped if it opens after all
+        self.given_up: dict[tuple[str, str], float] = {}
         self.showing: set[str] = set()  # command ids whose app screen is being opened now
         self._resolve_log = [0.0, 0]  # the minute being counted, lines written in it
         self.player_infos: dict[str, PlayerInfo] = {}
@@ -2232,6 +2237,9 @@ class Receiver:
                 return False
             player = self.registry.players[item["player"]["id"]]
             cmd["opened"] = True  # persisted before the call: after a crash we reconcile, never resend
+            # what it does to the item it finds playing (``_replaces``)
+            cmd["opened_at"] = self.clock.time()
+            cmd["from_queue"] = any(q["item_id"] == item["item_id"] for q in self.queue)
             cmd["shown"] = cmd["partial"] = None
             self._progress(
                 cmd, item, "searching" if item["media"]["type"] == "music_search" else "opening_app"
@@ -2258,6 +2266,8 @@ class Receiver:
             )
             if self._takes_sound(item):
                 await self.sound.take("cast")
+            # what this app opens from now on is meant to play
+            self.given_up = {k: until for k, until in self.given_up.items() if k[0] != player.id}
             try:
                 result = await asyncio.wait_for(player.open(request), OPEN_TIMEOUT)
             except TimeoutError:
@@ -2332,7 +2342,15 @@ class Receiver:
             and previous["item_id"] != item["item_id"]
             and previous["status"] in ACTIVE_STATUSES
         ):
-            self._interrupt(previous, item)
+            if self._replaces(previous, item, cmd):
+                self._replace(previous, item)
+            else:
+                self._interrupt(previous, item)
+        for other in list(self.uncertain.values()):  # asked for before, and its app has not answered yet
+            if self._replaces(other, item, cmd):
+                del self.uncertain[other["item_id"]]
+                self.queue = [q for q in self.queue if q["item_id"] != other["item_id"]]
+                self._replace(other, item, opened=False)
         status = status if status in ("opening", "ready", "playing", "paused") else "opening"
         item.update(
             {
@@ -2369,15 +2387,61 @@ class Receiver:
         elif self.photos is not None:
             self._end_photos()
 
+    def _replaces(self, previous: dict[str, Any], new: dict[str, Any], cmd: dict[str, Any]) -> bool:
+        """Whether someone played ``new`` instead of ``previous``, which is then forgotten: only what a
+        person put in the queue is in it. AirPlay only borrows the screen. An item of the queue, or one
+        opened earlier that its app confirms late, was not meant to end what a person started since."""
+        if self.airplay.item in (previous, new) or cmd.get("from_queue"):
+            return False
+        before = self._cmd(previous["command_id"])
+        return cmd.get("opened_at", 0.0) >= before.get("opened_at", 0.0)
+
+    def _elsewhere(self, previous: dict[str, Any], new: dict[str, Any]) -> bool:
+        """The same app replaces what it plays by itself, except when it only shows a search."""
+        return previous["player"]["id"] != new["player"]["id"] or new["media"]["type"] == "music_search"
+
+    def _replace(self, previous: dict[str, Any], new: dict[str, Any], *, opened: bool = True) -> None:
+        """The new item takes the place of the one before, which ends. An app that was still opening that
+        one may refuse to stop it, or open it afterwards: then it is stopped as soon as the app says so."""
+        player = self.registry.players.get(previous["player"]["id"])
+        if player is not None and self._elsewhere(previous, new):
+            if not opened or self._still_opening(previous):
+                self._give_up(previous)
+            self._spawn(self._silence(player, previous.get("item_key")))
+        self._set_status(self._cmd(previous["command_id"]), "ended", REPLACED)
+        if previous["media"]["ref"] != new["media"]["ref"]:  # else the same file plays again
+            self._release(previous)
+
+    def _still_opening(self, item: dict[str, Any]) -> bool:
+        return item["status"] == "opening" or bool(item.get("unconfirmed"))
+
+    def _give_up(self, item: dict[str, Any]) -> None:
+        """``item`` ends before its app has opened it: should the app do so later, it is stopped then."""
+        if item.get("item_key"):
+            until = self.clock.monotonic() + CONFIRM_TIMEOUT
+            self.given_up[item["player"]["id"], item["item_key"]] = until
+
+    async def _stop_late(self, player_id: str, item_key: str) -> None:
+        """An item that was given up has opened after all."""
+        if await self._silence(self.registry.players[player_id], item_key):
+            self.given_up.pop((player_id, item_key), None)
+
+    async def _silence(self, player: Any, item_key: str | None) -> bool:
+        """Stop what ``player`` plays; one that cannot stop it now at least pauses it."""
+        for action in ("stop", "pause"):
+            with contextlib.suppress(Exception):
+                result = await asyncio.wait_for(player.control(action, None, item_key), CALL_TIMEOUT)
+                if result.ok:
+                    return True
+        return False
+
     def _interrupt(self, previous: dict[str, Any], new: dict[str, Any]) -> None:
-        """The new item takes the screen; the interrupted one goes back to the front of the queue."""
+        """The new item borrows the screen; the interrupted one goes to the front of the queue."""
         if previous is self.airplay.item:
             self.airplay.interrupted()  # nobody but the phone can start it again
             return
         player = self.registry.players.get(previous["player"]["id"])
-        # the same app replaces what it plays by itself, except when it only shows a search
-        elsewhere = previous["player"]["id"] != new["player"]["id"] or new["media"]["type"] == "music_search"
-        if player is not None and elsewhere:
+        if player is not None and self._elsewhere(previous, new):
             self._spawn(self._quiet(player.control("pause", None, previous.get("item_key"))))
         cmd = self._cmd(previous["command_id"])
         resume = None if previous["media"].get("live") else self._estimate_position(previous)
@@ -2512,9 +2576,13 @@ class Receiver:
     def _on_player_state(self, player_id: str, state: PlaybackState | None) -> None:
         if state is None:
             return
+        until = self.given_up.get((player_id, state.item_key or ""), 0.0)
+        if state.status in ("playing", "paused") and self.clock.monotonic() < until:
+            self._spawn(self._stop_late(player_id, state.item_key or ""))
         for pending in list(self.uncertain.values()):
             if (
-                pending["player"]["id"] == player_id
+                pending["item_id"] in self.uncertain  # the one before it may have replaced it
+                and pending["player"]["id"] == player_id
                 and state.item_key == pending.get("item_key")
                 and state.status in ACTIVE_STATUSES
             ):
@@ -2714,6 +2782,8 @@ class Receiver:
             raise ApiError("forbidden", "Only a trusted phone can start the queue")
         if current is not None:
             player = self._player(current)
+            if self._still_opening(current):
+                self._give_up(current)
             if player is not None:
                 with self._ending(current, SKIPPED):
                     await self._quiet(player.control("stop", None, current.get("item_key")))
@@ -2772,6 +2842,8 @@ class Receiver:
         if body["item_id"] != current["item_id"]:
             raise ApiError("conflict", "That item is no longer playing")
         action, value = body["action"], body.get("value")
+        # an app that is still opening it offers no stop yet, and need not take it now (``_give_up``)
+        early = action == "stop" and self._still_opening(current)
         if action in VOLUME_ACTIONS:
             mode = (current.get("volume") or {}).get("mode", "none")
             if mode == "none" or (mode == "step" and action == "volume_set"):
@@ -2786,7 +2858,7 @@ class Receiver:
                 raise ApiError("invalid_request", "volume_set needs a value from 0 to 1")
         else:
             needed = "seek" if action == "seek_by" else action
-            if needed not in current.get("capabilities", []):
+            if needed not in current.get("capabilities", []) and not early:
                 raise ApiError("unsupported", f"{current['player']['name']} cannot do that now")
             if action in ("seek", "seek_by") and (
                 not isinstance(value, int | float) or isinstance(value, bool)
@@ -2799,6 +2871,8 @@ class Receiver:
         player = self._player(current)
         if player is None:
             raise ApiError("unavailable", "The player is gone")
+        if early:
+            self._give_up(current)
         ending = self._ending(current, STOPPED, "stopped") if action == "stop" else contextlib.nullcontext()
         try:
             with ending:
@@ -2806,7 +2880,10 @@ class Receiver:
                     player.control(action, value, current.get("item_key")), CALL_TIMEOUT
                 )
         except TimeoutError as error:
-            raise ApiError("unavailable", "The app did not answer") from error
+            if not early:
+                raise ApiError("unavailable", "The app did not answer") from error
+        if early:
+            result = ControlResult(True)
         if result.ok and action == "stop" and self.now is current:
             self._finish_current("ended", STOPPED, paused_reason="stopped")
         return self._control_done(body, fingerprint, result)
