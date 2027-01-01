@@ -640,6 +640,8 @@ def test_declining_a_cast_over_photos_leaves_what_is_shown(qapp, castd, home):
     assert surface.property("appWasActive")
     cast_an_album(receiver, model)
     assert pump(5, lambda: (model.snapshot.get("now_playing") or {}).get("command_id") == "photos-0001")
+    surface.requestActivate()  # the photos opened their window anew; the keys are the question's again
+    assert pump(2, surface.isActive)
     if home:
         engine.rootContext().contextProperty("windowWatch").exposedChanged.emit(window, False)
     call(receiver.socket, "request.decide", request_id="r-coast", decision="decline")
