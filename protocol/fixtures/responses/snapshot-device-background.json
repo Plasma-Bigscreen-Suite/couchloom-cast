@@ -1,0 +1,156 @@
+{
+ "_comment": "A phone's view while the TV shows something else: its mirror is still connected but neither shown nor heard, and a film in the TV's own player waits, paused. Both come back by themselves.",
+ "_schema": "snapshot",
+ "value": {
+  "type": "snapshot",
+  "protocol": 1,
+  "session_id": "s-62a2d74bf2ca4de9a806",
+  "revision": 26,
+  "tv": {
+   "id": "ad0436b5-4feb-4f07-99d4-3e69eefdeba9",
+   "name": "Living Room TV",
+   "version": "0.1.0"
+  },
+  "clock": "2026-12-21T19:47:43Z",
+  "receiver": {
+   "state": "ready",
+   "browser_origin": null,
+   "airplay": {
+    "enabled": false,
+    "reachable": false,
+    "name": "Living Room TV"
+   },
+   "cec": {
+    "connected": true,
+    "tv_power": "on",
+    "active_source": true
+   }
+  },
+  "now_playing": {
+   "item_id": "i-00b803a45e3d4113a0ef",
+   "command_id": "678dd27996994a65a4501ea0bec101fa",
+   "status": "paused",
+   "media": {
+    "type": "stream",
+    "ref": {
+     "url": "https://media.example/clips/alpine-light.mp4",
+     "format": "mp4"
+    },
+    "title": "Alpine Light",
+    "subtitle": "Nature documentary · 2025",
+    "source": "Web video",
+    "artwork": "/api/v1/art/Q854c8-siAdy-z7gNFHGDh_NO-kZwUDa",
+    "duration": 2707.0,
+    "live": false
+   },
+   "player": {
+    "id": "direct",
+    "name": "Video player"
+   },
+   "sender": {
+    "id": "e3fb061d-7e91-4c58-b16d-a6de6c5a8ec4",
+    "name": "Alex’s Pixel",
+    "role": "device",
+    "device": "Alex’s Pixel"
+   },
+   "detail": null,
+   "position": 734.0,
+   "position_at": "2026-12-21T19:47:43Z",
+   "duration": 2707.0,
+   "rate": 0.0,
+   "capabilities": [
+    "play",
+    "pause",
+    "seek",
+    "stop"
+   ],
+   "volume": {
+    "mode": "absolute",
+    "level": 0.36,
+    "muted": false,
+    "target": "Living Room TV"
+   },
+   "live": false,
+   "background": true
+  },
+  "queue": {
+   "items": [
+    {
+     "item_id": "i-5ac3a7c1db814c109b26",
+     "command_id": "d42f047a5b774265b2e2ea3c5ec54618",
+     "status": "queued",
+     "media": {
+      "type": "youtube_video",
+      "ref": {
+       "video_id": "COASTBYRAIL"
+      },
+      "title": "Coast by Rail",
+      "subtitle": null,
+      "source": "YouTube",
+      "artwork": "/api/v1/art/a2Ho7k3Yu__9wjX78NedkV6qgHiGJ72N",
+      "duration": 1112.0,
+      "live": false
+     },
+     "player": {
+      "id": "vacuumtube",
+      "name": "VacuumTube"
+     },
+     "sender": {
+      "id": "e3fb061d-7e91-4c58-b16d-a6de6c5a8ec4",
+      "name": "Alex’s Pixel",
+      "role": "device",
+      "device": "Alex’s Pixel"
+     },
+     "detail": null,
+     "added_at": "2026-12-21T19:47:43Z",
+     "can": [
+      "move",
+      "remove"
+     ]
+    }
+   ],
+   "contributors": 1,
+   "paused_reason": null,
+   "revision": 26
+  },
+  "requests": [],
+  "photos": null,
+  "mirror": {
+   "mirror_id": "m-alex",
+   "sender": {
+    "id": "e3fb061d-7e91-4c58-b16d-a6de6c5a8ec4",
+    "name": "Alex’s Pixel",
+    "role": "device",
+    "device": "Alex’s Pixel"
+   },
+   "kind": "webrtc",
+   "state": "live",
+   "width": 1080,
+   "height": 2400,
+   "audio": "off",
+   "stalled": false,
+   "window": 1,
+   "started_at": "2026-12-21T20:40:00Z",
+   "background": true
+  },
+  "transfers": [],
+  "text_input": {
+   "focused": true,
+   "authorized": true,
+   "label": null
+  },
+  "you": {
+   "role": "device",
+   "id": "e3fb061d-7e91-4c58-b16d-a6de6c5a8ec4",
+   "name": "Alex’s Pixel",
+   "permissions": {
+    "interrupt": "ask",
+    "wake": false,
+    "remote": true,
+    "private_albums": true,
+    "history": true
+   },
+   "private_session": false
+  }
+ }
+}

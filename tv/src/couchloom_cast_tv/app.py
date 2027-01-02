@@ -52,7 +52,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         const="any",
         metavar="KIND",
         help="started by the receiver to show a decision (incoming_cast, pairing_request, match,"
-        " recovery or mirror): only the decision surface opens, and the app quits after it",
+        " recovery or mirror): only the decision surface opens, and the app quits after it; or photos,"
+        " for which the app's window opens",
     )
     parser.add_argument("--windowed", action="store_true", help="a 1280x720 window instead of full screen")
     parser.add_argument("--debug-focus", action="store_true", help="log every focus change")

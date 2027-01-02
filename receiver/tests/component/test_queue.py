@@ -9,6 +9,7 @@ import pytest
 from couchloom_receiver.util import ApiError
 
 from ..conftest import COAST, YT, cast, fakes_of, guest, pair, settle, trust
+from .test_airplay import air, song, tv  # noqa: F401 - the fixture
 
 DIRECT = "https://media.example/into-the-blue.mp4"
 MUSIC = "https://music.apple.com/us/album/violet-hour/1"
@@ -169,22 +170,24 @@ def stop_body(rx):
 
 
 @pytest.fixture(params=[False, True], ids=["silent-stop", "tells-of-stop"])
-async def clip(rx, request):
-    """A clip in the direct player over a video it interrupted, or before one that was queued."""
-    fakes_of(rx).players["direct"].tells_of_stop = request.param
-    alex = trust(rx, (await pair(rx))[0], interrupt="play_now")
+async def clip(tv, request):  # noqa: F811
+    """A clip in the direct player before a video that AirPlay interrupted, or one that was queued."""
+    fakes_of(tv).players["direct"].tells_of_stop = request.param
+    alex = trust(tv, (await pair(tv))[0], interrupt="play_now")
 
     async def play(following):
         if following == "interrupted":
-            await cast(rx, alex, YT)
-            await settle(rx)
-        sent = await cast(rx, alex, "https://media.example/clips/harbour.mp4")
-        await settle(rx)
+            await cast(tv, alex, YT)
+            await settle(tv)
+            air(tv).say(session=song())
+            await settle(tv)
+        sent = await cast(tv, alex, "https://media.example/clips/harbour.mp4")
+        await settle(tv)
         if following == "queued":
-            await cast(rx, alex, YT, action="queue")
-            await settle(rx)
-        assert rx.now["player"]["id"] == "direct" and [q["status"] for q in rx.queue] == ["queued"]
-        detail = rx.queue[0].get("detail") or {}
+            await cast(tv, alex, YT, action="queue")
+            await settle(tv)
+        assert tv.now["player"]["id"] == "direct" and [q["status"] for q in tv.queue] == ["queued"]
+        detail = tv.queue[0].get("detail") or {}
         assert (detail.get("code") == "interrupted") is (following == "interrupted")
         return alex, sent["command_id"]
 
@@ -192,38 +195,38 @@ async def clip(rx, request):
 
 
 @pytest.mark.parametrize("following", ["interrupted", "queued"])
-async def test_skip_starts_the_next_item_whenever_the_player_says_it_ended(rx, clip, following):
+async def test_skip_starts_the_next_item_whenever_the_player_says_it_ended(tv, clip, following):  # noqa: F811
     alex, command = await clip(following)
-    await rx.queue_skip(alex)
-    await settle(rx)
-    assert rx.now is not None and rx.now["media"]["title"] == "Alpine Light"
-    assert rx.snapshot(alex)["queue"]["paused_reason"] is None and rx.queue == []
-    status = rx.command_status(alex, command)
+    await tv.queue_skip(alex)
+    await settle(tv)
+    assert tv.now is not None and tv.now["media"]["title"] == "Alpine Light"
+    assert tv.snapshot(alex)["queue"]["paused_reason"] is None and tv.queue == []
+    status = tv.command_status(alex, command)
     assert status["status"] == "ended" and status["detail"]["code"] == "skipped"
 
 
 @pytest.mark.parametrize("following", ["interrupted", "queued"])
-async def test_stop_pauses_the_queue_whenever_the_player_says_it_ended(rx, clip, following):
+async def test_stop_pauses_the_queue_whenever_the_player_says_it_ended(tv, clip, following):  # noqa: F811
     alex, command = await clip(following)
-    await rx.control(alex, stop_body(rx))
-    await settle(rx)
-    assert rx.now is None and rx.snapshot(alex)["queue"]["paused_reason"] == "stopped"
-    assert [q["status"] for q in rx.queue] == ["queued"]
-    status = rx.command_status(alex, command)
+    await tv.control(alex, stop_body(tv))
+    await settle(tv)
+    assert tv.now is None and tv.snapshot(alex)["queue"]["paused_reason"] == "stopped"
+    assert [q["status"] for q in tv.queue] == ["queued"]
+    status = tv.command_status(alex, command)
     assert status["status"] == "ended" and status["detail"]["code"] == "stopped"
 
 
-async def test_an_end_after_a_refused_stop_is_an_ordinary_end(rx, clip):
+async def test_an_end_after_a_refused_stop_is_an_ordinary_end(tv, clip):  # noqa: F811
     alex, command = await clip("queued")
-    direct = fakes_of(rx).players["direct"]
+    direct = fakes_of(tv).players["direct"]
     showing, direct.current = direct.current, None
     with pytest.raises(ApiError):
-        await rx.control(alex, stop_body(rx))
+        await tv.control(alex, stop_body(tv))
     direct.current = showing
     direct.end()
-    await settle(rx)
-    assert rx.now["media"]["title"] == "Alpine Light"
-    assert (rx.command_status(alex, command).get("detail") or {}).get("code") != "stopped"
+    await settle(tv)
+    assert tv.now["media"]["title"] == "Alpine Light"
+    assert (tv.command_status(alex, command).get("detail") or {}).get("code") != "stopped"
 
 
 async def test_skip_roles(rx):

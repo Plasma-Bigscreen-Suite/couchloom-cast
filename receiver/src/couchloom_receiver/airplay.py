@@ -266,7 +266,7 @@ class AirPlay:
             if not allowed:
                 self._disconnect()
             return "open" if allowed else "closed"
-        if not rx._idle():
+        if not rx._idle() or rx.mirror is not None:
             self._refuse(name, ())
             return "closed"
         if rx.sound.output is None:

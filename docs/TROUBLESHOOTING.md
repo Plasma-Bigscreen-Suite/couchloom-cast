@@ -109,11 +109,13 @@ The mirror has the remote's keys until it ends, so nothing behind it moves:
 | OK | shows the controls, with Hide controls focused; they go by themselves after 3 seconds |
 | D-pad | moves between the controls; does nothing while they are hidden |
 | Back | closes Connection details, else asks "Stop mirroring?" with Keep focused |
-| Home | ends mirroring and shows the home screen |
+| Home | shows the home screen; mirroring waits in the background (blank and silent) and is back when Couchloom Cast is opened. It ends instead with AirPlay, and with a phone app that does not know the background |
 | Volume, mute, power | as always |
 
 - **Connection details** shows the same numbers as the log (rates, lost packets, pauses, sound), once a
   second while it is open. "Not available" means the TV does not measure that.
+- "Waiting for the screen of …" after a return from the background: the phone had stopped capturing its screen
+  and starts again. If it stays, unlock the phone and look at its Couchloom Cast.
 - "The phone has stopped sending its screen": nothing came for 3 seconds. The mirror ends after 10, or goes
   on when the phone is back.
 - If the receiver stops or restarts, the mirror's controls go away after 3 seconds and the remote works in
@@ -167,8 +169,9 @@ before a cast makes sound. `couchloom-cast-doctor`, run during the cast, and the
 | no such line | there is no Bigscreen Bridge, the phone mirrors without sound, or the cast went to another app |
 
 **The film does not go on after a cast.** That is the default. TV settings, TV preferences, **After a cast
-ends**: Keep paused or Resume. An earlier cast waits in the queue: open it there and choose Play now. With an
-older bridge, a player that is no Bigscreen app may go on all the same.
+ends**: Keep paused or Resume. A cast that AirPlay interrupted waits in the queue: open it there and choose Play
+now. A cast that another cast replaced does not come back; play it again from history. With an older bridge, a
+player that is no Bigscreen app may go on all the same.
 
 **The phone could not start mirroring while a film played.** A phone that may not interrupt has to be allowed on
 the TV within 25 seconds. To skip the question, open the phone under Phones on the TV and set When TV is busy to Play now.

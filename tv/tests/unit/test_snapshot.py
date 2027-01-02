@@ -63,7 +63,7 @@ def test_request_events_add_update_and_remove_requests():
     done = apply_event(
         again, event(again, "request", {"request_id": "r-1", "state": "opening", "request": None})
     )
-    assert done["requests"] == []
+    assert done["requests"] == [] and done["request_answer"] == {"request_id": "r-1", "state": "opening"}
 
 
 def test_a_pending_request_without_a_body_is_taken_from_the_event():

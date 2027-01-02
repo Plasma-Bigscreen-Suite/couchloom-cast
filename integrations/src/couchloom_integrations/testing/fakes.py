@@ -295,6 +295,7 @@ class _Status(ServiceInterface):
                     "device_id": "00000000-0000-4000-8000-000000000b1d",
                     "name": "Living Room TV",
                     "active_app": self.bridge.active_app,
+                    "available": self.bridge.available,
                     "apps": [
                         {"id": p["app"], "name": p["name"]} for p in self.bridge.players.values() if p["app"]
                     ],
@@ -331,6 +332,7 @@ class FakeBridge:
     ) -> None:
         self.owners = ("glance", "ambient", "assist", "cast") if patched else ("glance", "ambient", "assist")
         self.active_app = active_app
+        self.available = True  # KWin tells it about the windows
         self.clients = clients
         # async (Control request JSON) -> reply JSON; None: only ``focus`` is understood.
         self.apps: Callable[[str], Awaitable[str]] | None = None

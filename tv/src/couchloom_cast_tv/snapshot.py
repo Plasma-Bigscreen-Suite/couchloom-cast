@@ -91,7 +91,8 @@ def apply_event(snapshot: dict[str, Any], message: dict[str, Any]) -> dict[str, 
 
 
 def _apply_request(result: dict[str, Any], data: Any) -> dict[str, Any]:
-    """`{request_id, state, request}`: a pending request is upserted, any other state removes it."""
+    """`{request_id, state, request}`: a pending request is upserted, any other state removes it, and is kept
+    as `request_answer`: whoever answered, the surface has to know whether that starts something."""
     if not isinstance(data, dict) or "request_id" not in data:
         raise NeedsSnapshot("request: unexpected data")
     items = [r for r in result.get("requests") or [] if r.get("request_id") != data["request_id"]]
@@ -100,6 +101,8 @@ def _apply_request(result: dict[str, Any], data: Any) -> dict[str, Any]:
         items = _upsert(
             result.get("requests") or [], {**full, "request_id": data["request_id"]}, "request_id"
         )
+    else:
+        result["request_answer"] = {"request_id": data["request_id"], "state": data.get("state")}
     result["requests"] = items
     return result
 

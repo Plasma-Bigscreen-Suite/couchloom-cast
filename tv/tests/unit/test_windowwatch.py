@@ -61,3 +61,16 @@ QtObject {
         gc.collect()
     assert seen == [True, False] * 3
     engine.deleteLater()
+
+
+def test_a_window_that_is_on_the_screen_already_says_so_and_can_leave_it(qapp):
+    """Also when a second one asks to watch it."""
+    watch, window, seen = WindowWatch(), Window(), []
+    watch.exposedChanged.connect(lambda _window, exposed: seen.append(exposed))
+    window.exposed = True
+    watch.watch(window)
+    watch.watch(window)
+    assert set(seen) == {True}
+    window.exposed = False
+    watch.eventFilter(window, QExposeEvent(QRegion()))
+    assert seen[-1] is False and seen.count(False) == 1

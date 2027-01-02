@@ -68,6 +68,10 @@ CONNECT_TIMEOUT = 20.0
 WINDOW_TIMEOUT = 8.0  # a window that takes no picture for this long is replaced
 WINDOW_TRUST = 60.0  # a window replaced this long ago may be replaced again
 LONG_STALL = 1.0
+# KWin gives the keyboard to every window that opens. One that has not had it so long after it opened was
+# minimized in that moment.
+KEYS_WAIT = 0.5
+OPEN_WAIT = 5.0  # for the window itself: mpv has to start
 # A phone that is there is heard at least every second and a half, also with a still screen: reports,
 # connection checks. (aioice only notices after half a minute that one is gone.)
 SILENT = 3.0  # nothing at all for this long: the state says ``stalled``
@@ -208,7 +212,10 @@ class Session:
     replaced: float | None = None  # when the window was last replaced
     estimator: LanBitrateEstimator | None = None  # how fast the phone may send
     counted: Window | None = None  # the window last counted in ``state.window``
+    last: Any = None  # the picture shown last
     stall_logged: float | None = None
+    behind: bool = False  # the TV shows something else: nothing is decoded, shown or heard
+    turning: asyncio.Lock = field(default_factory=asyncio.Lock)  # to the background, or back
 
     def __post_init__(self) -> None:
         self.queue = PictureQueue(self.slot)
@@ -222,6 +229,7 @@ class WebRTCMirrorReceiver:
     reports = REPORTS
     report_every = REPORT_EVERY
     silent, gone = SILENT, GONE
+    keys_wait, open_wait = KEYS_WAIT, OPEN_WAIT
 
     def __init__(
         self,
@@ -234,6 +242,7 @@ class WebRTCMirrorReceiver:
         interfaces: Callable[[], list[tuple[str, str]]] | None = None,
     ):
         self.window = window
+        self.fill = True  # the TV's setting, for the windows (``fill_landscape``)
         self.output = output
         self.sound = sound
         self.connect_timeout = connect_timeout
@@ -241,6 +250,7 @@ class WebRTCMirrorReceiver:
         if interfaces is not None:
             self.network["interfaces"] = interfaces
         self.sessions: dict[str, Session] = {}
+        self._releasing: dict[str, asyncio.Task[None]] = {}  # what is being closed after a session
         self.listeners: list[Callable[[MirrorState], None]] = []
         for name in ("aioice", "aiortc"):  # they log candidate addresses at INFO
             logging.getLogger(name).setLevel(logging.WARNING)
@@ -255,6 +265,10 @@ class WebRTCMirrorReceiver:
             return Problem("unsupported", "The TV has no video player (mpv) to show the phone's screen in")
         return None
 
+    def fill_landscape(self, on: bool) -> None:
+        """Whether landscape pictures fill the screen; the next picture of a running mirror follows."""
+        self.fill = on
+
     def capabilities(self) -> dict[str, Any] | None:
         """The contract's ``capabilities.mirror``; None when this TV cannot mirror."""
         if self.refusal() is not None:
@@ -267,6 +281,7 @@ class WebRTCMirrorReceiver:
             "video_codecs": [name for name in dict.fromkeys(codecs) if name.lower() not in _NOT_VIDEO_CODECS],
             "stats": True,
             "sound_ahead": True,
+            "background": True,
         }
 
     def state(self, mirror_id: str) -> MirrorState | None:
@@ -356,6 +371,7 @@ class WebRTCMirrorReceiver:
         )
         session.sync.ahead = sound_ahead
         self.sessions[mirror_id] = session
+        self._listen_to(session)
         gc.collect()
         gc.freeze()
 
@@ -398,7 +414,9 @@ class WebRTCMirrorReceiver:
 
     @staticmethod
     def _work(session: Session, worker: Any) -> None:
-        session.tasks.add(asyncio.create_task(worker))
+        task = asyncio.create_task(worker)
+        session.tasks.add(task)
+        task.add_done_callback(session.tasks.discard)
 
     async def _deadline(self, mirror_id: str) -> None:
         await asyncio.sleep(self.connect_timeout)
@@ -426,7 +444,7 @@ class WebRTCMirrorReceiver:
         waits = iter(self.reports)
         while True:
             await asyncio.sleep(next(waits, self.report_every))
-            if session.state.state == "live":
+            if session.state.state == "live" and not session.behind:
                 self._log_stats(mirror_id, await self.stats(mirror_id))
                 if (allowed := session.estimator) is not None:
                     LOG.info(
@@ -489,6 +507,8 @@ class WebRTCMirrorReceiver:
     async def stop(self, mirror_id: str) -> None:
         session = self.sessions.pop(mirror_id, None)
         if session is None:
+            if (release := self._releasing.get(mirror_id)) is not None:  # it ended by itself just now
+                await asyncio.shield(release)
             return
         gc.unfreeze()
         final = session.state
@@ -505,11 +525,127 @@ class WebRTCMirrorReceiver:
         # Begun at once, not at the loop's next turn: the window closes the moment the session is over.
         loop = asyncio.get_running_loop()
         release = asyncio.Task(self._release(session, workers), loop=loop, eager_start=True)
+        self._releasing[mirror_id] = release
+        release.add_done_callback(lambda _task: self._releasing.pop(mirror_id, None))
         try:
             await asyncio.shield(release)
         except asyncio.CancelledError:  # the TV shuts down meanwhile: no window and no sound stays behind
             await release
             raise
+
+    async def background(self, mirror_id: str, on: bool) -> bool:
+        """The TV shows something else (``on``): the window and the sound output close and nothing is
+        decoded, but the connection stays, so the phone does not have to ask its person again. Off again:
+        a new window and output, from the phone's next whole picture, which is asked for. False when there
+        is no such mirror, or it has not shown a picture yet."""
+        session = self.sessions.get(mirror_id)
+        if session is None or session.state.state != "live":
+            return False
+        async with session.turning:
+            if session.behind == on:
+                return True
+            session.behind = on
+            LOG.info("Mirror %s: %s", mirror_id, "in the background" if on else "in front again")
+            if on:
+                _decode(session.video, False)
+                _decode(session.audio, False)
+                if session.player is not None:
+                    await asyncio.to_thread(session.player.close)
+                    session.sync.sound_ended()
+                    session.delay.ended()
+                await session.window.close()
+                state = session.state
+                self._set(
+                    mirror_id,
+                    audio="off" if state.audio == "playing" else state.audio,
+                    resuming=False,
+                    focused=None if state.focused is None else False,
+                )
+            elif self.sessions.get(mirror_id) is session:  # else: ended while it waited for its turn
+                self._set(mirror_id, resuming=True)
+                self._new_window(session)
+                session.stats.resumed()
+                session.sync.restart()
+                if session.player is not None:
+                    session.player = self._player(mirror_id, session)
+                _decode(session.audio, True)
+                _decode(session.video, True)
+                await _whole_picture(session.video)
+        return True
+
+    async def raise_window(self, mirror_id: str, covered: float | None = None) -> bool:
+        """The picture's window may have been minimized, and a program cannot raise its own: a new one, in
+        front. ``covered``: only if the window lost the keyboard longer ago than so many seconds, when the
+        TV app's windows came over it and took it, or never had it; that is found out meanwhile. False when
+        nothing is shown."""
+        session = self.sessions.get(mirror_id)
+        if session is None:
+            return False
+        if covered is not None:
+            if session.behind:
+                return False
+            if session.state.state == "live":  # else it has no window yet
+                self._work(session, self._look(mirror_id, session, time.monotonic() - covered))
+            return True
+        async with session.turning:
+            if session.behind or self.sessions.get(mirror_id) is not session:
+                return False
+            if session.state.state != "live":
+                return True  # it has no window yet
+            await self._open_anew(mirror_id, session)
+            self._work(session, self._look(mirror_id, session, None))
+        return True
+
+    async def _open_anew(self, mirror_id: str, session: Session) -> None:
+        LOG.info("Mirror %s: a new window, in front", mirror_id)
+        old = session.window
+        self._new_window(session)
+        await old.close()
+        if session.last is not None and not session.slot.pending and not session.state.resuming:
+            session.slot.put(session.last)  # a still screen sends no other
+
+    async def _look(self, mirror_id: str, session: Session, since: float | None) -> None:
+        """Whether the window is minimized, though nobody said so, and then another one, once. Its program
+        does not learn it. But every window gets the keyboard when it opens: one that never had it, or lost
+        it before ``since``, when there was nothing else to take it, went with the others at Home."""
+        window: Any = session.window
+        late = time.monotonic() + self.open_wait
+        while window is session.window and not getattr(window, "had", True):
+            now = time.monotonic()
+            if now >= (late if window.opened is None else window.opened + self.keys_wait):
+                break
+            await asyncio.sleep(0.02)
+        async with session.turning:
+            if session.behind or window is not session.window or self.sessions.get(mirror_id) is not session:
+                return
+            if getattr(window, "had", True):
+                lost = getattr(window, "lost", None)
+                if since is None or lost is None or lost >= since:
+                    return
+            elif window.opened is None:
+                return  # nothing is known about it
+            await self._open_anew(mirror_id, session)
+
+    def _listen_to(self, session: Session) -> None:
+        """The TV app is told whether the picture's window has the keyboard, if the window can say it."""
+        window: Any = session.window
+        if not hasattr(window, "told"):
+            return
+        mirror_id = session.state.mirror_id
+        self._set(mirror_id, focused=False)
+
+        def told(focused: bool, again: bool) -> None:
+            if window is session.window:
+                self._set(mirror_id, focused=focused, chosen=session.state.chosen + again)
+
+        window.told = told
+
+    def _new_window(self, session: Session) -> None:
+        assert self.window is not None
+        session.window = self.window()
+        self._listen_to(session)
+        if session.last is not None and (prepare := getattr(session.window, "prepare", None)) is not None:
+            prepare(session.last)
 
     @staticmethod
     async def _release(session: Session, workers: set[asyncio.Task]) -> None:
@@ -542,12 +678,17 @@ class WebRTCMirrorReceiver:
     async def _present(self, mirror_id: str, session: Session) -> None:
         while True:
             frame = await session.slot.get()
+            if session.behind:
+                continue  # decoded before
+            window, session.last = session.window, frame
             session.stats.handed_over()
             try:
                 async with asyncio.timeout(self.window_timeout):
-                    await session.window.show(frame)
+                    await window.show(frame)
             except (WindowError, TimeoutError) as error:
                 session.stats.refused()
+                if session.behind or window is not session.window:
+                    continue  # closed for the background, not broken
                 reason = str(error) or "it stopped taking pictures"
                 if not await self._replace_window(mirror_id, session, reason):
                     return
@@ -557,16 +698,17 @@ class WebRTCMirrorReceiver:
 
     async def _replace_window(self, mirror_id: str, session: Session, reason: str) -> bool:
         now = time.monotonic()
-        await session.window.close()
+        failed = session.window
+        await failed.close()
         if session.replaced is not None and now - session.replaced < WINDOW_TRUST:
             LOG.warning("Mirror %s: the window failed again (%s)", mirror_id, reason)
             await self._fail(mirror_id, NO_WINDOW)
             return False
         LOG.warning("Mirror %s: the window failed (%s); opening another", mirror_id, reason)
-        assert self.window is not None
         session.replaced = now
         session.stats.restarts += 1
-        session.window = self.window()
+        if session.window is failed and not session.behind:  # else another one took its place already
+            self._new_window(session)
         return True
 
     def _shown(self, mirror_id: str, session: Session, frame: Any, stall: float) -> None:
@@ -579,7 +721,9 @@ class WebRTCMirrorReceiver:
             LOG.info("Mirror %s: picture now %dx%d", mirror_id, *size)
         windows = previous.window + (session.window is not session.counted)
         session.counted = session.window
-        self._set(mirror_id, state="live", width=frame.width, height=frame.height, window=windows)
+        self._set(
+            mirror_id, state="live", width=frame.width, height=frame.height, window=windows, resuming=False
+        )
         recent = session.stall_logged is not None and now - session.stall_logged < 10
         if stall > LONG_STALL and previous.state == "live" and not recent:
             session.stall_logged = now
@@ -593,6 +737,16 @@ class WebRTCMirrorReceiver:
     async def _sound(self, mirror_id: str, session: Session, track: Any) -> None:
         from aiortc.mediastreams import MediaStreamError
 
+        session.player = self._player(mirror_id, session)
+        with contextlib.suppress(MediaStreamError):
+            while True:
+                frame = await track.recv()
+                if session.behind:
+                    continue  # decoded before
+                pcm = bytes(frame.planes[0])[: frame.samples * FRAME_BYTES]
+                session.player.push(pcm, _timestamp(session.audio, frame))
+
+    def _player(self, mirror_id: str, session: Session) -> AudioPlayer:
         assert self.output is not None
         loop = asyncio.get_running_loop()
 
@@ -606,14 +760,11 @@ class WebRTCMirrorReceiver:
             session.sync.sound_heard(timestamp, at)
             session.delay.heard(timestamp, at)
 
-        session.player = AudioPlayer(self.output, heard=heard, changed=changed)
-        with contextlib.suppress(MediaStreamError):
-            while True:
-                frame = await track.recv()
-                pcm = bytes(frame.planes[0])[: frame.samples * FRAME_BYTES]
-                session.player.push(pcm, _timestamp(session.audio, frame))
+        return AudioPlayer(self.output, heard=heard, changed=changed)
 
     def _sound_changed(self, mirror_id: str, state: str) -> None:
+        if (session := self.sessions.get(mirror_id)) is None or session.behind:
+            return  # said just before its output closed
         LOG.info("Mirror %s: sound %s", mirror_id, state)
         self._set(mirror_id, audio=state)
 
@@ -750,6 +901,8 @@ class WebRTCMirrorReceiver:
 
 def _listen(receiver: Any, clock: Any, packet: Callable[[int, int], None] | None = None) -> None:
     """Pass each RTP packet's timestamp and size to ``packet`` and each sender report to ``clock``."""
+    from aiortc.rtp import RtcpByePacket
+
     handle_rtp, handle_rtcp = receiver._handle_rtp_packet, receiver._handle_rtcp_packet
 
     async def on_rtp(rtp: Any, arrival_time_ms: int) -> None:
@@ -760,9 +913,36 @@ def _listen(receiver: Any, clock: Any, packet: Callable[[int, int], None] | None
     async def on_rtcp(rtcp: Any) -> None:
         if (sender := getattr(rtcp, "sender_info", None)) is not None:
             clock.report(sender.ntp_timestamp, sender.rtp_timestamp)
-        await handle_rtcp(rtcp)
+        # The end of a sender would be the end of this stream for good. A phone that sends nothing while the
+        # TV shows something else may say it, and goes on with the same connection; the end of a mirror is
+        # noticed in other ways.
+        if not isinstance(rtcp, RtcpByePacket):
+            await handle_rtcp(rtcp)
 
     receiver._handle_rtp_packet, receiver._handle_rtcp_packet = on_rtp, on_rtcp
+
+
+def _decode(receiver: Any, on: bool) -> None:
+    """Whether what arrives is decoded. The connection does not notice: packets are still counted, and the
+    phone still hears how they arrive."""
+
+    async def leave(*_frames: Any, **_flags: Any) -> None:
+        pass
+
+    if receiver is None:
+        return
+    if on:
+        vars(receiver).pop("_handle_encoded_frames", None)
+    else:
+        receiver._handle_encoded_frames = leave
+
+
+async def _whole_picture(receiver: Any) -> None:
+    """Nothing is decoded until a picture comes that needs none before it. Ask for one; aiortc asks again
+    for as long as others come instead."""
+    receiver._RTCRtpReceiver__keyframe_required = True
+    receiver._RTCRtpReceiver__last_pli = time.monotonic()
+    await receiver._send_rtcp_pli(receiver._RTCRtpReceiver__last_packet[2].ssrc)
 
 
 def _arrival(delay: SoundDelay) -> Callable[[int, int], None]:

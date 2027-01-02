@@ -191,6 +191,7 @@ SETTINGS_DEFAULTS = {
     # (CONTRACT section 13)
     "browser.proxy_address": None,
     "cast.after": "keep_paused",  # added 2026-12-23: what a cast with sound paused (section 15)
+    "mirror.fill_landscape": True,  # added 2026-12-27: a landscape phone fills the screen (section 10)
 }
 # What a phone with the "configure" permission may read and change (GET and PUT /api/v1/settings).
 DEVICE_SETTINGS = ("browser.origin", "browser.proxy_address", "shortcut.url")

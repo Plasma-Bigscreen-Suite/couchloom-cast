@@ -15,6 +15,7 @@ from couchloom_receiver.testing.fakes import TINY_PNG
 from couchloom_receiver.util import ApiError
 
 from ..conftest import COAST, YT, cast, fakes_of, pair, settle, trust
+from .test_airplay import air, song, tv  # noqa: F401 - the fixture
 
 ALBUM = "al-italian-summer"
 
@@ -122,22 +123,24 @@ async def test_a_file_that_left_the_tv_cannot_be_cast(rx):
     assert gone.value.code == "not_found"
 
 
-async def test_history_skips_files_and_counts_a_resumed_item_once(rx):
-    await rx.settings_set("history.enabled", True)
-    alex = await trusted(rx)
-    transfer_id = await upload(rx, alex)
-    preview = await rx.resolve(alex, {"input": {"kind": "transfer", "transfer_id": transfer_id}})
-    await submit(rx, alex, preview)
-    await settle(rx)
-    assert rx.now["media"]["type"] == "file" and rx.history_list(alex)["items"] == []
-    first = await cast(rx, alex, YT)
-    await settle(rx)
-    await cast(rx, alex, "https://media.example/clips/harbour.mp4")  # interrupts Alpine Light
-    await settle(rx)
-    await rx.queue_skip(alex)  # Alpine Light comes back, as the same command
-    await settle(rx)
-    assert rx.now["command_id"] == first["command_id"]
-    titles = [row["title"] for row in rx.history_list(alex)["items"]]
+async def test_history_skips_files_and_counts_a_resumed_item_once(tv):  # noqa: F811
+    await tv.settings_set("history.enabled", True)
+    alex = await trusted(tv)
+    transfer_id = await upload(tv, alex)
+    preview = await tv.resolve(alex, {"input": {"kind": "transfer", "transfer_id": transfer_id}})
+    await submit(tv, alex, preview)
+    await settle(tv)
+    assert tv.now["media"]["type"] == "file" and tv.history_list(alex)["items"] == []
+    first = await cast(tv, alex, YT)
+    await settle(tv)
+    air(tv).say(session=song())  # interrupts Alpine Light
+    await settle(tv)
+    await cast(tv, alex, "https://media.example/clips/harbour.mp4")
+    await settle(tv)
+    await tv.queue_skip(alex)  # Alpine Light comes back, as the same command
+    await settle(tv)
+    assert tv.now["command_id"] == first["command_id"]
+    titles = [row["title"] for row in tv.history_list(alex)["items"]]  # AirPlay's are not a phone's
     assert sorted(titles) == ["Alpine Light", "harbour.mp4"]
 
 
@@ -151,6 +154,53 @@ async def test_a_photo_ending_ends_the_slideshow(rx):
     fakes_of(rx).players["immich_viewer"].end()
     await settle(rx)
     assert rx.photos is None and rx.now is None
+
+
+async def test_photos_can_be_stopped_during_the_first_one(rx):
+    """The viewer says what plays before it answers the open, and then not before the next photo."""
+    alex = await trusted(rx)
+    await show(rx, alex, {"album_id": ALBUM, "asset_ids": []})
+    offered = rx.snapshot(alex)["now_playing"]["capabilities"]
+    assert offered == ["play", "pause", "next", "previous", "stop"]
+    body = {"command_id": uuid.uuid4().hex, "item_id": rx.now["item_id"], "action": "stop"}
+    assert (await rx.control(alex, body))["ok"] is True
+    await settle(rx)
+    assert rx.now is None and rx.photos is None
+
+
+async def test_what_a_player_says_by_itself_is_not_overtaken_by_a_question(rx):
+    """Its answer to that question may be older than its news, or about something else by now."""
+    alex = await trusted(rx)
+    viewer = fakes_of(rx).players["immich_viewer"]
+    asked, answer = asyncio.Event(), asyncio.Event()
+
+    async def slow():
+        old = viewer.current
+        asked.set()
+        await answer.wait()
+        return old
+
+    viewer.state = slow
+    await show(rx, alex, {"album_id": ALBUM, "asset_ids": []})
+    await asyncio.wait_for(asked.wait(), 5)
+    viewer.emit(status="paused", rate=0.0)
+    await settle(rx)
+    answer.set()
+    await settle(rx)
+    assert rx.now["status"] == "paused"
+
+
+async def test_a_player_that_cannot_say_what_plays_keeps_its_cast(rx, caplog):
+    caplog.set_level(logging.INFO, "couchloom_receiver.core")
+    alex = await trusted(rx)
+
+    async def gone():
+        raise ConnectionError
+
+    fakes_of(rx).players["immich_viewer"].state = gone
+    await show(rx, alex, {"album_id": ALBUM, "asset_ids": []})
+    assert rx.now["status"] == "playing" and rx.now["capabilities"] == []
+    assert "Immich did not say what it can do: ConnectionError" in caplog.text
 
 
 async def test_a_cast_after_photos_ends_them(rx):
