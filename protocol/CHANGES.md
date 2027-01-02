@@ -3,6 +3,13 @@
 Additive changes to `CONTRACT.md` and `ports.py`, newest first. One line each: date, who, what, why.
 Read this before relying on anything not in the base contract.
 
+### 2027-01-01: a question leaves alone what plays (`fix/question-leaves-what-plays`)
+
+Additive; the protocol stays 1, and no schema or fixture changes. CONTRACT sections 6, 8 and 16.
+
+- **Behaviour:** the TV's own video player no longer causes a `now_playing` event for every picture of a film (25 to 60 a second). The contract always said that a position is not streamed; an event comes when something else changes, or when the position is more than a second off from what clients count by themselves. Why: the TV app could not keep up on a small TV box, and an answered question stayed on the screen.
+- `tv.window` has an optional `asking` (TV app to receiver, local socket only): a question is on the screen. Why: a film or photos were paused between the answer and the moment the question was gone. A TV app that does not send it gets today's behaviour.
+
 ### 2026-12-31: Stop is offered while an app opens a cast (`feat/stop-while-opening`)
 
 No new message or field; the protocol stays 1, and no schema or fixture changes. CONTRACT section 7.

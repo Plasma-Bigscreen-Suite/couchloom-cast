@@ -55,8 +55,8 @@ class Tv:
         line = json.dumps({"id": "1", "command": command, **args}).encode()
         return await self.server.handle(self.sub, line)
 
-    async def window(self, front: bool, shown: bool = True) -> None:
-        assert (await self("tv.window", front=front, shown=shown))["ok"]
+    async def window(self, front: bool, shown: bool = True, **more) -> None:
+        assert (await self("tv.window", front=front, shown=shown, **more))["ok"]
 
 
 @pytest.fixture
@@ -741,6 +741,36 @@ async def test_a_film_behind_a_question_or_the_app_goes_on(rx, coordinator, tv):
     await tv.window(True)  # opening Couchloom Cast brings the film back
     await until(lambda: turns(direct) == [True, False])
     assert alex
+
+
+async def test_a_film_goes_on_until_the_answered_question_is_off_the_screen(rx, coordinator, tv):
+    """The bridge calls it the home screen: the question's window is no app that it knows."""
+    _, direct = await film(rx)
+    coordinator.front = "home"
+    await tv.window(False, False, asking=True)
+    rx._open_surface("incoming_cast", "r-1")
+    direct.focus(False)
+    rx._close_surface("incoming_cast", "r-1", restore_focus=False)  # a phone answered; the TV app is slow
+    await asyncio.sleep(0.06)
+    assert turns(direct) == [] and coordinator.looks == 0
+    await tv.window(False, False, asking=False)
+    await until(lambda: turns(direct) == [True])  # it is gone, and the film is still not in front
+
+
+async def test_photos_go_on_between_the_answer_and_their_window(rx, coordinator, tv):
+    alex, _ = await pair(rx)
+    await photos(rx, alex)
+    await tv.window(True, True)
+    coordinator.front = "home"
+    rx._open_surface("incoming_cast", "r-1")
+    await tv.window(False, True, asking=True)
+    rx._close_surface("incoming_cast", "r-1")
+    await asyncio.sleep(0.06)
+    shows = rx.registry.players["immich_viewer"]
+    assert turns(shows) == [] and rx.now["status"] == "playing"
+    await tv.window(True, True, asking=False)
+    await asyncio.sleep(0.06)
+    assert turns(shows) == [] and coordinator.looks == 0
 
 
 @pytest.mark.parametrize("new", ["app", "photos", "same player"])

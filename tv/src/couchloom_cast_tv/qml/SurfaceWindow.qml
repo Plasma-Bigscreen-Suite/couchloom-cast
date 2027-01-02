@@ -23,7 +23,7 @@ Window {
             appWasActive = !!appWindow && appWindow.active
             requestActivate()
             content.forceActiveFocus()
-        } else if (appWasActive && !appLeft && appWindow) {
+        } else if (appWasActive && !appLeft && appWindow && !content.givesWay()) {
             // Only give focus back to our own window if it had it: an external app's focus is
             // restored by the receiver through the bridge.
             appWindow.requestActivate()

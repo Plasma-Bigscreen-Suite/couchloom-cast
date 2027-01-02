@@ -167,7 +167,8 @@ After the snapshot the socket sends `{"type":"event","revision":n,"event":"…",
 strictly increasing revisions per `session_id`: `now_playing`, `queue`, `request`, `command`
 (`{"command_id","status","detail"}`), `photos`, `mirror`, `transfer`, `receiver`, `permissions`,
 `revoked`. A client that sees a gap, a new `session_id` or a reconnect takes a new snapshot.
-Position is not streamed; clients interpolate from `position`, `position_at` and `rate`.
+Position is not streamed; clients interpolate from `position`, `position_at` and `rate`. A player that only
+plays on causes no event; one is sent when its position is more than a second off from that.
 
 `paused_reason` `stopped`: someone stopped playback, or the AirPlay session that interrupted a cast is over
 (section 15); `tv_in_use` (2026-12-23): something plays that nobody cast, and the next item's sender has
@@ -199,7 +200,7 @@ the owner snapshot on connect and then the same events plus owner-only ones
 `match.choose {command_id, candidate}`/`match.cancel`, `queue.*`, `control.*`, `photos.*`,
 `mirror.stop {mirror_id?, restore_focus?: bool}`, `mirror.stats {mirror_id}`,
 `mirror.show {mirror_id, shown: bool}`, `mirror.raise {mirror_id, covered?: seconds}`,
-`tv.window {front: bool, shown: bool}` (section 16),
+`tv.window {front: bool, shown: bool, asking?: bool}` (section 16),
 `commands.show {command_id}`, `recovery.choose`, `settings.get`, `settings.set {key, value}`,
 `devices.list`, `devices.set_permission`, `devices.revoke`, `connections.list`,
 `connections.test {connection}`, `connections.configure {connection, values}`,
@@ -680,8 +681,9 @@ window is not on the screen, they stay `paused` with `background: true` until th
 says that it is in front: `playing` is never said of photos that nobody can see. While one of the TV's own
 questions is open, Home pauses photos at once but a film only after the answer: the question has the keyboard,
 and then nobody can say whether the film's window is still under it.
-`tv.window {front, shown}` says whether the app's window has the keyboard, and whether it is on the
-screen at all. A film's window that loses the keyboard is only taken to be out of sight when Bigscreen Bridge
+`tv.window {front, shown, asking}` says whether the app's window has the keyboard, whether it is on the
+screen at all, and (2027-01-01) whether one of its questions is: until that is off the screen, answered or
+not, it does not count as another app, or none, in front. A film's window that loses the keyboard is only taken to be out of sight when Bigscreen Bridge
 says that another app or none is in front, and no panel (Glance, Ambient, Assist) is open; photos also when no
 window of the TV app is on the screen. The bridge does not say how large the other app's window is: under a
 small one a film pauses too, though some of it can be seen (apps for Bigscreen are full screen). When nobody

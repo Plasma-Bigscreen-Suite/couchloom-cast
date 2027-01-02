@@ -1,6 +1,6 @@
 import QtQuick
 
-// Keeps the remote's keys on the mirroring surface. KWin gives the keyboard to any window that
+// Keeps the remote's keys on the surface, for a question as well as for mirroring. KWin gives the keyboard to any window that
 // opens, also to the mirror player's own window under the surface, although the surface holds it
 // exclusively. The receiver says when the player's window has it (`mirror.focused`): then, and when one
 // of this app's own windows has it, the surface asks for it back. Anything else that takes it, such
@@ -24,8 +24,12 @@ Item {
     readonly property bool ownActive: !yielding.running && ownWindows.some(w => !!w && w === windowWatch.focusWindow)
     readonly property bool told: session !== "" && typeof content.mirror.focused === "boolean"
     readonly property bool playerActive: told && content.mirror.focused
-    readonly property bool lost: !!content && content.mirroring && content.shown && window !== windowWatch.focusWindow
-                                 && (ownActive || (told ? playerActive : settle.running))
+    // A question over this app: what opens under it, such as newly cast photos, is no place for them either.
+    readonly property bool covered: !!content && !content.mirroring && content.deciding === true && content.shown
+                                    && ownWindows.some(w => !!w && w.visible && w === windowWatch.focusWindow)
+    readonly property bool lost: covered
+                                 || (!!content && content.mirroring && content.shown && window !== windowWatch.focusWindow
+                                     && (ownActive || (told ? playerActive : settle.running)))
 
     readonly property string session: !content || !content.mirroring ? ""
         : [content.mirrorId, content.mirror.state, content.mirror.width, content.mirror.height,
@@ -70,7 +74,7 @@ Item {
         // Not at once: in the same moment KWin still activates the new window after us.
         interval: 150
         repeat: true
-        running: guard.lost && (guard.ownActive || guard.playerActive || guard.tries < 4)
+        running: guard.lost && (guard.covered || guard.ownActive || guard.playerActive || guard.tries < 4)
         onTriggered: {
             guard.tries += 1
             if (typeof guard.window.takeKeys === "function")

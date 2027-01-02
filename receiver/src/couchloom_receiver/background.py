@@ -156,7 +156,9 @@ class Background:
         apps = [sub for sub in self.rx.subscribers if sub.tv_app]
         if player_id == PHOTOS and all(sub.shown is False for sub in apps):
             return True  # also while one of our questions is on the screen
-        if self.rx.surfaces or any(sub.front for sub in apps):
+        # An answered question stays on the screen until the TV app has come to taking it away. The bridge
+        # does not know its window, and would call that the home screen.
+        if self.rx.surfaces or any(sub.front or sub.asking for sub in apps):
             return False
         look = getattr(self.rx.registry.surface_coordinator, "in_front", None)
         if look is None:

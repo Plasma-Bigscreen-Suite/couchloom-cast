@@ -456,6 +456,29 @@ def test_the_layer_surface_takes_the_keys_in_its_own_way(qapp):
     done()
 
 
+def test_a_question_keeps_the_keys_from_what_opens_under_it(qapp):
+    from PySide6.QtGui import QWindow
+
+    ours = QWindow()
+    ours.show()
+    ours.requestActivate()
+    assert pump(2, ours.isActive)
+    probe, done = guarded(qapp, "null", "[windowWatch.focusWindow]")
+    question = {"mirroring": False, "deciding": True, "shown": True, "mirrorId": ""}
+    probe.setProperty("session", {**question, "deciding": False})
+    before = probe.property("taken")
+    pump(0.4)
+    assert probe.property("taken") == before
+    probe.setProperty("session", question)
+    assert pump(2, lambda: probe.property("taken") > before + 1)
+    ours.close()  # Qt may leave the focus with a window that is hidden: nobody types there
+    pump(0.2)
+    before = probe.property("taken")
+    pump(0.5)
+    assert probe.property("taken") == before
+    done()
+
+
 def guarded(qapp, mirror: str, own: str = "[]"):
     """MirrorGuard alone with a window that never gets the keys, and how to end it."""
     from PySide6.QtCore import QUrl
@@ -1271,7 +1294,7 @@ def test_the_app_rests_when_it_is_not_in_front(qapp, tmp_path):
     # a window of this process counts as ours for the clock, but is not the app's
     assert pump(3, lambda: windows()[-1:] == [(False, True)])
     panel.close()
-    model.windowState(False, True, False, True)
+    model.windowState(False, True, False, True, False)
     assert not model.awake and model._clock_timer.interval() == model._ticker.interval() == 5000
     app.window.hide()  # the home screen
     assert pump(3, lambda: windows()[-1:] == [(False, False)])
@@ -1289,7 +1312,34 @@ def test_the_app_rests_when_it_is_not_in_front(qapp, tmp_path):
     fake.close()
 
 
+def test_a_question_is_told_before_it_takes_the_keys_and_until_it_is_gone(qapp, tmp_path):
+    """The receiver must not take its window for another program over the film."""
+    asked = snapshot("guest-request")
+    surface, asked["surface"] = asked["surface"], None
+    fake = FakeReceiver(tmp_path / "ui.sock", asked)
+    app = Live(fake)
+
+    def asking() -> list[bool]:
+        return [c["asking"] for c in fake.commands("tv.window")]
+
+    app.window.requestActivate()
+    assert pump(3, lambda: asking()[-1:] == [False])
+    told = len(asking())
+    fake.event("surface", {"surface": surface})
+    assert pump(3, lambda: len(asking()) > told)
+    assert asking()[told] is True and fake.commands("tv.window")[told]["front"] is True  # not settled yet
+    assert pump(3, lambda: fake.commands("tv.window")[-1]["front"] is False) and asking()[-1] is True
+    fake.event("request", {"request_id": surface["id"], "state": "queued", "request": None})
+    fake.event("surface", {"surface": None})
+    assert pump(3, lambda: asking()[-1:] == [False])
+    assert fake.commands("tv.window")[-1]["front"] is True  # in one message: nothing in between
+    assert not any(c["front"] is c["asking"] for c in fake.commands("tv.window")[told + 1 :])
+    app.close()
+    fake.close()
+
+
 def test_a_fixture_always_moves(mirroring):
     app = mirroring()
-    app.model.windowState(False, False, False, False)
-    assert app.model.awake
+    app.model.windowState(False, False, False, False, False)
+    app.model.questionShown()
+    assert app.model.awake and app.model._window is None
