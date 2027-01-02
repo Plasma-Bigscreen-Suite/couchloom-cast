@@ -31,14 +31,40 @@ BigscreenUI.Page {
         hideTimer.restart()
     }
 
-    // Two layers so a new photo can crossfade over the last one (no motion when reduced).
+    // Two layers so a new photo can crossfade over the last one (no motion when reduced). Only another photo
+    // swaps them, not every event; and not before its picture is there, or there would be nothing to fade to.
     property bool flip: false
-    onItemChanged: {
-        flip = !flip
-        const target = flip ? photoB : photoA
-        target.ref = item ? (item.image || item.thumb) : null
+    readonly property var wanted: item ? (item.image || item.thumb || null) : null
+    readonly property ArtImage front: flip ? photoB : photoA
+    readonly property ArtImage back: flip ? photoA : photoB
+    property bool begun: false
+    property bool changing: false
+    property int patience: 3000     // a picture that does not come: then the old one goes all the same
+    onWantedChanged: {
+        if (!begun)
+            return
+        changing = wanted !== front.ref
+        if (changing)
+            back.ref = wanted
+        Qt.callLater(page.swapWhenLoaded)     // the album and the place in it change one after the other
     }
-    Component.onCompleted: photoA.ref = item ? (item.image || item.thumb) : null
+    function swapWhenLoaded(): void {
+        if (changing && (back.ref === null || back.status === Image.Ready))
+            swap()
+    }
+    function swap(): void {
+        changing = false
+        flip = !flip
+    }
+    Component.onCompleted: {
+        photoA.ref = wanted
+        begun = true
+    }
+    Timer {
+        interval: page.patience
+        running: page.changing
+        onTriggered: page.swap()
+    }
 
     ArtImage {
         id: photoA
@@ -46,6 +72,7 @@ BigscreenUI.Page {
         anchors.fill: parent
         radius: 0
         color: "transparent"
+        onStatusChanged: Qt.callLater(page.swapWhenLoaded)
         fillMode: page.options.fit === "fill" ? Image.PreserveAspectCrop : Image.PreserveAspectFit
         opacity: page.flip ? 0 : 1
         Behavior on opacity { enabled: page.options.transition === "crossfade"; NumberAnimation { duration: Theme.reducedMotion ? 0 : 600 } }
@@ -55,7 +82,9 @@ BigscreenUI.Page {
         anchors.fill: parent
         radius: 0
         color: "transparent"
+        objectName: "slidePhotoOver"
         placeholderIcon: ""
+        onStatusChanged: Qt.callLater(page.swapWhenLoaded)
         fillMode: photoA.fillMode
         opacity: page.flip ? 1 : 0
         Behavior on opacity { enabled: page.options.transition === "crossfade"; NumberAnimation { duration: Theme.reducedMotion ? 0 : 600 } }
