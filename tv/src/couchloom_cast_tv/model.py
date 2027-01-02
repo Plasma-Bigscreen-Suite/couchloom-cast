@@ -227,10 +227,17 @@ class CastModel(QObject):
         this app is on the screen."""
         return self._awake
 
-    @Slot(bool, bool, bool, bool)
-    def windowState(self, awake: bool, visible: bool, front: bool, shown: bool) -> None:
+    @Slot()
+    def questionShown(self) -> None:
+        """Said before its window opens, which takes the keyboard from what plays."""
+        if not self._fixture:
+            self._set_window({**(self._window or {"front": False, "shown": False}), "asking": True})
+
+    @Slot(bool, bool, bool, bool, bool)
+    def windowState(self, awake: bool, visible: bool, front: bool, shown: bool, asking: bool) -> None:
         """``awake``: one of our windows has the keyboard; ``visible``: one is on the screen, perhaps under
-        a panel. ``front`` and ``shown`` are the same of the app window alone, for the receiver."""
+        a panel. ``front`` and ``shown`` are the same of the app window alone, for the receiver;
+        ``asking``: a question is on the screen."""
         if self._fixture:
             return
         returned = (awake and not self._awake) or (visible and not self._visible)
@@ -241,7 +248,9 @@ class CastModel(QObject):
         if returned:  # what stood still is brought up to date at once
             self.clockChanged.emit()
             self._tick()
-        window = {"front": front, "shown": shown}
+        self._set_window({"front": front, "shown": shown, "asking": asking})
+
+    def _set_window(self, window: dict[str, bool]) -> None:
         if window != self._window:
             self._window = window
             self._tell_window()

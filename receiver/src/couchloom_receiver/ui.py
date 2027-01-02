@@ -157,6 +157,7 @@ class UiServer:
 
         async def window(sub: Subscriber, d: dict[str, Any]) -> Any:
             sub.front, sub.shown = _arg(d, "front", bool), _arg(d, "shown", bool)
+            sub.asking = d.get("asking") is True
             r.background.tv_changed()
             return {"ok": True}
 
