@@ -182,6 +182,21 @@ def test_dpad_walk_keeps_focus_and_the_ring_whole(run, fixture, screen, keys):
 # -- Back, layers and focus return ------------------------------------------------------------------
 
 
+def test_a_plain_start_gives_home_the_keys(run):
+    app = run("household-owner")
+    assert app.focus_name() == "pairButton"
+    app.press("right")
+    assert app.focus_name() == "guestButton"
+
+
+def test_a_window_without_the_keyboard_does_not_take_it_at_the_start(run):
+    """A question is there from the start: it has the keys, and Home has them when it is gone."""
+    app = run("guest-request")
+    assert app.surface.isVisible() and app.surface.isActive()
+    app.press("back", settle=0.6)
+    assert app.window.activeFocusItem().objectName() == "pairButton"
+
+
 def test_back_pops_one_view_and_focus_returns_to_the_opener(run):
     app = run("household-owner", "T02")
     pair = app.find("pairButton")

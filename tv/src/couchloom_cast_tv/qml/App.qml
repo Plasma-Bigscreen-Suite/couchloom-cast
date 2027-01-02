@@ -290,6 +290,8 @@ BigscreenUI.ApplicationWindow {
         id: connectionLayer
         anchors.fill: parent
         z: 50
+        // It had the keys; they go to nobody by themselves.
+        onVisibleChanged: if (!visible) root.pageStack.currentItem.forceActiveFocus()
     }
 
     BigscreenUI.Toast {

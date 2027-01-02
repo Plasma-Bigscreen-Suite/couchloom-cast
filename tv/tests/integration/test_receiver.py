@@ -483,7 +483,7 @@ def call(socket: Path, command: str, **arguments) -> dict:
     raise AssertionError("no answer")
 
 
-def start_app(receiver: Receiver, screen: str):
+def start_app(receiver: Receiver, screen: str | None):
     """The real app on one screen, and a way to press the remote's keys in it."""
     from PySide6.QtCore import Q_ARG, QMetaObject
     from PySide6.QtTest import QTest
@@ -498,7 +498,8 @@ def start_app(receiver: Receiver, screen: str):
     model.start()
     assert pump(10, lambda: model.ready and window.isVisible())
     assert "connections.list" not in [f[1] for f in finished]  # asked for when Settings shows them
-    assert QMetaObject.invokeMethod(window, "showScreen", Q_ARG("QString", screen))
+    if screen is not None:
+        assert QMetaObject.invokeMethod(window, "showScreen", Q_ARG("QString", screen))
     pump(1)
 
     def press(*keys) -> str:
@@ -615,6 +616,16 @@ def cast_an_album(receiver, model) -> None:
     preview = call(receiver.socket, "resolve", input=asked)["preview_id"]
     body = {"command_id": "photos-0001", "tv_id": model.snapshot["tv"]["id"], "preview_id": preview}
     call(receiver.socket, "commands.submit", action="play_now", candidate=0, **body)
+
+
+def test_a_plain_start_gives_home_the_remote(qapp, castd):
+    from PySide6.QtCore import Qt
+
+    engine, _model, _finished, press = start_app(castd("household-owner"), None)
+    assert press() == "pairButton"
+    assert press(Qt.Key.Key_Right) == "guestButton"
+    engine.rootObjects()[0].property("window").close()
+    engine.deleteLater()
 
 
 def test_photos_can_be_stopped_during_the_first_one(qapp, castd):
