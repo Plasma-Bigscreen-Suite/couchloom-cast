@@ -78,6 +78,7 @@ from .util import (
     digest,
     iso,
     iso_dt,
+    iso_exact,
     mac,
     new_id,
     new_uuid,
@@ -2360,7 +2361,7 @@ class Receiver:
                 "status": status,
                 "item_key": item_key or media_key(item["media"]["type"], item["media"]["ref"]),
                 "position": item.get("start_time"),
-                "position_at": iso(self.clock.time()),
+                "position_at": iso_exact(self.clock.time()),
                 "rate": 0.0,
                 "duration": item["media"].get("duration"),
                 "capabilities": [],
@@ -2555,7 +2556,7 @@ class Receiver:
         changed_status = state.status != item["status"]
         item["status"] = state.status
         item["position"] = state.position
-        item["position_at"] = iso_dt(state.position_at) or iso(self.clock.time())
+        item["position_at"] = iso_exact(self._when(state))
         item["rate"] = state.rate if state.status == "playing" else 0.0
         if state.duration is not None:
             item["duration"] = state.duration

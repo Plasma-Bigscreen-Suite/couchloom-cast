@@ -51,6 +51,11 @@ def iso(ts: float | None) -> str | None:
     return datetime.fromtimestamp(ts, UTC).strftime("%Y-%m-%dT%H:%M:%S") + "Z"
 
 
+def iso_exact(ts: float) -> str:
+    """With milliseconds: for what others count on from, where a whole second is too coarse."""
+    return datetime.fromtimestamp(ts, UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
 def iso_dt(value: datetime | None) -> str | None:
     if value is None:
         return None

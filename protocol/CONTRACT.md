@@ -167,8 +167,9 @@ After the snapshot the socket sends `{"type":"event","revision":n,"event":"…",
 strictly increasing revisions per `session_id`: `now_playing`, `queue`, `request`, `command`
 (`{"command_id","status","detail"}`), `photos`, `mirror`, `transfer`, `receiver`, `permissions`,
 `revoked`. A client that sees a gap, a new `session_id` or a reconnect takes a new snapshot.
-Position is not streamed; clients interpolate from `position`, `position_at` and `rate`. A player that only
-plays on causes no event; one is sent when its position is more than a second off from that.
+Position is not streamed; clients interpolate from `position`, `position_at` (which has milliseconds) and
+`rate`. A player that only plays on causes no event; one is sent when its position is more than a second off
+from that.
 
 `paused_reason` `stopped`: someone stopped playback, or the AirPlay session that interrupted a cast is over
 (section 15); `tv_in_use` (2026-12-23): something plays that nobody cast, and the next item's sender has

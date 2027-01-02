@@ -13,7 +13,7 @@ BigscreenUI.Page {
     readonly property string screenName: "history"
     readonly property string screenId: "T22"
     readonly property bool enabledHere: !!(cast.snapshot.settings || {})["history.enabled"]
-    readonly property var entries: (cast.snapshot.history || []).map(e => Object.assign({ day: dayLabel(e.at) }, e))
+    readonly property var entries: cast.history.map(e => Object.assign({ day: dayLabel(e.at) }, e))
     property var menuFor: null
     property Item menuOpener: null
 

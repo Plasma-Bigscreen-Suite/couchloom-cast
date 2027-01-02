@@ -247,7 +247,7 @@ def test_artwork_and_history_replay_from_the_receiver(qapp, castd):
 
     # history.replay is a known command. The fixture's history rows are shown but not stored
     # (receiver fixture mode), so replaying one is refused as an unknown entry, not an unknown command.
-    history = model.snapshot.get("history") or []
+    history = model.history
     assert history, "the fixture has history"
     _id, command, ok, _result, error = result_of(
         finished, model.send("history.replay", {"history_id": history[0]["history_id"], "action": "queue"})

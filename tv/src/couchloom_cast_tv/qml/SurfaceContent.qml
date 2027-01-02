@@ -263,10 +263,11 @@ FocusScope {
         onLoaded: item.forceActiveFocus()
     }
 
-    Component { id: incoming; IncomingCastView { request: content.subject; surface: content } }
-    Component { id: pairing; PairingRequestView { request: content.subject; surface: content } }
-    Component { id: match; MatchView { match: content.subject; surface: content } }
-    Component { id: recovery; RecoveryView { recovery: content.subject; surface: content } }
-    Component { id: airplayPin; AirPlayPinView { request: content.subject; surface: content } }
+    // The view is there an instant before its subject is known.
+    Component { id: incoming; IncomingCastView { request: content.subject || ({}); surface: content } }
+    Component { id: pairing; PairingRequestView { request: content.subject || ({}); surface: content } }
+    Component { id: match; MatchView { match: content.subject || ({}); surface: content } }
+    Component { id: recovery; RecoveryView { recovery: content.subject || ({}); surface: content } }
+    Component { id: airplayPin; AirPlayPinView { request: content.subject || ({}); surface: content } }
     Component { id: mirrorSession; MirrorView { mirror: content.mirror || ({}); surface: content } }
 }
