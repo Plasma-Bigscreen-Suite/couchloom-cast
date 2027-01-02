@@ -773,6 +773,43 @@ async def test_photos_go_on_between_the_answer_and_their_window(rx, coordinator,
     assert turns(shows) == [] and coordinator.looks == 0
 
 
+@pytest.mark.parametrize("new", ["app", "photos", "same player"])
+@pytest.mark.parametrize("under", ["mirror", "home"])
+async def test_a_film_that_is_replaced_while_it_rests_is_forgotten(rx, coordinator, tv, under, new):
+    """It ends like any cast that another one replaces, and nothing that woke it before brings it back."""
+    rx.settings.set("history.enabled", True)
+    alex, direct = await film(rx)
+    first = rx.now
+    if under == "mirror":
+        await mirroring(rx)
+    else:
+        coordinator.front = "home"
+    direct.focus(False)
+    await until(lambda: rx.now.get("background"))
+    if new == "photos":
+        await photos(rx, alex)
+    else:
+        await cast(rx, alex, YT if new == "app" else "https://media.example/clips/coast.mp4")
+    await settle(rx)
+    second = rx.now
+    assert second["command_id"] != first["command_id"] and rx.queue == []
+    status = rx.command_status(alex, first["command_id"])
+    assert (status["status"], status["detail"]["code"]) == ("ended", "replaced")
+    stops = [key for action, _, key in direct.controls if action == "stop"]
+    assert stops == ([] if new == "same player" else [first["item_key"]])  # which replaces it by itself
+    if under == "mirror":
+        assert rx.mirror["background"] is True
+        await rx.mirror_stop(rx.owner())
+    direct.focus(True)
+    await asyncio.sleep(0.05)
+    await settle(rx)
+    assert turns(direct) == [True]  # it was never woken
+    assert rx.now is second and second["status"] == "playing" and rx.queue == []
+    assert "background" not in rx.snapshot(alex)["now_playing"]
+    titles = [row["media"]["title"] for row in rx.history_list(alex)["items"]]
+    assert titles.count(first["media"]["title"]) == 1  # to be played again from there
+
+
 @pytest.mark.parametrize("answer", [None, RuntimeError("bus")])
 async def test_when_nobody_can_say_nothing_changes(rx, coordinator, answer):
     _, direct = await film(rx)
