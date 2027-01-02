@@ -56,6 +56,20 @@ def queue_can(item: dict[str, Any], viewer: Principal) -> list[str]:
     return can
 
 
+def still_opening(item: dict[str, Any]) -> bool:
+    """Its app has not shown it yet, or only accepted it."""
+    return item["status"] == "opening" or bool(item.get("unconfirmed"))
+
+
+def view_capabilities(item: dict[str, Any], viewer: Principal) -> list[str]:
+    if viewer.role == "guest":
+        return []
+    can = list(item.get("capabilities", []))
+    if still_opening(item) and "stop" not in can:
+        can.append("stop")  # the receiver sees to it, whatever the app can do by then
+    return can
+
+
 def view_item(item: dict[str, Any], viewer: Principal, *, playing: bool = False) -> dict[str, Any]:
     if hidden(item, viewer):
         return {"private": True} if playing else {"private": True, "item_id": None}
@@ -79,7 +93,7 @@ def view_item(item: dict[str, Any], viewer: Principal, *, playing: bool = False)
                 "position_at": item.get("position_at"),
                 "duration": item.get("duration", item["media"].get("duration")),
                 "rate": item.get("rate", 1.0),
-                "capabilities": list(item.get("capabilities", [])) if viewer.role != "guest" else [],
+                "capabilities": view_capabilities(item, viewer),
                 "volume": dict(item.get("volume") or NO_VOLUME)
                 if viewer.role != "guest"
                 else dict(NO_VOLUME),

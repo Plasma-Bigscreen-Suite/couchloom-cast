@@ -16,6 +16,12 @@ Additive; the protocol stays 1, and no schema or fixture changes. CONTRACT secti
 - **Behaviour:** the TV's own video player no longer causes a `now_playing` event for every picture of a film (25 to 60 a second). The contract always said that a position is not streamed; an event comes when something else changes, or when the position is more than a second off from what clients count by themselves. Why: the TV app could not keep up on a small TV box, and an answered question stayed on the screen.
 - `tv.window` has an optional `asking` (TV app to receiver, local socket only): a question is on the screen. Why: a film or photos were paused between the answer and the moment the question was gone. A TV app that does not send it gets today's behaviour.
 
+### 2026-12-31: Stop is offered while an app opens a cast (`feat/stop-while-opening`)
+
+No new message or field; the protocol stays 1, and no schema or fixture changes. CONTRACT section 7.
+
+- **Behaviour:** `now_playing.capabilities` lists `stop` while the app is still opening the item, or accepted it and said nothing since; it was `[]`, though `stop` was accepted already. A phone that shows its controls by `capabilities` then offers Stop a little earlier. Guests still get `[]`.
+
 ### 2026-12-31: how long a photo stays is a whole number (`fix/photo-duration-whole`)
 
 No new message or field; the protocol stays 1. CONTRACT section 7.
