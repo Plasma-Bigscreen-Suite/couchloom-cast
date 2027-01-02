@@ -69,7 +69,7 @@ async def test_a_position_that_only_moves_on_is_told_to_nobody(rx):
     await settle(rx)
     player = fakes_of(rx).players["direct"]
     sub, _ = rx.subscribe(alex, "ws")
-    begun = player.emit(position=10.0)
+    begun = player.emit(position=10.0, duration=3600.0)
     await settle(rx)
 
     def told() -> list:
@@ -88,6 +88,14 @@ async def test_a_position_that_only_moves_on_is_told_to_nobody(rx):
         says(picture / 30)
     await settle(rx)
     assert told() == [] and rx.now["position"] == 10.0  # as it was told, with its own time
+    for picture in range(1, 30):  # a live stream grows with every picture
+        says(10 + picture / 30, duration=begun.duration + picture / 30)
+    await settle(rx)
+    assert told() == []
+    says(11, duration=begun.duration + 1.5)
+    await settle(rx)
+    assert [now["duration"] for now in told()] == [begun.duration + 1.5]
+    begun = replace(begun, duration=begun.duration + 1.5)
     says(10, volume=replace(begun.volume, muted=True))
     await settle(rx)
     assert [now["volume"]["muted"] for now in told()] == [True]

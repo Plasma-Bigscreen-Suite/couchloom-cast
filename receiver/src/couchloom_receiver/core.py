@@ -2637,6 +2637,9 @@ class Receiver:
         now = {**item}
         self._apply_state(now, state)
         now.update(position=item["position"], position_at=item["position_at"])
+        if state.duration is not None and item["duration"] is not None:
+            if abs(state.duration - item["duration"]) <= DRIFT:  # a live stream grows all the time
+                now["duration"] = item["duration"]
         return now == item
 
     def _finish_current(
