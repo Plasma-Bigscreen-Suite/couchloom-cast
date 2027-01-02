@@ -311,6 +311,10 @@ class CastModel(QObject):
     def _on_message(self, message: dict) -> None:
         kind = message.get("type")
         if kind == "snapshot":
+            if not self._said_hello and self._art_requests:  # lost with the connection: asked for again
+                self._art_requests.clear()
+                self._art_revision += 1
+                self.artChanged.emit()
             self._set_history(message.get("history") or [])
             self._set_snapshot({key: value for key, value in message.items() if key != "history"})
             if self._connection != "online":

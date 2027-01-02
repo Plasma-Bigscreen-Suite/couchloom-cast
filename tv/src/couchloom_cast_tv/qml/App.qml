@@ -285,13 +285,23 @@ BigscreenUI.ApplicationWindow {
 
     // -- layers over everything -----------------------------------------------------------
 
+    // That layer has the keys at the start, and they go to nobody by themselves. Not while a question is on
+    // the screen: this window may have the keyboard for a moment before it, and OK would open something.
+    readonly property bool begins: cast.ready && !(surfaceWindow && surfaceWindow.content.shown)
+    property bool begun: false
+    onBeginsChanged: Qt.callLater(root.giveKeys)
+    function giveKeys(): void {
+        if (!begins || begun)
+            return
+        begun = true
+        pageStack.currentItem.forceActiveFocus()
+    }
+
     // Loading and offline: a way forward instead of a blank screen.
     ConnectionLayer {
         id: connectionLayer
         anchors.fill: parent
         z: 50
-        // It had the keys; they go to nobody by themselves.
-        onVisibleChanged: if (!visible) root.pageStack.currentItem.forceActiveFocus()
     }
 
     BigscreenUI.Toast {

@@ -31,39 +31,30 @@ BigscreenUI.Page {
         hideTimer.restart()
     }
 
-    // Two layers so a new photo can crossfade over the last one (no motion when reduced). Only another photo
-    // swaps them, not every event; and not before its picture is there, or there would be nothing to fade to.
+    // Two layers so a new photo can crossfade over the last one (no motion when reduced). The one at the back
+    // takes the next picture when it has faded out, and comes to the front when the picture is there. Until
+    // then the last photo stays: a slow one comes late, and one that cannot be had is passed over, as the
+    // receiver goes on to the one after it at its time.
     property bool flip: false
     readonly property var wanted: item ? (item.image || item.thumb || null) : null
     readonly property ArtImage front: flip ? photoB : photoA
     readonly property ArtImage back: flip ? photoA : photoB
     property bool begun: false
-    property bool changing: false
-    property int patience: 3000     // a picture that does not come: then the old one goes all the same
-    onWantedChanged: {
-        if (!begun)
+    onWantedChanged: Qt.callLater(page.follow)     // the album and the place in it change one after the other
+    function follow(): void {
+        if (!begun || front.ref === wanted)
             return
-        changing = wanted !== front.ref
-        if (changing)
+        if (back.ref !== wanted) {
+            if (back.opacity > 0)
+                return
             back.ref = wanted
-        Qt.callLater(page.swapWhenLoaded)     // the album and the place in it change one after the other
-    }
-    function swapWhenLoaded(): void {
-        if (changing && (back.ref === null || back.status === Image.Ready))
-            swap()
-    }
-    function swap(): void {
-        changing = false
-        flip = !flip
+        }
+        if (wanted === null || back.status === Image.Ready)
+            flip = !flip
     }
     Component.onCompleted: {
         photoA.ref = wanted
         begun = true
-    }
-    Timer {
-        interval: page.patience
-        running: page.changing
-        onTriggered: page.swap()
     }
 
     ArtImage {
@@ -72,7 +63,8 @@ BigscreenUI.Page {
         anchors.fill: parent
         radius: 0
         color: "transparent"
-        onStatusChanged: Qt.callLater(page.swapWhenLoaded)
+        onStatusChanged: Qt.callLater(page.follow)
+        onOpacityChanged: if (opacity === 0) Qt.callLater(page.follow)
         fillMode: page.options.fit === "fill" ? Image.PreserveAspectCrop : Image.PreserveAspectFit
         opacity: page.flip ? 0 : 1
         Behavior on opacity { enabled: page.options.transition === "crossfade"; NumberAnimation { duration: Theme.reducedMotion ? 0 : 600 } }
@@ -84,7 +76,8 @@ BigscreenUI.Page {
         color: "transparent"
         objectName: "slidePhotoOver"
         placeholderIcon: ""
-        onStatusChanged: Qt.callLater(page.swapWhenLoaded)
+        onStatusChanged: Qt.callLater(page.follow)
+        onOpacityChanged: if (opacity === 0) Qt.callLater(page.follow)
         fillMode: photoA.fillMode
         opacity: page.flip ? 1 : 0
         Behavior on opacity { enabled: page.options.transition === "crossfade"; NumberAnimation { duration: Theme.reducedMotion ? 0 : 600 } }
@@ -187,6 +180,7 @@ BigscreenUI.Page {
                 iconName: LayoutMirroring.enabled ? "go-next-symbolic" : "go-previous-symbolic"
                 flat: true
                 enabled: page.index > 0 || !!page.options.loop
+                onEnabledChanged: if (!enabled && focus) playButton.forceActiveFocus()     // the end of the album
                 Accessible.name: i18n("Previous photo")
                 onClicked: { cast.send("photos.previous", {}); page.showBar() }
             }
@@ -201,12 +195,16 @@ BigscreenUI.Page {
                 onClicked: { cast.send(page.playing ? "photos.pause" : "photos.play", {}); page.showBar() }
             }
             CastRoundButton {
+                id: nextButton
                 objectName: "nextPhoto"
                 iconName: LayoutMirroring.enabled ? "go-previous-symbolic" : "go-next-symbolic"
                 flat: true
                 enabled: page.index < page.items.length - 1 || !!page.options.loop
+                onEnabledChanged: if (!enabled && focus) playButton.forceActiveFocus()     // the end of the album
                 Accessible.name: i18n("Next photo")
                 onClicked: { cast.send("photos.next", {}); page.showBar() }
+                // each of these sets the other way too, so Play has to be named before Options
+                KeyNavigation.left: playButton
                 KeyNavigation.right: optionsButton
             }
         }
@@ -229,7 +227,7 @@ BigscreenUI.Page {
             flat: true
             iconName: "configure-symbolic"
             text: i18n("Options")
-            KeyNavigation.left: playButton
+            KeyNavigation.left: nextButton
             onClicked: page.openOptions()
         }
     }
