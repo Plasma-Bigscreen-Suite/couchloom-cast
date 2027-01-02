@@ -234,6 +234,97 @@ def test_choosing_in_the_drawer_keeps_the_keys_in_the_drawer(run):
     assert app.focus_name() == "transition"
 
 
+# -- the slideshow's crossfade ------------------------------------------------------------------------
+
+
+class Slides:
+    """The slideshow, with every crossfade of it counted."""
+
+    def __init__(self, run) -> None:
+        self.app = run("photos", "T10")
+        self.page = self.app.find("slideshowPage")
+        self.below = self.app.find("slidePhoto")
+        siblings = self.below.parentItem().childItems()
+        self.over = siblings[siblings.index(self.below) + 1]
+        pump(1)
+        self.swaps = 0
+        self.halfway = False
+        self.page.flipChanged.connect(self._swapped)
+        self.below.opacityChanged.connect(self._faded)
+
+    def _swapped(self) -> None:
+        self.swaps += 1
+
+    def _faded(self) -> None:
+        self.halfway = self.halfway or 0.2 < self.below.opacity() < 0.8
+
+    def front(self):
+        return max(self.below, self.over, key=lambda layer: layer.opacity())
+
+    def event(self, **photos) -> None:
+        """What one event of the receiver does: a new snapshot, in it only what changed."""
+        snap = self.app.model.snapshot
+        changes = {"photos": {**snap["photos"], **photos}} if photos else {}
+        self.app.model._set_snapshot({**snap, **changes, "revision": snap["revision"] + 1})
+
+    def show(self, thumb: str) -> None:
+        photos = self.app.model.snapshot["photos"]
+        self.event(items=[*photos["items"][:-1], {**photos["items"][-1], "thumb": thumb}], index=8)
+
+
+@pytest.mark.parametrize("before, after", [(0, 0), (0, 1), (1, 0), (1, 1), (2, 3)])
+def test_a_photo_change_is_one_crossfade_whatever_else_is_told(run, before, after):
+    slides = Slides(run)
+    for index in (4, 5):
+        slides.swaps, slides.halfway = 0, False
+        for _ in range(before):
+            slides.event()
+        slides.event(index=index)
+        for _ in range(after):
+            slides.event()
+        pump(1.2)
+        photo = slides.app.model.snapshot["photos"]["items"][index]
+        assert (slides.swaps, slides.halfway) == (1, True)
+        assert slides.front().property("ref") == photo["thumb"] and slides.front().opacity() == 1
+
+
+def test_an_event_without_another_photo_fades_nothing(run):
+    slides = Slides(run)
+    for change in ({}, {"playing": False}, {"playing": True}, {}):
+        slides.event(**change)
+        pump(0.2)
+    assert slides.swaps == 0 and slides.below.opacity() in (0, 1)
+
+
+def test_the_photo_stays_until_the_next_one_is_there(run):
+    slides = Slides(run)
+    shown = slides.front().property("ref")
+    slides.show("late.jpg")
+    assert not pump(0.5, lambda: slides.swaps > 0) and slides.front().property("ref") == shown
+    store = slides.app.model._art
+    store._images["late.jpg"] = store.get(shown)
+    slides.app.model._art_revision += 1
+    slides.app.model.artChanged.emit()
+    assert pump(2, lambda: slides.swaps == 1 and slides.front().property("ref") == "late.jpg")
+
+
+def test_a_photo_that_never_comes_does_not_keep_the_last_one(run):
+    slides = Slides(run)
+    slides.page.setProperty("patience", 300)
+    slides.show("gone.jpg")
+    assert pump(2, lambda: slides.swaps == 1 and slides.front().property("ref") == "gone.jpg")
+
+
+def test_back_to_the_photo_on_screen_before_the_next_came(run):
+    slides = Slides(run)
+    slides.page.setProperty("patience", 300)
+    was = slides.app.model.snapshot["photos"]["index"]
+    slides.show("gone.jpg")
+    pump(0.1)
+    slides.event(index=was)
+    assert not pump(0.8, lambda: slides.swaps > 0)
+
+
 def test_confirm_dialog_back_keeps_things_as_they_were(run):
     app = run("household-owner", "T22")
     clear = app.find("clearHistory")
