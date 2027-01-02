@@ -3,6 +3,70 @@
 Additive changes to `CONTRACT.md` and `ports.py`, newest first. One line each: date, who, what, why.
 Read this before relying on anything not in the base contract.
 
+### 2027-01-01: a question leaves alone what plays (`fix/question-leaves-what-plays`)
+
+Additive; the protocol stays 1, and no schema or fixture changes. CONTRACT sections 6, 8 and 16.
+
+- **Behaviour:** the TV's own video player no longer causes a `now_playing` event for every picture of a film (25 to 60 a second). The contract always said that a position is not streamed; an event comes when something else changes, or when the position is more than a second off from what clients count by themselves. Why: the TV app could not keep up on a small TV box, and an answered question stayed on the screen.
+- `tv.window` has an optional `asking` (TV app to receiver, local socket only): a question is on the screen. Why: a film or photos were paused between the answer and the moment the question was gone. A TV app that does not send it gets today's behaviour.
+
+### 2026-12-31: Stop is offered while an app opens a cast (`feat/stop-while-opening`)
+
+No new message or field; the protocol stays 1, and no schema or fixture changes. CONTRACT section 7.
+
+- **Behaviour:** `now_playing.capabilities` lists `stop` while the app is still opening the item, or accepted it and said nothing since; it was `[]`, though `stop` was accepted already. A phone that shows its controls by `capabilities` then offers Stop a little earlier. Guests still get `[]`.
+
+### 2026-12-31: how long a photo stays is a whole number (`fix/photo-duration-whole`)
+
+No new message or field; the protocol stays 1. CONTRACT section 7.
+
+- 2026-12-31 media, schemas: `photos.options.duration` is sent as `8`, as the contract's example shows; before, `8.0`. Its schema is now an integer there too, as it always was in `photos/control`. Why: the Android app up to 0.5.0 reads an integer and could read nothing of the TV's state while photos were shown. The value could never be a fraction: `photos/control` refuses one, and it is not stored. Clients should go on reading both, as receivers up to 0.10.1 stay in use.
+
+### 2026-12-30: Play now forgets what it replaces (`feat/replace-forgets`)
+
+No new message, status or field; the protocol stays 1, and no schema or fixture changes. CONTRACT sections 5, 6, 14 and 15.
+
+- **Behaviour:** a cast that plays now ends the cast that was on: `ended` with `detail` `{"code":"replaced","message":"Replaced by another cast"}`. Before, that one went back to the front of the queue (`queued`, `interrupted`) and played again afterwards. Why: the owner asked that the queue holds only what someone put there. Phones already know `ended`; `replaced` is a new value of `detail.code`, which is free text to them.
+- A cast that its app had not opened, or not confirmed, when another one played is replaced too, and never becomes `now_playing` again. The one before goes on until the new one is opened, so it may show or play for a moment first.
+- **Behaviour** (2026-12-31): a cast that is replaced or skipped while its app is still opening it is stopped when the app reports within 60 s that it plays. Before, a skipped video played anyway, under the next item or with `now_playing` null. The limits are in CONTRACT section 5.
+- **Behaviour** (2026-12-31): `control` `stop` is accepted while `now_playing.status` is `opening`, also when `capabilities` does not list it; it was `unsupported`. A phone may offer Stop then; none has to.
+- Unchanged: AirPlay still puts the cast it interrupts at the front of the queue, a mirrored phone leaves it where it is, and `cast.after` decides whether it goes on.
+- TV app: the question about a cast (T05) says "This will replace …" when an earlier cast would end, and still "This will pause …" for a film that nobody cast.
+
+### 2026-12-29: after the first look at it on a screen (`feat/background-rest`)
+
+Additive; the protocol stays 1, and no fixture changes. CONTRACT section 16.
+
+- **Behaviour:** a phone that has to ask before it interrupts is now asked about when a mirror is shown or waits: for a cast, for a mirror in the place of a waiting one, for AirPlay with `anyone`, and its queued items wait (`tv_in_use`). `will_pause` is "a phone’s screen". Trusted phones are not affected. Why: the owner's rule is that trusted devices go at once and guests ask, and a mirror was not taken for something that is on.
+- **Behaviour:** `play` for a film or slideshow that rests under a mirrored screen is `conflict`; it was accepted and did nothing.
+- The owner's `mirror` block has `focused`, `chosen` and `resuming` (section 8); phones do not get them. `ports.py`: the same three in `MirrorState`, optional.
+- **Behaviour:** photos under a mirror that ends stay `paused` with `background: true` until their window is on the screen; they were `playing` behind the home screen. The question about a mirror without sound is titled "Screen mirroring".
+- 2026-12-30: a film or photos that the person had left before a mirror stay away when it ends; they came to the front. The owner's `now_playing` has `under_mirror: true` for what goes on after the mirror; phones do not get it. Photos that go off the screen behind one of the TV's questions rest at once, not after the answer.
+- The receiver starts the TV app with `--surface photos` when photos are cast and none is running.
+- UI socket: `mirror.raise {mirror_id, covered?}` opens the player's window anew. `ports.py`: a mirror receiver may have `raise_window`.
+- **Behaviour:** a film or slideshow of the TV's own players pauses under a mirrored phone and goes on after it; both used to be heard. A cast with a picture that opens over a mirror sends the mirror to the background, or ends it when its phone cannot wait.
+- A phone may stop capturing and recording altogether while it waits, and resume late. An RTCP BYE no longer ends a mirror's sound.
+- The receiver says goodbye to everyone who is connected before it stops, and waits 3 s for an answer.
+
+### 2026-12-28: what nobody sees waits (`feat/background-rest`)
+
+Additive; the protocol stays 1. CONTRACT section 16. Why: the owner asked that casting costs nothing while the TV shows something else, and comes back by itself.
+
+- `capabilities.mirror` gains `background: true`: send the key `background: true` in `POST /mirror` only then, and only from a phone that shows its person what it means. That mirror's block has `background` (bool): true while it is connected but neither shown nor heard. Fixture `requests/mirror-start-background.json`.
+- **Behaviour:** Home during such a mirror no longer ends it. For a phone that does not send the key it still does; an app that wants the new behaviour has to be changed.
+- **Behaviour:** `POST /mirror` while another mirror is in the background takes its place, where it was `409`.
+- `now_playing` gains `background: true` while a film or a slideshow of the TV's own players was paused because the TV shows something else; absent otherwise. **Behaviour:** they used to go on unseen. Fixture `responses/snapshot-device-background.json`.
+- UI socket: `mirror.show {mirror_id, shown}` and `tv.window {front, shown}`. An older receiver answers "Unknown command"; it never sends `mirror.background`, so the first is not sent to it.
+- `ports.py`: optional `MirrorBackground` and `BackgroundPlayer`; `PlaybackState.background`.
+- Requested of the phone app: send the key; show "in the background on the TV" for `mirror.background: true` in the app and its notification; turn its picture and sound tracks off meanwhile, without closing the connection or the screen capture; send a whole picture at once when it is false again; word `now_playing.background` as "waiting" rather than "paused" if it likes.
+
+### 2026-12-27: a landscape phone fills the screen (`feat/mirror-fill-landscape`)
+
+Additive; the protocol stays 1. CONTRACT sections 8 and 10.
+
+- Setting `mirror.fill_landscape` (default true), in the owner's snapshot only. **Behaviour:** a mirrored landscape picture wider than the screen now fills it, cut equally at its sides; before, it had bars above and below, which is what `false` keeps. Black bars beside a film go first, so a film that a player puts beside the camera, not in the middle, is shown whole. Why: the owner asked for it. Nothing changes for phones: no new field in `/info`, their snapshot or their requests.
+- `ports.py`: optional `MirrorFill.fill_landscape(on)` of a mirror receiver.
+
 ### 2026-12-27: Skip and Stop with the direct player (`fix/skip-to-paused-cast`)
 
 No new message or field; the protocol stays 1. The receiver now does what CONTRACT sections 6 and 15 say.

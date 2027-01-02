@@ -171,7 +171,7 @@ def test_settings_lists_in_the_receiver_shapes(qapp, castd):
 
 def test_the_surface_answers_with_the_remote(qapp, castd):
     """The real app, started like the receiver starts it (--surface): OK on T05 queues the cast."""
-    from PySide6.QtCore import Qt
+    from PySide6.QtCore import QObject, Qt
     from PySide6.QtTest import QTest
 
     from couchloom_cast_tv.app import QML_DIR, build, parse_args
@@ -189,6 +189,8 @@ def test_the_surface_answers_with_the_remote(qapp, castd):
     assert not window.isVisible()  # started for a decision: only the surface shows
     surface.requestActivate()
     pump(0.3)
+    effect = surface.findChild(QObject, "incomingEffect")
+    assert effect.property("text") == "This will replace Alpine Light."
     focused = surface.activeFocusItem()
     assert focused is not None and focused.objectName() in ("queueButton", "playNowButton")
     QTest.keyClick(surface, Qt.Key.Key_Return)
@@ -197,6 +199,17 @@ def test_the_surface_answers_with_the_remote(qapp, castd):
     request = json.dumps(model.snapshot.get("requests"))
     assert "r-coast" not in request
     engine.deleteLater()
+
+
+def test_filling_the_screen_in_landscape_goes_round_through_the_receiver(qapp, castd):
+    receiver = castd("household-owner")
+    model, finished, _ = connect(receiver.socket)
+    assert model.snapshot["settings"]["mirror.fill_landscape"] is True
+    _id, _c, ok, _result, error = result_of(
+        finished, model.send("settings.set", {"key": "mirror.fill_landscape", "value": False})
+    )
+    assert ok, error
+    assert pump(5, lambda: model.snapshot["settings"]["mirror.fill_landscape"] is False)
 
 
 def test_after_a_cast_ends_goes_round_through_the_receiver(qapp, castd):
@@ -347,6 +360,113 @@ def test_mirroring_from_the_receiver_to_the_end(qapp, castd):
     engine.deleteLater()
 
 
+def household_that_waits(castd, tmp_path, monkeypatch):
+    """A receiver with a mirror whose phone can say that the TV shows something else, and the app for it."""
+    from couchloom_cast_tv.app import build, parse_args
+
+    source = Path(__file__).resolve().parents[3] / "protocol" / "fixtures"
+    household = json.loads((source / "mirror.json").read_text(encoding="utf-8"))
+    household["mirror"]["background"] = False
+    folder = tmp_path / "fixtures"
+    folder.mkdir()
+    (folder / "mirror-waits.json").write_text(json.dumps(household), encoding="utf-8")
+    monkeypatch.setenv("COUCHLOOM_CAST_FIXTURES", str(folder))
+    receiver = castd("mirror-waits")
+    _app, engine, model, _backend = build(
+        parse_args(["--socket", str(receiver.socket), "--surface", "mirror"])
+    )
+    return receiver, engine, model
+
+
+def cast_photos(receiver, model) -> None:
+    asked = {"kind": "immich", "album_id": "al-italian-summer", "asset_ids": [], "start_index": 0}
+    preview = call(receiver.socket, "resolve", input=asked)["preview_id"]
+    cast = {"command_id": "photos-0001", "tv_id": model.snapshot["tv"]["id"], "preview_id": preview}
+    call(receiver.socket, "commands.submit", action="play_now", candidate=0, **cast)
+
+
+def test_photos_are_in_front_again_after_a_mirror_over_them(qapp, castd, tmp_path, monkeypatch):
+    """The mirror was brought back from the task list, which minimizes the app's window."""
+    from PySide6.QtCore import Q_ARG, QMetaObject, QObject
+
+    from couchloom_cast_tv.app import QML_DIR
+
+    receiver, engine, model = household_that_waits(castd, tmp_path, monkeypatch)
+    engine.load(str(QML_DIR / "Main.qml"))
+    surface = engine.rootObjects()[0].property("surfaceWindow")
+    window = engine.rootObjects()[0].property("window")
+    content = surface.findChild(QObject, "surfaceContent")
+
+    def plays() -> tuple:
+        now = model.snapshot.get("now_playing") or {}
+        return now.get("status"), now.get("background", False)
+
+    model.start()
+    assert pump(10, surface.isVisible)
+    cast_photos(receiver, model)
+    assert pump(10, window.isVisible)
+    assert pump(5, lambda: model.snapshot["mirror"]["background"] and plays() == ("playing", False)), plays()
+    window.hide()
+    QMetaObject.invokeMethod(content, "bringBack")
+    assert pump(5, surface.isVisible)
+    assert pump(5, lambda: plays() == ("paused", True)), plays()
+    seen = []
+    model.snapshotChanged.connect(lambda: seen.append((plays()[0], window.isVisible())))
+    QMetaObject.invokeMethod(content, "stopMirror", Q_ARG("bool", False))
+    assert pump(5, lambda: window.isVisible() and plays() == ("playing", False)), plays()
+    assert model.snapshot.get("mirror") is None and ("playing", False) not in seen
+    engine.deleteLater()
+
+
+def test_a_mirror_waits_while_couchloom_is_not_in_front(qapp, castd, tmp_path, monkeypatch):
+    """Home, and back: the app, started by the receiver for the mirror, tells the receiver both."""
+    from PySide6.QtCore import Q_ARG, QMetaObject, QObject
+
+    from couchloom_cast_tv.app import QML_DIR
+
+    receiver, engine, model = household_that_waits(castd, tmp_path, monkeypatch)
+    left = []
+    engine.quit.connect(lambda: left.append(1))
+    engine.load(str(QML_DIR / "Main.qml"))
+    surface = engine.rootObjects()[0].property("surfaceWindow")
+    content = surface.findChild(QObject, "surfaceContent")
+    failed = []
+    model.commandFinished.connect(lambda _id, command, ok, _r, error: ok or failed.append((command, error)))
+    said = []
+    model.snapshotChanged.connect(lambda: said.append((model.snapshot.get("mirror") or {}).get("resuming")))
+    model.start()
+    assert pump(10, surface.isVisible)
+    for _ in range(2):  # and once more: the second time is no different
+        said.clear()
+        QMetaObject.invokeMethod(content, "leaveMirror")
+        assert not surface.isVisible()
+        assert pump(5, lambda: model.snapshot["mirror"]["background"] and model.surface is None), failed
+        pump(0.5)
+        assert left == [] and content.property("resting") and not surface.isVisible()
+        QMetaObject.invokeMethod(content, "bringBack")
+        assert pump(5, surface.isVisible), failed
+        assert model.snapshot["mirror"]["background"] is False
+        assert model.surface == {"kind": "mirror", "id": "m-alex"}
+        # first it waits for the phone's picture, and then nothing covers that
+        assert pump(5, lambda: True in said and said[-1] is False), said
+        assert not surface.findChild(QObject, "mirrorCover").property("visible")
+    # Photos over the mirror: the app's window opens for them, and does not bring the mirror back
+    window = engine.rootObjects()[0].property("window")
+    assert not window.isVisible()
+    cast_photos(receiver, model)
+    assert pump(10, window.isVisible), failed
+    assert pump(5, lambda: model.snapshot["mirror"]["background"] and not surface.isVisible())
+    window.requestActivate()
+    pump(1)
+    assert model.snapshot["mirror"]["background"] and content.property("resting")
+    window.hide()
+    assert failed == [] and left == []
+    QMetaObject.invokeMethod(content, "stopMirror", Q_ARG("bool", True))  # it lets go of the keys
+    assert not surface.isVisible()
+    assert pump(5, lambda: model.snapshot.get("mirror") is None and left == [1]), failed
+    engine.deleteLater()
+
+
 def call(socket: Path, command: str, **arguments) -> dict:
     """One command on a second connection to the receiver, like another local program."""
     import socket as sockets
@@ -487,4 +607,45 @@ def test_a_failed_update_and_the_setting_reach_the_update_rows(qapp, castd, tmp_
     assert auto.property("description").startswith("Tries again at start-up, never")
     model.send("settings.set", {"key": "update.auto", "value": False})
     assert pump(5, lambda: auto.property("description") == "Every night, never while something plays")
+    engine.deleteLater()
+
+
+def cast_an_album(receiver, model) -> None:
+    asked = {"kind": "immich", "album_id": "al-italian-summer", "asset_ids": [], "start_index": 0}
+    preview = call(receiver.socket, "resolve", input=asked)["preview_id"]
+    body = {"command_id": "photos-0001", "tv_id": model.snapshot["tv"]["id"], "preview_id": preview}
+    call(receiver.socket, "commands.submit", action="play_now", candidate=0, **body)
+
+
+def test_photos_can_be_stopped_during_the_first_one(qapp, castd):
+    receiver = castd("household-owner")
+    model, _finished, _resyncs = connect(receiver.socket)
+    cast_an_album(receiver, model)
+
+    def now() -> dict:
+        return model.snapshot.get("now_playing") or {}
+
+    assert pump(3, lambda: now().get("command_id") == "photos-0001")
+    assert pump(3, lambda: "stop" in now()["capabilities"]), now()
+    call(receiver.socket, "control", command_id="stop-0001", item_id=now()["item_id"], action="stop")
+    assert pump(5, lambda: now().get("command_id") != "photos-0001"), now()
+
+
+@pytest.mark.parametrize("home", [True, False])
+def test_declining_a_cast_over_photos_leaves_what_is_shown(qapp, castd, home):
+    """Home over the question stays; without it the photos have the keys again."""
+    receiver = castd("guest-request")
+    engine, model, _finished, _press = start_app(receiver, "T01")
+    entry = engine.rootObjects()[0]
+    window, surface = entry.property("window"), entry.property("surfaceWindow")
+    assert pump(5, surface.isVisible)
+    assert surface.property("appWasActive")
+    cast_an_album(receiver, model)
+    assert pump(5, lambda: (model.snapshot.get("now_playing") or {}).get("command_id") == "photos-0001")
+    assert not pump(1, lambda: not surface.isActive())  # the photos are under it, and the keys stay its own
+    if home:
+        engine.rootContext().contextProperty("windowWatch").exposedChanged.emit(window, False)
+    call(receiver.socket, "request.decide", request_id="r-coast", decision="decline")
+    assert pump(5, lambda: not surface.isVisible())
+    assert pump(2, window.isActive) is not home
     engine.deleteLater()

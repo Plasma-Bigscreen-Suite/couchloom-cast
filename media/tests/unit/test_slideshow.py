@@ -85,7 +85,16 @@ def test_live_follows_only_a_whole_album():
 
 
 @pytest.mark.parametrize(
-    "bad", [{"duration": 1}, {"duration": "8"}, {"transition": "spin"}, {"fit": "zoom"}, {"loop": "yes"}]
+    "bad",
+    [
+        {"duration": 1},
+        {"duration": "8"},
+        {"duration": 2.5},
+        {"duration": float("nan")},
+        {"transition": "spin"},
+        {"fit": "zoom"},
+        {"loop": "yes"},
+    ],
 )
 def test_option_validation(bad):
     session = PhotoSession(items(3))
@@ -99,6 +108,8 @@ def test_construction_refusals():
     with pytest.raises(SessionError):
         session.set_options(colour=1)
     assert session.set_options(duration=5).duration == 5.0
+    assert session.set_options(duration=7.0).duration == 7
+    assert type(session.snapshot()["options"]["duration"]) is int  # 7.0 would be another JSON text
     with pytest.raises(SessionError) as info:
         PhotoSession([])
     assert info.value.code == "no_match"

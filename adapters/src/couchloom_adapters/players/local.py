@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import shutil
 from collections.abc import Awaitable, Callable, Sequence
@@ -46,6 +47,10 @@ class ImmichViewerAdapter(AdapterBase):
         self.tick = tick
         self.live_every = live_every
         self.session: PhotoSession | None = None
+        self.behind = False  # the TV shows something else
+        self._rested = False  # and the slideshow, which ran, was paused for it
+        self._front = asyncio.Event()
+        self._front.set()
         self.key: str | None = None
         self.on_session: list[Callable[[PhotoSession | None], None]] = []
 
@@ -114,6 +119,7 @@ class ImmichViewerAdapter(AdapterBase):
     async def _replace(self, session: PhotoSession | None, command_id: str | None) -> None:
         for task in list(self._tasks):
             task.cancel()
+        self._in_front()
         self.session = session
         self.key = f"immich:{command_id}" if session else None
         if session is not None:
@@ -127,6 +133,7 @@ class ImmichViewerAdapter(AdapterBase):
         since_live = 0.0
         while self.session is session:
             await asyncio.sleep(self.tick)
+            await self._front.wait()
             session.tick()
             since_live += self.tick
             if session.options.live and session.album and since_live >= self.live_every:
@@ -136,6 +143,24 @@ class ImmichViewerAdapter(AdapterBase):
                     session.apply_album(items)
                 except ImmichError:
                     pass
+
+    def _in_front(self) -> None:
+        self.behind = self._rested = False
+        self._front.set()
+
+    async def background(self, on: bool) -> None:
+        """No photo passes by unseen: the slideshow waits, and goes on if it ran."""
+        session = self.session
+        if session is None or on == self.behind:
+            return
+        if on:
+            self.behind, self._rested = True, session.playing
+            self._front.clear()
+            session.pause()
+        else:
+            rested = self._rested
+            self._in_front()
+            session.play() if rested else self.emit(self._state_now())
 
     def _state_now(self) -> PlaybackState | None:
         session = self.session
@@ -150,6 +175,7 @@ class ImmichViewerAdapter(AdapterBase):
             title=session.album[1] if session.album else None,
             subtitle=f"{session.index + 1} of {len(session.items)}",
             duration=current.duration if current.kind == "video" else None,
+            background=self.behind,
         )
 
     async def state(self) -> PlaybackState | None:
@@ -165,8 +191,10 @@ class ImmichViewerAdapter(AdapterBase):
             return refuse("wrong_item", "Other photos are showing now")
         try:
             if action == "play":
+                self._in_front()  # the person decides, also from another room
                 session.play()
             elif action == "pause":
+                self._rested = False
                 session.pause()
             elif action == "next":
                 session.next()
@@ -295,6 +323,7 @@ class DirectAdapter(AdapterBase):
         if item_key is not None and item_key != state.item_key:
             return refuse("wrong_item", "Something else is playing now")
         allowed = set(state.capabilities) | {"volume_set", "volume_up", "volume_down", "mute", "unmute"}
+        allowed.add("stop")  # also while it opens: it then never starts
         if action not in allowed:
             return refuse("unsupported", f"The video player cannot {action} this")
         try:
@@ -302,6 +331,13 @@ class DirectAdapter(AdapterBase):
         except MpvError as exc:
             return refuse("player_unreachable", str(exc))
         return ControlResult(True)
+
+    def on_focus(self, listener: Callable[[bool], None]) -> None:
+        self.player.focus_listeners.append(listener)
+
+    async def background(self, on: bool) -> None:
+        with contextlib.suppress(MpvError):  # it went away: its state says so
+            await self.player.background(on)
 
     async def focus(self) -> ControlResult:
         return ControlResult(True)

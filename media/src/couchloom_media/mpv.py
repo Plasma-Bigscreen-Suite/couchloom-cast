@@ -101,6 +101,7 @@ OBSERVED = (
     "mute",
     "width",
     "height",
+    "focused",
 )
 
 
@@ -282,6 +283,10 @@ class DirectPlayer:
         self.image = False
         self.status = "ended"
         self.problem: Problem | None = None
+        self.focused = False  # the window has the keyboard
+        self.behind = False  # the TV shows something else (``background``)
+        self._rested = False  # and what played was paused for it
+        self.focus_listeners: list[Callable[[bool], None]] = []
         self.listeners: list[Callable[[PlaybackState | None], None]] = []
         self._opened: asyncio.Task | None = None
         self._closing: asyncio.Task | None = None
@@ -295,6 +300,13 @@ class DirectPlayer:
 
     def _event(self, event: dict[str, Any]) -> None:
         kind = event.get("event")
+        if kind == "property-change" and event.get("name") == "focused":
+            focused = event.get("data") is True
+            if focused != self.focused:
+                self.focused = focused
+                for listener in list(self.focus_listeners):
+                    listener(focused)
+            return
         if kind == "property-change":
             self.props[event.get("name")] = event.get("data")
             if self.item_key and self.props.get("path") == self.loaded_path:
@@ -339,6 +351,32 @@ class DirectPlayer:
             self.status = "paused" if self.props.get("pause") else "playing"
             self._emit()
 
+    async def background(self, on: bool) -> None:
+        """Pause while nobody can see the window, and play on once it is in front. A picture has nothing to
+        pause, and what a person had paused stays paused. A window that is minimized has to be opened anew:
+        a program cannot raise its own."""
+        if on == self.behind or self.item_key is None or self.status in ("ended", "failed"):
+            return
+        self.behind = on
+        if on:
+            self._rested = not self.image and not self.props.get("pause")
+            if self._rested:
+                await self._pause(True)
+        else:
+            rested, self._rested = self._rested, False
+            if not self.focused:
+                await self.process.command("set_property", "vid", "no")
+                await self.process.command("set_property", "vid", "auto")
+            if rested:
+                await self._pause(False)
+        self._emit()
+
+    async def _pause(self, on: bool) -> None:
+        await self.process.command("set_property", "pause", on)
+        self.props["pause"] = on  # mpv says so as well, a moment later
+        if self.status != "opening":
+            self.status = "paused" if on else "playing"
+
     def _exit(self, code: int | None) -> None:
         if self.item_key and self.status not in ("ended", "failed"):
             self.status = "failed"
@@ -357,6 +395,9 @@ class DirectPlayer:
         image: bool = False,
     ) -> None:
         await self.process.start()
+        if self.behind:  # the new item gets a window of its own, in front
+            self.behind = self._rested = False
+            await self.process.command("stop")
         proxy = self.proxy_url() if (network and self.proxy_url) else ""
         await self.process.command("set_property", "http-proxy", proxy)
         await self.process.command(
@@ -405,6 +446,7 @@ class DirectPlayer:
             volume=volume,
             title=self.title or p.get("media-title"),
             problem=self.problem,
+            background=self.behind,
         )
 
     async def control(self, action: str, value: Any = None) -> None:
@@ -419,8 +461,15 @@ class DirectPlayer:
             "mute": ("set_property", "mute", True),
             "unmute": ("set_property", "mute", False),
         }
+        if action == "play" and self.behind:  # somebody wants to see it
+            self._rested = True
+            await self.background(False)
+            return
+        if action == "pause":
+            self._rested = False  # and stay paused, also in front
         await self.process.command(*commands[action])
         if action == "stop":
+            self.behind = self._rested = False
             self.status = "ended"
             self._emit()
 

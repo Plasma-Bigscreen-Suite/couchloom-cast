@@ -71,6 +71,10 @@ class VideoStats:
         self.decoded += 1
         self._decoded.add(self.clock())
 
+    def resumed(self) -> None:
+        """Back from the background: the pictures that nobody was to see were not waited for."""
+        self._waiting = None
+
     def handed_over(self) -> None:
         self._handed = self.clock()
 

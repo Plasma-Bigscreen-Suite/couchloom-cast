@@ -106,6 +106,19 @@ is on the TV, with `capabilities` `["stop"]` and no `position` or `duration`; it
 stopped, skipped or replaced, so what is queued behind it waits. A status carries
 `"detail": {"code","message","player"?}` when there is something to say.
 
+**Play now replaces** (2026-12-30). A cast that plays now ends the cast that was on: that command is
+`ended` with `detail.code` `replaced`, its player is stopped, and it does not go to the queue. Items
+already in the queue stay and follow the new one. The one before goes on until the new one is opened, so one
+that was itself still opening may show or play for a moment. It can be played again from history as a new command.
+AirPlay and a mirrored phone replace nothing (sections 14 and 15). A cast that AirPlay interrupted is
+`queued` with `detail.code` `interrupted`, at the front of the queue, until it goes on.
+
+**Ended while its app was still opening it** (2026-12-31), because it was replaced, skipped or stopped: the
+command is `ended` at once and never becomes `now_playing` again. The receiver asks the app to stop, and
+once more when the app reports within 60 s that it plays, so it may show or play for a moment. An app that
+reports later, or offers neither stop nor pause (the browser), is left alone, as is one that the next item
+opens in; a restart of the receiver forgets the 60 s.
+
 Routing and progress (added 2026-12-23, `info.capabilities.player_availability` and `.command_progress`):
 
 - `players[]` in a preview and in `GET /api/v1/players` carry `availability`: `ready` (running and
@@ -154,9 +167,10 @@ After the snapshot the socket sends `{"type":"event","revision":n,"event":"…",
 strictly increasing revisions per `session_id`: `now_playing`, `queue`, `request`, `command`
 (`{"command_id","status","detail"}`), `photos`, `mirror`, `transfer`, `receiver`, `permissions`,
 `revoked`. A client that sees a gap, a new `session_id` or a reconnect takes a new snapshot.
-Position is not streamed; clients interpolate from `position`, `position_at` and `rate`.
+Position is not streamed; clients interpolate from `position`, `position_at` and `rate`. A player that only
+plays on causes no event; one is sent when its position is more than a second off from that.
 
-`paused_reason` `stopped`: someone stopped playback, or a cast that interrupted something is over
+`paused_reason` `stopped`: someone stopped playback, or the AirPlay session that interrupted a cast is over
 (section 15); `tv_in_use` (2026-12-23): something plays that nobody cast, and the next item's sender has
 to ask first. `queue.skip` from the owner or a trusted phone starts the queue in both cases. A request
 with `default_action` `"decline"` (2026-12-23) is about a mirrored screen or AirPlay, which cannot wait
@@ -166,11 +180,11 @@ line for the person at the TV.
 ## 7. Queue, control, remote
 
 - `POST /api/v1/queue/move` `{"item_id","before": item_id|null,"base_revision"}` → `stale_revision` returns the current queue. `DELETE /api/v1/queue/{item_id}`, `POST /api/v1/queue/skip`, `POST /api/v1/queue/{item_id}/retry`, `POST /api/v1/queue/clear`. Guests: only their own `queued` items.
-- `POST /api/v1/control` `{"command_id","action":"play"|"pause"|"stop"|"seek"|"seek_by"|"next"|"previous"|"volume_set"|"volume_up"|"volume_down"|"mute"|"unmute"|"captions"|"shuffle"|"repeat","value"?,"item_id"}`. Rejected with `unsupported` unless listed in `now_playing.capabilities` / `volume.mode`; `item_id` must be the current item (no seek on something that replaced it).
+- `POST /api/v1/control` `{"command_id","action":"play"|"pause"|"stop"|"seek"|"seek_by"|"next"|"previous"|"volume_set"|"volume_up"|"volume_down"|"mute"|"unmute"|"captions"|"shuffle"|"repeat","value"?,"item_id"}`. Rejected with `unsupported` unless listed in `now_playing.capabilities` / `volume.mode` (while `status` is `opening`, `stop` is accepted and, since 2026-12-31, listed; section 5); `item_id` must be the current item (no seek on something that replaced it).
 - `POST /api/v1/remote` `{"key":"up"|"down"|"left"|"right"|"ok"|"back"|"home"}` (permission `remote`; closed list). `POST /api/v1/remote/text` `{"text"}` only while the receiver reports a focused, authorized text field. `POST /api/v1/remote/power` `{"on":bool}` (permission `wake` for on).
-- Photos: `POST /api/v1/photos/control` `{"action":"next"|"previous"|"goto"|"play"|"pause"|"options","index"?,"options"?}`. `GET /api/v1/immich/albums`, `GET /api/v1/immich/albums/{id}` (permission `private_albums`), thumbnails only through `/api/v1/art/`.
+- Photos: `POST /api/v1/photos/control` `{"action":"next"|"previous"|"goto"|"play"|"pause"|"options","index"?,"options"?}`. `options.duration`, how long a photo stays, is a whole number of seconds both ways (2 to 600), written without a fraction: `8`, never `8.0`; receivers up to 0.10.1 wrote `8.0` into the snapshot and the `photos` event, so read both. `GET /api/v1/immich/albums`, `GET /api/v1/immich/albums/{id}` (permission `private_albums`), thumbnails only through `/api/v1/art/`.
 - Transfers: `POST /api/v1/transfers` `{"name","size","mime"}` → `{"transfer_id","chunk"}`; `PUT /api/v1/transfers/{id}?offset=n` (raw bytes, bounded); `DELETE /api/v1/transfers/{id}`. Size cap and free-space check on the receiver; files are removed on cancel, expiry, session end and at start-up after a crash.
-- Mirror: `POST /api/v1/mirror` `{"command_id","audio"?:bool,"profile"?:string,"sound_ahead"?:number}` → `{"mirror_id","ice":[],"audio"?:bool}` (section 10, Mirroring with sound) then signalling messages `{"type":"mirror_signal","mirror_id","sdp"|"candidate"}` on the events socket (authenticated, same session). `DELETE /api/v1/mirror/{id}`. `GET /api/v1/mirror/{id}/stats` (the sender only).
+- Mirror: `POST /api/v1/mirror` `{"command_id","audio"?:bool,"profile"?:string,"sound_ahead"?:number,"background"?:bool}` → `{"mirror_id","ice":[],"audio"?:bool}` (section 10, Mirroring with sound) then signalling messages `{"type":"mirror_signal","mirror_id","sdp"|"candidate"}` on the events socket (authenticated, same session). `DELETE /api/v1/mirror/{id}`. `GET /api/v1/mirror/{id}/stats` (the sender only).
 - History (opt-in on T16): `GET /api/v1/history`, `DELETE /api/v1/history/{id}`, `DELETE /api/v1/history`, `PUT /api/v1/session/private` `{"private":bool}`. History rows hold Media `ref`s only.
 - Devices: `GET /api/v1/players?type=…`, `PUT /api/v1/players/default` `{"type","player"}` (only with `remember_player` consent and the permission to configure).
 
@@ -185,6 +199,8 @@ the owner snapshot on connect and then the same events plus owner-only ones
 `guest.extend`, `guest.end`, `request.decide {request_id, decision: "play_now"|"queue"|"decline"}`,
 `match.choose {command_id, candidate}`/`match.cancel`, `queue.*`, `control.*`, `photos.*`,
 `mirror.stop {mirror_id?, restore_focus?: bool}`, `mirror.stats {mirror_id}`,
+`mirror.show {mirror_id, shown: bool}`, `mirror.raise {mirror_id, covered?: seconds}`,
+`tv.window {front: bool, shown: bool, asking?: bool}` (section 16),
 `commands.show {command_id}`, `recovery.choose`, `settings.get`, `settings.set {key, value}`,
 `devices.list`, `devices.set_permission`, `devices.revoke`, `connections.list`,
 `connections.test {connection}`, `connections.configure {connection, values}`,
@@ -217,7 +233,7 @@ Settings keys (per TV): `tv.name`, `cec.wake_and_switch` (false), `guest.decisio
 (`ask`|`queue_only`|`block`), `history.enabled` (false), `artwork.colors` (`artwork`|`theme`),
 `airplay.enabled` (false; the Flatpak starts with it on, section 14), `airplay.access`
 (`anyone`|`pin`|`password`, default `pin`), `browser.origin` (null), `browser.proxy_address` (null;
-section 13), `cast.after` (`keep_paused`|`resume`, default `keep_paused`; section 15), `setup.done` (false).
+section 13), `cast.after` (`keep_paused`|`resume`, default `keep_paused`; section 15), `mirror.fill_landscape` (true; section 10), `setup.done` (false).
 
 ## 9. Fresh install
 
@@ -278,6 +294,14 @@ fixture in `fixtures/responses/` (`{"_comment","_schema","value"}`; `value` vali
   away, or once nothing has come from it for 3 seconds (`stalled`) in that time, also if it is back. A
   mirror without a picture yet, and an older receiver, do not wait. A phone whose new snapshot has no
   `mirror` block with its `mirror_id` is no longer mirrored and should say so.
+- **Landscape fills the screen** (added 2026-12-27). A mirrored picture that is wider than tall and wider
+  than the TV's screen is scaled to the screen's height, and as much is cut off its left as off its right;
+  its shape is kept. Black bars beside a film go first: when they have been there for 2 seconds and are
+  not the same on both sides (players keep clear of the camera), what is between them is centred instead. A 20:9 phone on a 16:9 TV loses about a tenth on each side. Nothing is ever cut at the
+  top or bottom: portrait, and landscape narrower than the screen (a tablet), are shown whole, with bars.
+  The TV's owner can turn it off (`mirror.fill_landscape`), also during a mirror. The `mirror` block's
+  `width` and `height` are still the whole picture. Phones send the same as before, are not told and have
+  nothing to do. AirPlay is not affected.
 - **Mirroring with sound, and its numbers** (added 2026-12-23). `/info`'s `capabilities.mirror`
   `{audio, video_codecs[], stats}` says what this TV can do; `null`, or no `capabilities`, means an
   older receiver or a TV that cannot mirror. **Only then** may a phone send `audio` and `profile` in
@@ -324,7 +348,11 @@ fixture in `fixtures/responses/` (`{"_comment","_schema","value"}`; `value` vali
   `window` in the `mirror` block counts the picture windows that have shown a picture: 0 before the
   first, 1 with it, and one more each time the TV had to replace the window. A new window takes the
   keyboard when it appears, so the TV app takes it back whenever the number grows.
-  An AirPlay session (`kind: "airplay"`) has none of `audio`, `stalled` and `window`, its size is null and
+  In the owner's snapshot only (2026-12-29): `focused`, whether that window has the keyboard (absent when
+  nobody can say); `chosen`, how often it got it back, which it only does when the person chooses the
+  window in the task list; and `resuming`, true from the return from the background (section 16) until the
+  phone's picture comes.
+  An AirPlay session (`kind: "airplay"`) has none of `audio`, `stalled`, `window` and those three, its size is null and
   its `mirror.stats` answers `unavailable`: UxPlay draws the picture and says nothing about it.
   Fixtures `responses/mirror-started.json`, `mirror-stats.json`, `mirror-stats-connecting.json`,
   `requests/mirror-start.json`, `requests/mirror-start-sound.json`, `mirror-start-sound-ahead.json`.
@@ -518,7 +546,7 @@ with the UI socket command `airplay.close_pin {pin_id}`. No other viewer gets it
 - A picture raises the `mirror` surface over what is on the TV. UxPlay draws it over the whole
   screen; the surface only says whose it is and offers Stop.
 - What played before goes to the front of the queue. When the phone leaves it waits there, or goes on
-  when `cast.after` is `resume` (section 15), as for any Play now with sound. A Play now cast ends the AirPlay session, which never goes back to the queue: only the
+  when `cast.after` is `resume` (section 15). A Play now cast ends the AirPlay session, which never goes back to the queue: only the
   phone can start it again. Other casts queue or ask as usual. The TV shows one mirror at a time:
   while another phone mirrors, an AirPlay picture is refused, and the reverse is a `conflict`.
 - `mirror.stop`, `DELETE /api/v1/mirror/{id}` and `control` `stop` end it. The iPhone is not paired,
@@ -533,22 +561,31 @@ with the UI socket command `airplay.close_pin {pin_id}`. No other viewer gets it
 
 An app may have the sound output to itself: Stremio TV does while it passes Dolby sound on to a
 soundbar. Nothing else is heard then, so before a cast makes sound the receiver has the bridge pause
-what plays and close its output, waits for that, and only then starts the cast.
+what plays and close its output, waits for that, and only then starts the cast. AirPlay is the exception
+(below).
 
 **Which casts.** Those whose sound comes from the receiver: a mirrored phone with sound, media in the
 receiver's own player (`direct`), and AirPlay, music included. It does not for a mirrored phone without
 sound, which leaves the film's sound alone, or for casts into another app (VacuumTube, Couchside, Stremio
 TV, the browser): these take the screen, and the app from before gives up its sound with it.
 
-**How long.** From before the cast's sound until its own output is closed: the phone left, the item
-ended with no other cast after it, the cast failed, the AirPlay program died, or the receiver shut down.
+**AirPlay cannot wait.** UxPlay plays by itself: it opens the sound output when the phone's sound
+arrives, and only its log tells. The receiver asks the bridge for the output when a session shows up there,
+at the same time as UxPlay opens its own, and cannot hold UxPlay back. So the first moments may be silent
+while an app that had the output to itself lets go. The other casts that take the output, media in the
+receiver's own player and a mirrored phone with sound, wait for the bridge's answer first.
+
+**How long.** From before the cast's sound (AirPlay: from when its session shows up) until its own output
+is closed: the phone left, the item ended with no other cast after it, the cast failed, the AirPlay
+program died, or the receiver shut down.
 What plays now and a mirrored phone can sound at the same time and hold the output each for itself; what
 was paused goes on, if at all, after the last of them.
 
 **Afterwards.** Setting `cast.after`: `keep_paused` (default) leaves what was paused paused; `resume`
 lets it go on. The value when the cast ends counts; when the receiver dies in the middle of one, the
-value when it began. It is the same for a film and for an earlier cast, which waits at the front of the queue with
-`paused_reason` `stopped`. Skipping goes on with it at once.
+value when it began. It is the same for a film that nobody cast and for a cast that AirPlay interrupted, which waits
+at the front of the queue with `paused_reason` `stopped`. Skipping goes on with it at once. A cast that another
+one replaced (section 5) does not come back.
 
 **Bridge calls.** `Interruptions.Begin("cast", reason, {"release_audio":true,"resume":bool})` once the
 receiver owns `org.bigscreen.Cast`, and `End(id, {"resume":bool})`. A bridge that answers `InvalidArgs`
@@ -580,3 +617,76 @@ film plays on untouched.
   trusted. With `anyone` it is a guest: when something plays the receiver disconnects it, and the TV asks
   with a `note` to connect again. Allowed, it gets in within two minutes; declined or unanswered, it is
   turned away for two minutes without another question.
+
+## 16. In the background (2026-12-28)
+
+Additive; logged in `CHANGES.md`. When the TV shows something else, what Couchloom Cast shows in windows of
+its own waits: it is blank and silent and costs next to nothing, and it comes back by itself once
+Couchloom Cast is in front again. The receiver listens all the time. A new cast or mirror opens in front.
+
+**A mirror.** `/info`'s `capabilities.mirror.background: true` says that this TV can do it. **Only then** may
+a phone send `background: true` in `POST /api/v1/mirror`, and with it the phone promises to show its person
+what the TV says. Its `mirror` block then has `background`:
+
+- `false`: shown, as always.
+- `true`: connected (`state` stays `live`), but neither shown nor heard; `audio` is `off`. The phone says so,
+  for example "In the background on the TV". It should stop sending pictures and sound meanwhile (keep the
+  connection and its senders, with their tracks off): the TV drops them undecoded. It may stop capturing the
+  screen and recording the sound altogether, as long as it can begin again without asking its person.
+  Nothing needs to be agreed again. An RTCP BYE of a sender does not end anything.
+- back to `false`: the TV asks for a whole picture (a PLI). The phone sends its present screen at once, also
+  when nothing on it moves, and its sound. A phone whose events socket is down at that moment learns it from
+  the snapshot when it has connected again, and only then resumes: the TV waits for it as long as the
+  connection of the mirror itself lives, and shows black until its picture comes.
+
+The phone never asks its person for the screen again for this. `DELETE /api/v1/mirror/{id}` and the rules for
+its events socket are the same in both. While one mirror waits, another phone's `POST /api/v1/mirror` is not
+`409`: it takes its place, and the first ends. A cast with a picture that opens over a mirror sends the
+mirror to the background too, or ends it when it cannot wait.
+
+**Who may.** A mirror, shown or waiting, counts as something that is on, like a cast. A device that may Play
+now takes the TV from it at once. Everyone else is asked about on the TV first, for a cast, for a mirror that
+would take the place of a waiting one (with sound or without, so `POST /api/v1/mirror` stays open as in
+section 15; the request's title is "Screen mirroring with sound" or "Screen mirroring", as asked for) and for AirPlay with `anyone`; `will_pause` is then "a phone’s screen". What they put in the
+queue waits with `tv_in_use`. It is no exception that the mirror is the asking phone's own.
+
+A mirror whose phone did not send `background` has no such key, and ends when the person goes to the home
+screen, as before: a phone that cannot say it must not believe that it is shown. The same holds for a mirror
+that is not `live` yet and for AirPlay, where another program draws and plays.
+
+**Films and photos** in the TV's own players (`direct`, `immich_viewer`) are paused, also under a phone's
+mirrored screen (they go on when it ends; not what the person had left before the mirror, or left with it by going
+to the home screen, which stays where it is; the owner sees `under_mirror: true` on what goes on): `now_playing.status` is
+`paused`, with `background: true` (otherwise the key is absent). A client that does not know the key shows a
+paused cast, which is true. `play` brings a film to the front and plays it on; `pause` keeps it paused, also
+when it is in front again. Under a mirrored screen `play` is `conflict`, with a `message` that says so and
+whether it goes on by itself: the mirror is over it. What a person had paused stays paused.
+Casts in other apps (Stremio TV, VacuumTube,
+Couchside) are those apps' affair.
+
+**Known limit:** that a film was left is only known about a second after Home. When a mirror is asked for up to
+about 1 s after Home, or just before it, the film counts as resting for the mirror (`under_mirror: true`) and comes
+to the front when that ends. Counted to the phone's first picture that is up to about 1.3 to 1.7 s after Home.
+Photos are not affected.
+
+**How the TV knows.** The TV app sends `mirror.show {mirror_id, shown: false}` when the home screen came up
+over a mirror (`conflict`: this one cannot wait; the app ends it instead), and `shown: true` when Couchloom Cast is in
+front again. `mirror.raise` has the player's window opened anew, in front, when the person chose the mirror
+while it was shown, as its window may have been minimized meanwhile without a word; with `covered`, only if
+that window lost the keyboard longer ago than so many seconds, that is, before the TV app was there to notice
+Home, or never had it (`conflict`: it cannot be done). Photos are shown by the TV app itself: when none is
+running the receiver starts one with `--surface photos`, and its window opens. While they are on it, that
+window in front does not bring back a mirror that gave way to them. When a mirror over them ends and that
+window is not on the screen, they stay `paused` with `background: true` until the TV app, which opens it then,
+says that it is in front: `playing` is never said of photos that nobody can see. While one of the TV's own
+questions is open, Home pauses photos at once but a film only after the answer: the question has the keyboard,
+and then nobody can say whether the film's window is still under it.
+`tv.window {front, shown, asking}` says whether the app's window has the keyboard, whether it is on the
+screen at all, and (2027-01-01) whether one of its questions is: until that is off the screen, answered or
+not, it does not count as another app, or none, in front. A film's window that loses the keyboard is only taken to be out of sight when Bigscreen Bridge
+says that another app or none is in front, and no panel (Glance, Ambient, Assist) is open; photos also when no
+window of the TV app is on the screen. The bridge does not say how large the other app's window is: under a
+small one a film pauses too, though some of it can be seen (apps for Bigscreen are full screen). When nobody
+can tell, nothing changes.
+
+Fixtures `requests/mirror-start-background.json`, `responses/snapshot-device-background.json`.

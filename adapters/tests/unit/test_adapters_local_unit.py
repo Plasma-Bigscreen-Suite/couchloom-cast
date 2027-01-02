@@ -251,6 +251,15 @@ async def test_direct_controls_follow_the_players_state(tmp_path):
     assert adapter.player.process.stopped
 
 
+async def test_direct_stops_what_it_is_still_opening(tmp_path):
+    adapter, _root, _proxies = direct(tmp_path)
+    await adapter.open(OpenRequest("c1", Media("stream", {"url": "https://media.home.example/a"})))
+    state = adapter.player.current
+    assert state.status == "opening" and "stop" not in state.capabilities
+    assert (await adapter.control("stop", None, state.item_key)).ok
+    assert adapter.player.controls == [("stop", None)]
+
+
 async def test_browser_finds_an_opener_and_reports_failures():
     fetcher = StubFetcher()
     launched = []
@@ -306,3 +315,21 @@ def test_only_the_receivers_own_player_needs_the_sound_freed_for_it():
     """The browser takes the screen from the app before it, which gives up its sound with it."""
     assert DirectAdapter.makes_sound is True
     assert not isinstance(BrowserAdapter(StubFetcher()), OwnSound)
+
+
+async def test_direct_passes_on_the_window_and_the_background(tmp_path):
+    adapter, _root, _proxies = direct(tmp_path)
+    asked, seen = [], []
+
+    async def background(on):
+        asked.append(on)
+        if adapter.player.error:
+            raise adapter.player.error
+
+    adapter.player.background, adapter.player.focus_listeners = background, []
+    adapter.on_focus(seen.append)
+    adapter.player.focus_listeners[0](False)
+    await adapter.background(True)
+    adapter.player.error = MpvError("mpv is not running")
+    await adapter.background(False)  # its state tells it
+    assert asked == [True, False] and seen == [False]

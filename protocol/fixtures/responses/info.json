@@ -32,7 +32,8 @@
      "H264"
     ],
     "stats": true,
-    "sound_ahead": true
+    "sound_ahead": true,
+    "background": true
    },
    "command_progress": true,
    "player_availability": true

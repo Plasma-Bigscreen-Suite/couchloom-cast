@@ -84,7 +84,7 @@ async def test_previews_are_per_sender_and_expire(rx):
 
 
 async def test_new_device_asks_and_tv_decides(rx):
-    alex, _, _ = await watching_alpine(rx)
+    alex, _, first = await watching_alpine(rx)
     maya, _ = await pair(rx, "Maya’s iPhone")
     asked = await cast(rx, maya, COAST, action="play_now")
     assert asked["status"] == "awaiting_approval" and asked["request_id"]
@@ -98,8 +98,8 @@ async def test_new_device_asks_and_tv_decides(rx):
     assert result["status"] == "opening"
     await settle(rx)
     assert rx.now["media"]["title"] == "Coast by Rail"
-    assert rx.queue[0]["media"]["title"] == "Alpine Light"  # interrupted, back at the front
-    assert rx.queue[0]["start_time"] >= 734.0
+    assert rx.queue == []  # Alpine Light was replaced, and nobody had put it in the queue
+    assert rx.command_status(alex, first["command_id"])["detail"]["code"] == "replaced"
     with pytest.raises(ApiError) as error:
         rx.decide_request(rx.owner(), asked["request_id"], "decline")
     assert error.value.code == "conflict"

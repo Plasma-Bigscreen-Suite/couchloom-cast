@@ -154,7 +154,7 @@ WALKS = [
     ("household-owner", "T14", ["right", "down", "down", "down"]),
     ("household-owner", "T15", ["down", "down", "right", "down", "down", "down"]),
     # every row of TV preferences, down to Automatic updates and Update now at the bottom
-    ("household-owner", "T16", ["down", "down", "down", "right", *["down"] * 8, "up", "left"]),
+    ("household-owner", "T16", ["down", "down", "down", "right", *["down"] * 9, "up", "left"]),
     # every row of Browser access, down to Turn off
     ("browser-ready", "T23", [*["down"] * 5, "up", "left", "up", "down", "right"]),
     # the configuration scrolls before the focus leaves it
@@ -254,6 +254,50 @@ def test_incoming_cast_ok_takes_the_default_and_back_declines(run):
     assert app.sent("request.decide")[-1]["request_id"] == request["request_id"]
 
 
+def test_a_declined_cast_gives_the_keys_back_to_the_app(run):
+    app = decision(run, "guest-request")
+    assert app.surface.property("appWasActive")
+    app.press("back")
+    assert not app.surface.isVisible() and pump(2, app.window.isActive)
+
+
+@pytest.mark.parametrize("by", ["remote", "phone"])
+def test_an_allowed_cast_keeps_the_keys(run, by):
+    """What opens now is in front; the app asking for them would come back over it."""
+    app = decision(run, "guest-request")
+    assert app.surface.property("appWasActive")
+    if by == "remote":
+        app.find("playNowButton", app.surface).forceActiveFocus()
+        app.press("ok")
+    else:
+        ident = app.model.snapshot["surface"]["id"]
+        answer = {"request_id": ident, "state": "opening"}
+        app.model._set_snapshot(
+            {**app.model.snapshot, "requests": [], "surface": None, "request_answer": answer}
+        )
+    assert not app.surface.isVisible()
+    assert not pump(1, app.window.isActive)
+
+
+def test_home_stays_when_a_cast_is_declined_over_it(run):
+    """Home minimizes the app's window and leaves the question, which is an overlay."""
+    app = decision(run, "guest-request")
+    watch = app.engine.rootContext().contextProperty("windowWatch")
+    watch.exposedChanged.emit(app.window, False)
+    app.press("back")
+    assert not app.surface.isVisible()
+    assert not pump(1, app.window.isActive)
+
+
+def test_the_app_opened_again_under_a_question_gets_the_keys_back(run):
+    app = decision(run, "guest-request")
+    watch = app.engine.rootContext().contextProperty("windowWatch")
+    for shown in (False, True):
+        watch.exposedChanged.emit(app.window, shown)
+    app.press("back")
+    assert not app.surface.isVisible() and pump(2, app.window.isActive)
+
+
 def test_incoming_cast_play_now(run):
     app = decision(run, "guest-request")
     app.find("playNowButton", app.surface).forceActiveFocus()
@@ -263,6 +307,15 @@ def test_incoming_cast_play_now(run):
     assert not app.surface.isVisible()  # hidden at once, until the receiver moves on
 
 
+def test_incoming_cast_says_what_play_now_does_to_what_is_on(run):
+    """An earlier cast ends; a film that nobody cast only pauses."""
+    app = decision(run, "guest-request")
+    effect = app.find("incomingEffect", app.surface)
+    assert effect.property("text") == "This will replace Alpine Light."
+    app.model._set_snapshot({**app.model.snapshot, "now_playing": None})
+    assert pump(2, lambda: effect.property("text") == "This will pause Alpine Light.")
+
+
 def test_a_phone_that_cannot_wait_is_allowed_or_not(run):
     """AirPlay and a mirrored screen have no place in the queue; nothing happens unless allowed."""
     app = decision(run, "airplay-request")
@@ -270,6 +323,7 @@ def test_a_phone_that_cannot_wait_is_allowed_or_not(run):
     assert app.focus_name() == "declineButton"
     assert not app.find("queueButton", app.surface).isVisible()
     assert app.find("incomingTitle", app.surface).property("text") == "Allow AirPlay?"
+    assert app.find("incomingEffect", app.surface).property("text") == "This will pause Stremio TV."
     note = app.find("incomingNote", app.surface)
     assert note.isVisible() and note.property("text") == request["note"]
     allow = app.find("playNowButton", app.surface)
@@ -300,6 +354,24 @@ def test_after_a_cast_ends_is_a_setting(run):
     pump(0.2)
     sent = app.sent("settings.set")[-1]
     assert (sent["key"], sent["value"]) == ("cast.after", "resume")
+
+
+def test_filling_the_screen_in_landscape_is_a_setting(run):
+    app = run("household-owner", "T16")
+    row = app.find("fillLandscape")
+    assert row.property("text") == "Fill the screen in landscape" and row.property("checked") is True
+    # as high as the other row of two lines: neither is cut or wrapped
+    assert row.property("implicitHeight") == app.find("autoUpdate").property("implicitHeight")
+    row.forceActiveFocus()
+    pump(0.3)
+    app.press("ok", settle=0.4)
+    sent = app.sent("settings.set")[-1]
+    assert (sent["key"], sent["value"]) == ("mirror.fill_landscape", False)
+
+
+def test_filling_the_screen_shows_what_was_chosen(run):
+    row = run("update-off", "T16").find("fillLandscape")
+    assert row.property("checked") is False
 
 
 @pytest.mark.parametrize(
@@ -693,7 +765,7 @@ def test_the_last_result_is_worded_for_every_outcome(run):
 def test_the_preferences_picture_with_the_update_rows(tmp_path):
     """T16 scrolled down to the update rows, rendered as the 1080p screenshots are."""
     out = tmp_path / "T16-updates.png"
-    keys = ",".join(["down", "down", "down", "right", *["down"] * 8])
+    keys = ",".join(["down", "down", "down", "right", *["down"] * 9])
     screens = tmp_path / "screens.json"
     screen = {"name": "tv", "x": 0, "y": 0, "width": 1920, "height": 1080, "logicalDpi": 96, "dpr": 1}
     screens.write_text(json.dumps({"screens": [screen]}))

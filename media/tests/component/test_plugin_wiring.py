@@ -67,6 +67,9 @@ def test_mirroring_needs_mpv_and_uses_the_sound_library_that_is_there(tmp_path, 
     window = mirror.window()
     assert isinstance(window, MpvWindow) and window.binary == "/usr/bin/mpv"
     assert window.env["HOME"] == str(registry.cache_dir / "player-home")
+    assert window.fill() is True  # the setting's default, until the receiver says otherwise
+    mirror.fill_landscape(False)
+    assert window.fill() is False  # the window that is open follows
     assert isinstance(mirror.output(), PulseOutput) and opened == [1]
     assert mirror.network == {"ports": None}
 

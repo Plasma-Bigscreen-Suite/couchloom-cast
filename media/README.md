@@ -63,15 +63,41 @@ option on the television: `webrtcbin`, `nicesrc`, `dtlsdec` and `srtpdec` are no
    mpv pauses until one second *of stream* is queued: 30 pictures, which at 5.9 a second is 5 seconds.
    The window now takes `pgmyuv` pictures and shows each when it comes (`MPV_ARGS`).
 
-**The window** is one mpv per session, opened at the first picture: black, full screen, the whole
+**The window** is one mpv per session, opened at the first picture: black, full screen, the
 picture centred with its shape kept, no text, no keys, no cursor, and the TV does not dim or lock while
 it is there. Each picture carries its own size, so turning the phone changes the picture inside the same
 window. At most one decoded picture waits for the window; a newer one replaces it. With sound, pictures first
 wait until theirs is about to be heard, 0.15 s at most (`PictureQueue`, `LipSync`); without, none does.
+A landscape picture wider than the screen fills it (setting `mirror.fill_landscape`): `sides` leaves the same
+number of columns out on its left and right before it is written, 134 of 1280 for a 1280x570 phone. The
+shape of the screen is mpv's `display-width` and `display-height`, so the desktop's scale does not matter;
+16:9 until mpv has said it. Every other picture is shown whole.
+`Placement` moves the cut when a film is not in the middle of the phone's screen, as in players that keep
+clear of the camera (178 black columns on one side and 87 on the other of 1280): the cut takes the black
+first. Five times a second it looks at 24 rows, three tenths of the width from each side. A bar is black
+(luma up to 28) and ends sharply at something light (40), in the same column (8 of 1280) in half of the
+rows. The cut moves once, after 2 seconds of the same answer, and back after 2 seconds without bars.
+More black beside known bars, which may be a dark scene, and content where the bars were, which may be a
+player's buttons, have to stay for 10. When it is too dark to tell nothing moves. Another size starts in
+the middle.
 A window that dies or takes nothing for 8 seconds is replaced once a minute at most; then the session
 ends and the phone is told. A phone that vanishes is `stalled` after 3 seconds without a single packet
 and its session ends after 10. Its Wayland app id is
 `io.github.plasmabigscreensuite.CouchloomCast.mirror`, its title "Couchloom Cast screen mirroring".
+
+**In the background** (`background`). The window and the sound output are closed, and the encoded pictures and
+packets of sound are dropped before the decoder. What comes before that stays: connection checks, counting,
+feedback about bitrate and losses, so the phone's estimate of the link is as good as before when it returns.
+Then a new window and output are opened and a whole picture is asked for; the cut and the wait for lip sync
+start anew, without the phone's old sender reports: the stamps of a sound that was not recorded stood still.
+A phone may say goodbye to its senders (RTCP BYE) while it waits; the tracks are kept.
+
+**A minimized window** cannot be raised by its program. `raise_window` closes it and opens another, which the
+compositor puts in front, and shows the last picture in it at once. mpv is not told that it was minimized, so
+the keyboard has to tell: KWin gives it to every window that opens. One that lost it before the TV app's own
+windows came (`lost`), or has not had it half a second after it opened (`had`, `opened`), went with the others
+at Home and is replaced; one that was only covered is left alone. The new window is looked at in the same way,
+once.
 
 **Network.** UDP both ways on one port per home address of the TV, no STUN or TURN. The port is any the
 system picks (`/proc/sys/net/ipv4/ip_local_port_range`), or one of a range for a firewall between
