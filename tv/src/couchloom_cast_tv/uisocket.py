@@ -131,4 +131,6 @@ class SocketBackend(Backend):
         if self._socket.state() != QLocalSocket.LocalSocketState.ConnectedState:
             return False
         data = (json.dumps(payload, separators=(",", ":")) + "\n").encode()
-        return self._socket.write(data) == len(data)
+        written = self._socket.write(data) == len(data)
+        self._socket.flush()  # now: what comes next may keep this thread busy for a while
+        return written

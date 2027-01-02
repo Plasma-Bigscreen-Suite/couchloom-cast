@@ -57,6 +57,16 @@ FocusScope {
     property string answered: ""            // the key just decided (hidden until the receiver moves on)
     property string answerId: ""            // its command id, to bring it back if refused
     readonly property bool shown: kind !== "" && !receiverLost
+    property string asked: ""               // the decision that is or was on the screen last
+    property bool opensSomething: false     // what was answered here to it
+
+    // Whether the answer to the last decision, given here or by a phone, opens something on the TV: that gets
+    // the keyboard, and not this app.
+    function givesWay(): bool {
+        const answer = snap.request_answer
+        return opensSomething || (!!answer && answer.state === "opening"
+                                  && asked === "incoming_cast:" + answer.request_id)
+    }
 
     function find(s: var): var {
         if (!s || !s.kind)
@@ -79,6 +89,8 @@ FocusScope {
         const id = cast.send(command, args)
         if (id === "")
             return
+        opensSomething = command === "match.choose" || args.decision === "play_now"
+                         || (command === "recovery.choose" && args.choice !== "close")
         answered = decisionKey
         answerId = id
     }
@@ -186,7 +198,14 @@ FocusScope {
     }
 
     // A new decision replacing one on screen starts again at its default button.
-    onKeyChanged: if (view.item && view.item.resetFocus) view.item.resetFocus()
+    onKeyChanged: {
+        if (key !== "") {
+            opensSomething = false
+            asked = deciding ? key : ""
+        }
+        if (view.item && view.item.resetFocus)
+            view.item.resetFocus()
+    }
 
     Connections {
         target: cast

@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
+from dataclasses import replace
+from datetime import timedelta
 
 import pytest
 from couchloom_protocol.ports import Candidate, ControlResult, Media, PlayerInfo, Problem, Resolution
@@ -58,6 +60,57 @@ async def test_waking_the_tv_may_fail_without_stopping_the_cast(rx, caplog):
         await settle(rx)
     assert rx.now["media"]["title"] == "Coast by Rail"
     assert "Waking the TV failed: TimeoutError" in caplog.text
+
+
+async def test_a_position_that_only_moves_on_is_told_to_nobody(rx):
+    """mpv says where it is for every picture of a film. Clients work that out (CONTRACT section 6)."""
+    alex = await trusted(rx)
+    await cast(rx, alex, CLIP)
+    await settle(rx)
+    player = fakes_of(rx).players["direct"]
+    sub, _ = rx.subscribe(alex, "ws")
+    begun = player.emit(position=10.0, duration=3600.0)
+    await settle(rx)
+
+    def told() -> list:
+        found = [sub.queue.get_nowait() for _ in range(sub.queue.qsize())]
+        return [m["data"] for m in found if m.get("event") == "now_playing"]
+
+    def says(after: float, **changes):
+        player.current = replace(
+            begun, position=10.0 + after, position_at=begun.position_at + timedelta(seconds=after)
+        )
+        player.current = replace(player.current, **changes)
+        player._notify()
+
+    assert len(told()) == 1
+    for picture in range(1, 300):
+        says(picture / 30)
+    await settle(rx)
+    assert told() == [] and rx.now["position"] == 10.0  # as it was told, with its own time
+    for picture in range(1, 30):  # a live stream grows with every picture
+        says(10 + picture / 30, duration=begun.duration + picture / 30)
+    await settle(rx)
+    assert told() == []
+    says(11, duration=begun.duration + 1.5)
+    await settle(rx)
+    assert [now["duration"] for now in told()] == [begun.duration + 1.5]
+    begun = replace(begun, duration=begun.duration + 1.5)
+    says(10, volume=replace(begun.volume, muted=True))
+    await settle(rx)
+    assert [now["volume"]["muted"] for now in told()] == [True]
+    says(11, volume=replace(begun.volume, muted=True), position=300.0)  # somebody moved it
+    await settle(rx)
+    assert [now["position"] for now in told()] == [300.0]
+    says(12, volume=replace(begun.volume, muted=True), position=301.0, status="paused")
+    await settle(rx)
+    assert [(now["status"], now["position"]) for now in told()] == [("paused", 301.0)]
+    says(60, volume=replace(begun.volume, muted=True), position=301.0, status="paused")
+    await settle(rx)
+    assert told() == []
+    says(61, volume=replace(begun.volume, muted=True), position=None, status="paused")
+    await settle(rx)
+    assert [now["position"] for now in told()] == [None]
 
 
 async def test_an_item_is_never_opened_twice(rx):

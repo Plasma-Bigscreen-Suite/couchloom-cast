@@ -261,6 +261,24 @@ def test_a_declined_cast_gives_the_keys_back_to_the_app(run):
     assert not app.surface.isVisible() and pump(2, app.window.isActive)
 
 
+@pytest.mark.parametrize("by", ["remote", "phone"])
+def test_an_allowed_cast_keeps_the_keys(run, by):
+    """What opens now is in front; the app asking for them would come back over it."""
+    app = decision(run, "guest-request")
+    assert app.surface.property("appWasActive")
+    if by == "remote":
+        app.find("playNowButton", app.surface).forceActiveFocus()
+        app.press("ok")
+    else:
+        ident = app.model.snapshot["surface"]["id"]
+        answer = {"request_id": ident, "state": "opening"}
+        app.model._set_snapshot(
+            {**app.model.snapshot, "requests": [], "surface": None, "request_answer": answer}
+        )
+    assert not app.surface.isVisible()
+    assert not pump(1, app.window.isActive)
+
+
 def test_home_stays_when_a_cast_is_declined_over_it(run):
     """Home minimizes the app's window and leaves the question, which is an overlay."""
     app = decision(run, "guest-request")

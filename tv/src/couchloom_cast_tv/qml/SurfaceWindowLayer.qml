@@ -55,7 +55,7 @@ Window {
             appWasActive = !!appWindow && appWindow.active
             requestActivate()
             content.forceActiveFocus()
-        } else if (appWasActive && !appLeft && appWindow) {
+        } else if (appWasActive && !appLeft && appWindow && !content.givesWay()) {
             appWindow.requestActivate()
         }
     }

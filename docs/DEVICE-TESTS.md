@@ -181,6 +181,8 @@ that sends `background` (CONTRACT section 16); with an older one, Home ends the 
 | C19 | | Settings, Connections, Music Assistant, **Use Couchside's sign-in** on the TV, with both Flatpaks; then with Couchside signed out; then with Couchside installed after the receiver started | connected, and C03 works; the TV says Couchside is not signed in; found after one restart of the receiver | manual, needs hardware |
 | C20 | | Cast an album; during the first photo press Stop on the phone | the photos end at once; Pause, Next and Previous were offered too | manual, needs hardware |
 | C21 | | With photos on the TV a guest asks; press Home over the question, then decline; the same without Home | the home screen stays; without Home the photos have the remote's keys again | manual, needs hardware |
+| C22 | | Cast a film with Couchloom Cast closed; a guest asks to play another; allow it from a phone, and again with the remote | the question is gone within about a second, and the new film plays on; it never pauses, and Couchloom Cast does not come over it | manual, needs hardware |
+| C23 | | With photos on the TV a guest asks; press OK on Add to queue; again, with another album cast from a trusted phone while the question is open | the photos go on, never paused; the question stays in front of the new album and OK still answers it | manual, needs hardware |
 
 ## GrapheneOS
 

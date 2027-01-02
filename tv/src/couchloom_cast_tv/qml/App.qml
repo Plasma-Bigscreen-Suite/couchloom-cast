@@ -154,7 +154,8 @@ BigscreenUI.ApplicationWindow {
 
     // A window can't raise itself, but one that opens anew is in front.
     function openInFront(): void {
-        if (inFront)
+        // Right under a question that is open it can be seen already, and the question keeps the keyboard.
+        if (inFront || (questionUp && surfaceWindow.appWasActive && onScreen))
             return
         root.hide()
         root.bringUp()
@@ -257,9 +258,11 @@ BigscreenUI.ApplicationWindow {
     readonly property bool wantsMirror: inFront && !photosHere
     property bool onScreen: false
     readonly property bool surfaceUp: !!surfaceWindow && surfaceWindow.visible
+    readonly property bool questionUp: surfaceUp && surfaceWindow.content.deciding
+    onQuestionUpChanged: if (questionUp) cast.questionShown()
     readonly property bool seen: onScreen || surfaceUp
     readonly property bool awake: seen && !!windowWatch.focusWindow     // Qt may leave the focus with a hidden window
-    readonly property string windowState: [awake, seen, inFront, onScreen].join()
+    readonly property string windowState: [awake, seen, inFront, onScreen, questionUp].join()
     onWindowStateChanged: settled.restart()
     Component.onCompleted: windowWatch.watch(root)
     Connections {
@@ -274,7 +277,7 @@ BigscreenUI.ApplicationWindow {
         id: settled
         interval: 250
         onTriggered: {
-            cast.windowState(root.awake, root.seen, root.inFront, root.onScreen)
+            cast.windowState(root.awake, root.seen, root.inFront, root.onScreen, root.questionUp)
             if (root.wantsMirror && root.surfaceWindow)
                 root.surfaceWindow.content.bringBack()
         }

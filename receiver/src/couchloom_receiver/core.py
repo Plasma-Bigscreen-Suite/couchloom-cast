@@ -129,6 +129,7 @@ MIRROR_GRACE = 15.0
 MUSIC = ("music_track", "music_album", "music_playlist")  # nothing of it covers a mirror
 LAUNCH_WAIT = 15.0  # seconds for the TV app to start and connect
 TV_APP_TRUST = 3.0  # one that leaves sooner did not work
+DRIFT = 1.0  # seconds a position may be off from what clients count by themselves before they are told
 PHOTO_DEFAULTS = {"duration": 8, "transition": "crossfade", "loop": True, "fit": "fit", "live": False}
 
 
@@ -146,6 +147,7 @@ class Subscriber:
         # the keyboard, and whether one is on the screen at all.
         self.front: bool | None = None
         self.shown: bool | None = None
+        self.asking = False  # a question of ours is still on the screen, answered or not
 
     def push(self, message: dict[str, Any]) -> None:
         if self.closed:
@@ -273,6 +275,7 @@ class Receiver:
         self.fixture_history: list[dict[str, Any]] | None = None
         self.on_identity_changed: Callable[[], None] | None = None
         self.launch_tv_app: Callable[[str], Awaitable[None]] | None = None
+        self._told: tuple[str, float | None, float] = ("", None, 0.0)  # item, position, when it was there
         self._play_lock = asyncio.Lock()
         self._advancing = False
         self._opening = 0  # casts being opened now
@@ -2606,12 +2609,38 @@ class Receiver:
             return
         if state.status == "opening" and current.get("unconfirmed"):
             return  # still only shown: already reported as such
+        if self._as_expected(current, state):
+            return
         if self._apply_state(current, state):
             current.pop("unconfirmed", None)
             cmd = self._cmd(current["command_id"])
             self._set_status(cmd, state.status, self._observed(cmd, current, state.status))
             self.emit_queue(changed=False)  # paused_reason may change (ready)
+        self._told = (current["item_id"], state.position, self._when(state))
         self.emit_now_playing()
+
+    def _when(self, state: PlaybackState) -> float:
+        return state.position_at.timestamp() if state.position_at is not None else self.clock.time()
+
+    def _as_expected(self, item: dict[str, Any], state: PlaybackState) -> bool:
+        """Nothing but time went by since clients heard of it, and they count that themselves. A player may
+        say so for every picture of a film, which would keep each of them busy all the time."""
+        item_id, position, at = self._told
+        if item_id != item["item_id"]:
+            return False
+        if position is not None and state.position is not None:
+            expected = position + (self._when(state) - at) * float(item["rate"])
+            if abs(state.position - expected) > DRIFT:
+                return False
+        elif position is not state.position:
+            return False
+        now = {**item}
+        self._apply_state(now, state)
+        now.update(position=item["position"], position_at=item["position_at"])
+        known = item["duration"]
+        if None not in (known, state.duration) and abs(state.duration - known) <= DRIFT:
+            now["duration"] = known  # a live stream grows all the time
+        return now == item
 
     def _finish_current(
         self, status: str, detail: dict[str, Any] | None, *, paused_reason: str | None = None
