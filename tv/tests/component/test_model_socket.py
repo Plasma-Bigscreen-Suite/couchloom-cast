@@ -121,7 +121,7 @@ def test_history_event_fetches_the_list(model, receiver):
     rows = [{"history_id": "h-1", "at": "2026-12-21T20:00:00Z", "title": "Sample"}]
     receiver.replies["history.list"] = {"enabled": True, "items": rows}
     receiver.event("history", {"changed": True})
-    assert pump(2, lambda: model.snapshot.get("history") == rows)
+    assert pump(2, lambda: model.history == rows)
 
 
 def test_a_revision_gap_takes_a_new_snapshot(model, receiver):

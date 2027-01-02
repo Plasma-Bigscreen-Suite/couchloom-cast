@@ -11,7 +11,7 @@ BigscreenUI.Page {
     objectName: "homePage"
     readonly property string screenId: "T02"
     readonly property var snap: cast.snapshot
-    readonly property var history: snap.history || []
+    readonly property var history: cast.history
     readonly property var receiver: snap.receiver || {}
     readonly property real inset: 148 - leftPadding
 

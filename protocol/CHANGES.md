@@ -3,6 +3,12 @@
 Additive changes to `CONTRACT.md` and `ports.py`, newest first. One line each: date, who, what, why.
 Read this before relying on anything not in the base contract.
 
+### 2027-01-01: `position_at` with milliseconds (`fix/quick-with-a-long-history`)
+
+No new message or field; the protocol stays 1, and no schema or fixture changes. CONTRACT section 6.
+
+- `now_playing.position_at` is sent as `…T01:08:01.955Z`; it was cut to the whole second, so what clients count by themselves could be up to two seconds ahead before an event corrected it. The schema always allowed the fraction, and the phone apps read it. Clients must go on reading both.
+
 ### 2027-01-01: a question leaves alone what plays (`fix/question-leaves-what-plays`)
 
 Additive; the protocol stays 1, and no schema or fixture changes. CONTRACT sections 6, 8 and 16.

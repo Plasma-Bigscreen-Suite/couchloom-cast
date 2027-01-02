@@ -254,6 +254,19 @@ def test_incoming_cast_ok_takes_the_default_and_back_declines(run):
     assert app.sent("request.decide")[-1]["request_id"] == request["request_id"]
 
 
+@pytest.mark.parametrize("fixture", ["guest-request", "pairing-pending", "match", "recovery", "airplay-pin"])
+def test_a_question_opens_without_a_complaint(run, fixture):
+    from PySide6.QtCore import qInstallMessageHandler
+
+    said = []
+    before = qInstallMessageHandler(lambda _kind, _context, text: said.append(text))
+    try:
+        decision(run, fixture)
+    finally:
+        qInstallMessageHandler(before)
+    assert [text for text in said if "TypeError" in text] == []
+
+
 def test_a_declined_cast_gives_the_keys_back_to_the_app(run):
     app = decision(run, "guest-request")
     assert app.surface.property("appWasActive")
@@ -557,7 +570,7 @@ def press_on(app, name: str, settle: float = 0.6) -> None:
 
 def test_recent_cast_ok_plays_it_again(run):
     app = run("household-owner", "T02")
-    first = app.model.snapshot["history"][0]["history_id"]
+    first = app.model.history[0]["history_id"]
     press_on(app, "recentCard0")
     replays = [(m["history_id"], m["action"]) for m in app.sent("history.replay")]
     assert replays == [(first, "play_now")]
@@ -565,7 +578,7 @@ def test_recent_cast_ok_plays_it_again(run):
 
 def test_history_entry_offers_play_again_and_add_to_queue(run):
     app = run("household-owner", "T22")
-    entry = app.model.snapshot["history"][0]["history_id"]
+    entry = app.model.history[0]["history_id"]
     press_on(app, "history_" + entry)
     assert app.focus_name() == "replay"  # the menu opens on Play again
     app.press("ok", settle=0.6)

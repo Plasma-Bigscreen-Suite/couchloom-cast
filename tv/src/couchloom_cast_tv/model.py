@@ -103,6 +103,7 @@ UNDER_A_PANEL_MS = 5000
 
 class CastModel(QObject):
     snapshotChanged = Signal()
+    historyChanged = Signal()
     connectionChanged = Signal()
     playbackChanged = Signal()
     clockChanged = Signal()
@@ -133,6 +134,7 @@ class CastModel(QObject):
         self._fixture = fixture_mode
         self._fixed_now = clock
         self._snapshot: dict[str, Any] = {}
+        self._history: list[dict[str, Any]] = []
         self._connection = "connecting"
         self._pending: dict[str, str] = {}
         self._position_ms = 0.0
@@ -274,7 +276,13 @@ class CastModel(QObject):
 
     @Property("QVariantMap", notify=snapshotChanged)
     def snapshot(self) -> dict:
+        """All but the history. Each binding on this gets a copy of the whole at every event, and the
+        history can have 500 entries."""
         return self._snapshot
+
+    @Property("QVariantList", notify=historyChanged)
+    def history(self) -> list:
+        return self._history
 
     @Property(bool, constant=True)
     def fixtureMode(self) -> bool:
@@ -303,7 +311,8 @@ class CastModel(QObject):
     def _on_message(self, message: dict) -> None:
         kind = message.get("type")
         if kind == "snapshot":
-            self._set_snapshot(message)
+            self._set_history(message.get("history") or [])
+            self._set_snapshot({key: value for key, value in message.items() if key != "history"})
             if self._connection != "online":
                 self._connection = "online"
                 self.connectionChanged.emit()
@@ -338,7 +347,7 @@ class CastModel(QObject):
             if command == "history.list":
                 result = message.get("result")
                 if ok and isinstance(result, dict) and isinstance(result.get("items"), list):
-                    self._set_snapshot({**self._snapshot, "history": result["items"]})
+                    self._set_history(result["items"])
                 return
             if command in ("hello", "tv.window"):  # an older receiver doesn't know the second
                 return
@@ -354,6 +363,10 @@ class CastModel(QObject):
             if not ok:
                 log.info("Command %s failed: %s", command, (error or {}).get("code"))
             self.commandFinished.emit(str(message.get("id")), command, ok, message.get("result"), error)
+
+    def _set_history(self, history: list[dict[str, Any]]) -> None:
+        self._history = history
+        self.historyChanged.emit()
 
     def _set_snapshot(self, snapshot: dict) -> None:
         self._snapshot = snapshot

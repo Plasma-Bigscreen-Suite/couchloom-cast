@@ -37,7 +37,7 @@ from couchloom_protocol.ports import (
     Problem,
 )
 
-from .util import ApiError, digest, iso, new_id
+from .util import ApiError, digest, iso, iso_exact, new_id
 from .views import view_mirror
 
 if TYPE_CHECKING:
@@ -456,7 +456,7 @@ class AirPlay:
         item.update(
             {
                 "position": session.position,
-                "position_at": iso(rx.clock.time()),
+                "position_at": iso_exact(rx.clock.time()),
                 "rate": 0.0 if session.paused else 1.0,
             }
         )

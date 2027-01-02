@@ -9,10 +9,11 @@ from dataclasses import replace
 from datetime import timedelta
 
 import pytest
+from couchloom_protocol import schemas
 from couchloom_protocol.ports import Candidate, ControlResult, Media, PlayerInfo, Problem, Resolution
 
 import couchloom_receiver.core as core_module
-from couchloom_receiver.util import ApiError
+from couchloom_receiver.util import ApiError, parse_iso
 
 from ..conftest import COAST, YT, cast, fakes_of, guest, pair, settle, trust
 from .test_airplay import air, song, tv  # noqa: F401 - the fixture
@@ -111,6 +112,30 @@ async def test_a_position_that_only_moves_on_is_told_to_nobody(rx):
     says(61, volume=replace(begun.volume, muted=True), position=None, status="paused")
     await settle(rx)
     assert [now["position"] for now in told()] == [None]
+
+
+async def test_a_client_is_never_more_than_a_second_off(rx):
+    """What is sent has to say when the position was there as exactly as the receiver compares it."""
+    alex = await trusted(rx)
+    await cast(rx, alex, CLIP)
+    await settle(rx)
+    player = fakes_of(rx).players["direct"]
+    begun = player.emit(position=10.0, duration=3600.0)
+    at = begun.position_at.replace(microsecond=955_000)
+    player.current = replace(begun, position_at=at, volume=replace(begun.volume, muted=True))
+    player._notify()
+    await settle(rx)
+    now = rx.snapshot(alex)["now_playing"]
+    assert now["volume"]["muted"] is True and now["position_at"].endswith(".955Z")
+    schemas.validate("snapshot", rx.snapshot(alex))
+    for late in (0.6, 1.4):  # the film stood still for a moment: more than a second is told
+        seen = at + timedelta(seconds=10)
+        player.current = replace(player.current, position=20.0 - late, position_at=seen)
+        player._notify()
+        await settle(rx)
+        now = rx.snapshot(alex)["now_playing"]
+        counted = now["position"] + seen.timestamp() - parse_iso(now["position_at"])
+        assert abs(counted - (20.0 - late)) <= 1.0
 
 
 async def test_an_item_is_never_opened_twice(rx):

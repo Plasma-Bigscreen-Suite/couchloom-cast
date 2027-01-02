@@ -104,7 +104,9 @@ def test_the_snapshot_makes_it_online_and_it_says_hello_once(model, backend):
     model.connectionChanged.connect(lambda: changes.append(model.connection))
     snap = owner_snapshot()
     backend.message.emit(snap)
-    assert model.ready and model.snapshot == snap and model.connection == "online"
+    assert (
+        model.ready and {**model.snapshot, "history": model.history} == snap and model.connection == "online"
+    )
     assert changes == ["online"]
     assert backend.commands("hello") == [{"id": backend.sent[0]["id"], "command": "hello", "client": "tv"}]
     backend.message.emit(owner_snapshot())  # a fresh snapshot on the same connection
@@ -173,18 +175,35 @@ def test_a_history_event_asks_for_the_list(online, backend):
     assert backend.commands("history.list")[-1] == {"id": backend.sent[-1]["id"], "command": "history.list"}
     finished = finished_of(online)
     backend.reply("history.list", result={"enabled": True, "items": rows})
-    assert online.snapshot["history"] == rows
+    assert online.history == rows
     assert finished == []  # the list is the model's own business
+
+
+def test_the_history_is_read_only_by_who_shows_it(online, backend):
+    """Every binding on the snapshot gets a copy of the whole at each event: 500 entries took a TV box a
+    second, and a remote's key waited for ten."""
+    assert online.history == owner_snapshot()["history"] and online.history
+    assert "history" not in online.snapshot
+    told = []
+    online.historyChanged.connect(lambda: told.append("history"))
+    online.snapshotChanged.connect(lambda: told.append("snapshot"))
+    backend.message.emit(event(online, "queue", {"items": []}))
+    assert told == ["snapshot"]
+    backend.message.emit(event(online, "history", {"changed": True}))
+    told.clear()
+    backend.reply("history.list", result={"enabled": True, "items": [{"history_id": "h-1"}] * 500})
+    assert told == ["history"] and len(online.history) == 500
+    assert "history" not in online.snapshot
 
 
 @pytest.mark.parametrize(
     "ok, result", [(False, None), (True, None), (True, {"enabled": False}), (True, {"items": "x"})]
 )
 def test_a_history_list_that_is_not_one_changes_nothing(online, backend, ok, result):
-    before = copy.deepcopy(online.snapshot["history"])
+    before = copy.deepcopy(online.history)
     backend.message.emit(event(online, "history", {"changed": True}))
     backend.reply("history.list", ok=ok, result=result)
-    assert online.snapshot["history"] == before
+    assert online.history == before
 
 
 def test_messages_of_no_known_kind_are_ignored(online, backend):

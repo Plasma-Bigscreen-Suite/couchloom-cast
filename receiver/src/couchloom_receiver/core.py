@@ -77,7 +77,7 @@ from .util import (
     canonical,
     digest,
     iso,
-    iso_dt,
+    iso_exact,
     mac,
     new_id,
     new_uuid,
@@ -1104,7 +1104,7 @@ class Receiver:
         self.identity.renew()
         if self.on_identity_changed:
             self.on_identity_changed()
-        return {"pin": self.identity.pin, "not_after": iso_dt(self.identity.not_after)}
+        return {"pin": self.identity.pin, "not_after": iso(self.identity.not_after.timestamp())}
 
     def identity_rotate(self) -> dict[str, Any]:
         self.identity.rotate()
@@ -1114,7 +1114,7 @@ class Receiver:
             if device.get("transport", "native") == "native":
                 self.revoke(device["device_id"], "identity_changed")
         self._emit("receiver", self._view_receiver)
-        return {"pin": self.identity.pin, "not_after": iso_dt(self.identity.not_after)}
+        return {"pin": self.identity.pin, "not_after": iso(self.identity.not_after.timestamp())}
 
     # ================================================================================================
     # guests
@@ -2360,7 +2360,7 @@ class Receiver:
                 "status": status,
                 "item_key": item_key or media_key(item["media"]["type"], item["media"]["ref"]),
                 "position": item.get("start_time"),
-                "position_at": iso(self.clock.time()),
+                "position_at": iso_exact(self.clock.time()),
                 "rate": 0.0,
                 "duration": item["media"].get("duration"),
                 "capabilities": [],
@@ -2552,7 +2552,7 @@ class Receiver:
         changed_status = state.status != item["status"]
         item["status"] = state.status
         item["position"] = state.position
-        item["position_at"] = iso_dt(state.position_at) or iso(self.clock.time())
+        item["position_at"] = iso_exact(self._when(state))
         item["rate"] = state.rate if state.status == "playing" else 0.0
         if state.duration is not None:
             item["duration"] = state.duration
