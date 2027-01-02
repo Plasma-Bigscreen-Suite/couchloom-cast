@@ -193,6 +193,10 @@ def test_a_window_without_the_keyboard_does_not_take_it_at_the_start(run):
     """A question is there from the start: it has the keys, and Home has them when it is gone."""
     app = run("guest-request")
     assert app.surface.isVisible() and app.surface.isActive()
+    app.window.requestActivate()  # this window may have the keyboard for a moment: OK opens nothing
+    assert pump(2, app.window.isActive)
+    assert app.window.activeFocusItem() is app.window.contentItem()
+    app.surface.requestActivate()
     app.press("back", settle=0.6)
     assert app.window.activeFocusItem().objectName() == "pairButton"
 
@@ -250,13 +254,18 @@ class Slides:
         self.swaps = 0
         self.halfway = False
         self.page.flipChanged.connect(self._swapped)
-        self.below.opacityChanged.connect(self._faded)
+        self.dark = False  # a layer that can be seen had no picture
+        for layer in (self.below, self.over):
+            layer.opacityChanged.connect(self._look)
+            layer.sourceChanged.connect(self._look)
 
     def _swapped(self) -> None:
         self.swaps += 1
 
-    def _faded(self) -> None:
+    def _look(self) -> None:
         self.halfway = self.halfway or 0.2 < self.below.opacity() < 0.8
+        seen = [layer for layer in (self.below, self.over) if layer.opacity() > 0.02]
+        self.dark = self.dark or any(layer.property("source").isEmpty() for layer in seen)
 
     def front(self):
         return max(self.below, self.over, key=lambda layer: layer.opacity())
@@ -270,6 +279,12 @@ class Slides:
     def show(self, thumb: str) -> None:
         photos = self.app.model.snapshot["photos"]
         self.event(items=[*photos["items"][:-1], {**photos["items"][-1], "thumb": thumb}], index=8)
+
+    def arrives(self, ref: str) -> None:
+        model = self.app.model
+        model._art._images[ref] = model._art.get(self.front().property("ref"))
+        model._art_revision += 1
+        model.artChanged.emit()
 
 
 @pytest.mark.parametrize("before, after", [(0, 0), (0, 1), (1, 0), (1, 1), (2, 3)])
@@ -301,23 +316,81 @@ def test_the_photo_stays_until_the_next_one_is_there(run):
     shown = slides.front().property("ref")
     slides.show("late.jpg")
     assert not pump(0.5, lambda: slides.swaps > 0) and slides.front().property("ref") == shown
-    store = slides.app.model._art
-    store._images["late.jpg"] = store.get(shown)
-    slides.app.model._art_revision += 1
-    slides.app.model.artChanged.emit()
+    slides.arrives("late.jpg")
     assert pump(2, lambda: slides.swaps == 1 and slides.front().property("ref") == "late.jpg")
 
 
-def test_a_photo_that_never_comes_does_not_keep_the_last_one(run):
+def test_a_slow_photo_is_waited_for_and_nothing_goes_dark(run):
     slides = Slides(run)
-    slides.page.setProperty("patience", 300)
+    slides.show("late.jpg")
+    assert not pump(4, lambda: slides.swaps > 0 or slides.dark)
+
+
+def test_a_missing_photo_is_passed_over(run):
+    """The last one stays until the receiver goes on to one that is there."""
+    slides = Slides(run)
+    shown = slides.front().property("ref")
     slides.show("gone.jpg")
-    assert pump(2, lambda: slides.swaps == 1 and slides.front().property("ref") == "gone.jpg")
+    assert not pump(4, lambda: slides.swaps > 0) and slides.front().property("ref") == shown
+    slides.event(index=0)
+    pump(1.2)
+    first = slides.app.model.snapshot["photos"]["items"][0]["thumb"]
+    assert slides.swaps == 1 and slides.front().property("ref") == first and not slides.dark
+
+
+def test_the_end_of_the_slideshow_takes_the_photo_away(run):
+    slides = Slides(run)
+    slides.event(items=[])
+    assert pump(2, lambda: slides.swaps == 1 and slides.front().property("ref") is None)
+
+
+@pytest.mark.parametrize("into", [0.1, 0.3])
+def test_quick_changes_never_go_dark(run, into):
+    """Other photos are wanted while the last fade goes on, and their pictures come a moment later."""
+    slides = Slides(run)
+    slides.show("one.jpg")
+    slides.arrives("one.jpg")
+    assert pump(3, lambda: slides.swaps == 1)
+    pump(into)
+    assert 0 < slides.below.opacity() < 1
+    for ref in ("two.jpg", "three.jpg"):
+        slides.show(ref)
+        pump(0.1)
+        slides.arrives(ref)
+    assert pump(5, lambda: slides.front().property("ref") == "three.jpg" and slides.front().opacity() == 1)
+    assert not slides.dark
+
+
+def test_the_remote_reaches_every_button_of_the_slideshow(run):
+    app = run("photos", "T10")
+    assert app.focus_name() == "playPausePhotos"
+    for key, name in [
+        ("right", "nextPhoto"),
+        ("right", "slideshowOptionsButton"),
+        ("left", "nextPhoto"),
+        ("left", "playPausePhotos"),
+        ("left", "previousPhoto"),
+        ("right", "playPausePhotos"),
+    ]:
+        app.press(key)
+        assert app.focus_name() == name
+
+
+@pytest.mark.parametrize("last, button", [(8, "nextPhoto"), (0, "previousPhoto")])
+def test_the_end_of_the_album_leaves_the_remote_a_button(run, last, button):
+    slides = Slides(run)
+    app, photos = slides.app, slides.app.model.snapshot["photos"]
+    slides.event(options={**photos["options"], "loop": False})
+    app.find(button).forceActiveFocus()
+    slides.event(index=last)
+    pump(0.2)
+    assert not app.find(button).isEnabled() and app.focus_name() == "playPausePhotos"
+    app.press("right")
+    assert app.focus_name() == ("slideshowOptionsButton" if last else "nextPhoto")
 
 
 def test_back_to_the_photo_on_screen_before_the_next_came(run):
     slides = Slides(run)
-    slides.page.setProperty("patience", 300)
     was = slides.app.model.snapshot["photos"]["index"]
     slides.show("gone.jpg")
     pump(0.1)

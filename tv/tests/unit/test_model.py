@@ -497,6 +497,17 @@ def test_a_picture_that_does_not_arrive_changes_nothing(online, backend, ok, res
     assert not online._art_unsupported
 
 
+def test_pictures_lost_with_the_connection_are_asked_for_again(online, backend):
+    for i in range(16):
+        online.art(f"/api/v1/art/{i}")
+    asked = []
+    online.artChanged.connect(lambda: asked.append(online.art("/api/v1/art/0")))
+    backend.stateChanged.emit("connecting")
+    backend.message.emit(owner_snapshot())
+    assert asked == [""] and len(backend.commands("art.get")) == 17
+    assert list(online._art_requests.values()) == ["/api/v1/art/0"]
+
+
 def test_an_older_receiver_without_art_gets_placeholders(online, backend, caplog):
     caplog.set_level(logging.INFO, "couchloom_cast_tv.model")
     online.art("/api/v1/art/a")
