@@ -59,6 +59,22 @@ BigscreenUI.Page {
     Component.onCompleted: {
         photoA.ref = wanted
         begun = true
+        if (ended)
+            empty.focus = true
+    }
+
+    // Without a photo only Back is there, so it has the keys. With photos again it is as at the start.
+    readonly property bool ended: !item
+    onEndedChanged: {
+        if (!begun)
+            return
+        if (ended) {
+            options.leave(empty)
+            empty.focus = true
+        } else {
+            playButton.focus = true
+            showBar()
+        }
     }
 
     ArtImage {
@@ -89,10 +105,11 @@ BigscreenUI.Page {
     }
 
     BigscreenUI.PlaceholderMessage {
+        id: empty
         objectName: "slideshowEmpty"
         anchors.centerIn: parent
         width: parent.width * 0.5
-        visible: !page.item
+        visible: page.ended
         iconName: "folder-pictures-symbolic"
         text: i18n("The slideshow has ended")
         explanation: i18n("Share photos from Immich on a phone to show them here.")
@@ -135,7 +152,7 @@ BigscreenUI.Page {
     Rectangle {
         id: bar
         objectName: "slideshowBar"
-        visible: !!page.item
+        visible: !page.ended
         // a key that moves nothing, such as Left on the first button, is a use of the bar too
         Keys.onPressed: (event) => { event.accepted = false; page.keepBar() }
         opacity: page.barShown ? 1 : 0
@@ -239,5 +256,8 @@ BigscreenUI.Page {
         }
     }
 
-    SlideshowOptions { id: options }
+    SlideshowOptions {
+        id: options
+        onClosed: if (page.ended) empty.focus = true     // it gave the keys back to where it had them from
+    }
 }

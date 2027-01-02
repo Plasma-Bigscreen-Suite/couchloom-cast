@@ -20,6 +20,12 @@ BigscreenUI.ContextDrawer {
         opener = from
         open()
     }
+    // The slideshow has ended, and nothing in here has a use any more.
+    function leave(next: Item): void {
+        opener = next
+        liveConfirm.close()
+        close()
+    }
     function set(key: string, value: var): void {
         const change = {}
         change[key] = value

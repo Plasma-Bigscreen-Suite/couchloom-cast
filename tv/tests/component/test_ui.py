@@ -441,6 +441,99 @@ def test_the_end_of_the_album_leaves_the_remote_a_button(run, last, button):
     assert app.focus_name() == ("slideshowOptionsButton" if last else "nextPhoto")
 
 
+def stop(slides) -> None:
+    """A phone stops the slideshow, or the receiver starts again: there are no photos any more."""
+    snap = slides.app.model.snapshot
+    slides.app.model._set_snapshot({**snap, "photos": None, "now_playing": None})
+
+
+def within(app, name: str) -> bool:
+    item = app.focus()
+    while item is not None and item.objectName() != name:
+        item = item.parentItem()
+    return item is not None
+
+
+def assert_only_back_is_there(app) -> None:
+    """It has the remote and looks like it, no key does anything to the photos, and OK presses it."""
+    before = len([m for m in app.backend.sent if m["command"].startswith("photos.")])
+    for key in (None, "right", "left", "down", "up", "left"):
+        if key:
+            app.press(key)
+        assert within(app, "slideshowEmpty") and app.focus().property("text") == "Back"
+        assert app.focus().hasActiveFocus() and app.focus().isVisible()
+    app.press("ok", settle=1)
+    assert len([m for m in app.backend.sent if m["command"].startswith("photos.")]) == before
+    assert within(app, "homePage")
+
+
+@pytest.mark.parametrize(
+    "button", ["previousPhoto", "playPausePhotos", "nextPhoto", "slideshowOptionsButton"]
+)
+def test_back_has_the_remote_when_the_slideshow_has_ended(run, button):
+    slides = Slides(run)
+    slides.app.find(button).forceActiveFocus()
+    stop(slides)
+    pump(0.3)
+    assert_only_back_is_there(slides.app)
+
+
+def test_back_has_the_remote_also_when_the_bar_was_hidden(run):
+    slides = Slides(run)
+    assert pump(8, lambda: slides.app.focus_name() == "slideshowWake")
+    stop(slides)
+    pump(0.3)
+    assert_only_back_is_there(slides.app)
+
+
+@pytest.mark.parametrize("opened", ["drawer", "choices", "question"])
+def test_the_options_go_with_the_slideshow(run, opened):
+    slides = Slides(run)
+    app = slides.app
+    app.press("right", "right", "ok", settle=0.6)
+    assert app.focus_name() == "photoDuration"
+    if opened == "choices":
+        app.press("ok", settle=0.6)
+    elif opened == "question":
+        app.find("liveAlbum").forceActiveFocus()
+        app.press("ok", settle=0.6)
+        assert app.focus_name() == "keepButton"
+        app.press("right")
+    stop(slides)
+    pump(1.2)
+    assert_only_back_is_there(app)
+
+
+def test_an_album_that_does_not_loop_keeps_its_last_photo(run):
+    """That is not the end of the slideshow: it can be played again, until it is stopped."""
+    slides = Slides(run)
+    app, options = slides.app, slides.app.model.snapshot["photos"]["options"]
+    assert pump(8, lambda: app.focus_name() == "slideshowWake")
+    slides.event(index=8, playing=False, options={**options, "loop": False})
+    pump(0.3)
+    assert not app.find("slideshowEmpty").isVisible()
+    app.press("ok")
+    assert app.focus_name() == "playPausePhotos" and bar_is_shown(app)
+    app.press("ok")
+    assert app.sent("photos.play")
+    stop(slides)
+    pump(0.3)
+    assert_only_back_is_there(app)
+
+
+def test_photos_that_come_after_the_end_have_the_bar(run):
+    slides = Slides(run)
+    app, photos = slides.app, slides.app.model.snapshot["photos"]
+    assert pump(8, lambda: app.focus_name() == "slideshowWake")
+    stop(slides)
+    pump(0.3)
+    assert within(app, "slideshowEmpty")
+    app.model._set_snapshot({**app.model.snapshot, "photos": photos})
+    pump(0.3)
+    assert app.focus_name() == "playPausePhotos" and bar_is_shown(app)
+    assert pump(8, lambda: app.focus_name() == "slideshowWake")
+
+
 def test_back_to_the_photo_on_screen_before_the_next_came(run):
     slides = Slides(run)
     was = slides.app.model.snapshot["photos"]["index"]
