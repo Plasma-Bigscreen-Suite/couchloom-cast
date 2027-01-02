@@ -7,8 +7,8 @@ import org.kde.bigscreen.ui as BigscreenUI
 
 // T10 Slideshow: the photo on screen (fitted or filled, as the options say) with a compact
 // control bar: album and position, previous, play/pause (focused), next and Options (T11).
-// While it plays the bar hides after a few seconds; any key brings it back without acting, and
-// Left/Right then move through the album. The receiver keeps the index and the clock.
+// While it plays the bar hides after a few seconds without a key, and while it is paused the bar
+// stays; any key brings it back without acting, and Left/Right then move through the album. The receiver keeps the index and the clock.
 BigscreenUI.Page {
     id: page
     objectName: "slideshowPage"
@@ -28,8 +28,12 @@ BigscreenUI.Page {
     function openOptions(): void { options.show(playButton) }
     function showBar(): void {
         barShown = true
-        hideTimer.restart()
+        keepBar()
     }
+    // The bar is in use, so its time starts again. Only a clock that runs: restart() would start one while paused.
+    function keepBar(): void { if (hideTimer.running) hideTimer.restart() }
+    readonly property Item focusItem: Window.activeFocusItem
+    onFocusItemChanged: keepBar()
 
     // Two layers so a new photo can crossfade over the last one (no motion when reduced). The one at the back
     // takes the next picture when it has faded out, and comes to the front when the picture is there. Until
@@ -63,6 +67,7 @@ BigscreenUI.Page {
         anchors.fill: parent
         radius: 0
         color: "transparent"
+        placeholderIcon: page.item ? "image-x-generic-symbolic" : ""     // the end has a picture of its own
         onStatusChanged: Qt.callLater(page.follow)
         onOpacityChanged: if (opacity === 0) Qt.callLater(page.follow)
         fillMode: page.options.fit === "fill" ? Image.PreserveAspectCrop : Image.PreserveAspectFit
@@ -131,6 +136,8 @@ BigscreenUI.Page {
         id: bar
         objectName: "slideshowBar"
         visible: !!page.item
+        // a key that moves nothing, such as Left on the first button, is a use of the bar too
+        Keys.onPressed: (event) => { event.accepted = false; page.keepBar() }
         opacity: page.barShown ? 1 : 0
         Behavior on opacity { NumberAnimation { duration: Theme.quick } }
         anchors.horizontalCenter: parent.horizontalCenter

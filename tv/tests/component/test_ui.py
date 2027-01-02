@@ -344,6 +344,58 @@ def test_the_end_of_the_slideshow_takes_the_photo_away(run):
     assert pump(2, lambda: slides.swaps == 1 and slides.front().property("ref") is None)
 
 
+@pytest.mark.parametrize("changes", [0, 1])
+def test_nothing_is_behind_the_words_at_the_end_of_the_slideshow(run, changes):
+    """Either layer can be the one at the front then, and neither shows its stand-in for a picture."""
+    slides = Slides(run)
+    for index in range(changes):
+        slides.event(index=index)
+        pump(1.2)
+    slides.event(items=[])
+    pump(1.2)
+    assert slides.swaps == changes + 1 and slides.front() is (slides.below if changes else slides.over)
+    icons = [layer.childItems()[-1] for layer in (slides.below, slides.over) if layer.opacity() > 0]
+    assert [icon.property("source") for icon in icons] == [""]
+
+
+def bar_is_shown(app) -> bool:
+    return app.find("slideshowBar").opacity() > 0.5
+
+
+@pytest.mark.parametrize("keys", [("right", "right"), ("left", "left"), ("down", "down")], ids=lambda k: k[0])
+def test_the_bar_stays_while_the_remote_is_on_it(run, keys):
+    """Each key starts its 6 s again, also one that has nowhere to go."""
+    app = run("photos", "T10")
+    for key in keys:
+        pump(3.5)
+        assert bar_is_shown(app)
+        app.press(key)
+    pump(3.5)
+    assert bar_is_shown(app) and app.focus_name() != "slideshowWake"
+    assert not app.sent("photos.next") and not app.sent("photos.previous")
+    assert pump(4, lambda: not bar_is_shown(app)) and app.focus_name() == "slideshowWake"
+
+
+def test_the_bar_stays_while_the_slideshow_is_paused(run):
+    slides = Slides(run)
+    app = slides.app
+    slides.event(playing=False)
+    app.press("right", "ok")
+    assert app.sent("photos.next")
+    assert not pump(7, lambda: not bar_is_shown(app))
+    slides.event(playing=True)
+    assert not pump(5, lambda: not bar_is_shown(app)) and pump(3, lambda: not bar_is_shown(app))
+
+
+def test_a_key_brings_the_bar_back_for_good_while_paused(run):
+    slides = Slides(run)
+    app = slides.app
+    assert pump(8, lambda: not bar_is_shown(app))
+    slides.event(playing=False)
+    app.press("down")
+    assert app.focus_name() == "playPausePhotos" and not pump(7, lambda: not bar_is_shown(app))
+
+
 @pytest.mark.parametrize("into", [0.1, 0.3])
 def test_quick_changes_never_go_dark(run, into):
     """Other photos are wanted while the last fade goes on, and their pictures come a moment later."""
