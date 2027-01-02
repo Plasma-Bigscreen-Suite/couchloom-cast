@@ -85,7 +85,7 @@ from .util import (
     token,
     write_private,
 )
-from .views import PHOTO_TYPES, view_item, view_mirror, view_photos, view_request, view_you
+from .views import PHOTO_TYPES, still_opening, view_item, view_mirror, view_photos, view_request, view_you
 from .webapp import WebApp
 
 LOG = logging.getLogger(__name__)
@@ -2408,15 +2408,12 @@ class Receiver:
         one may refuse to stop it, or open it afterwards: then it is stopped as soon as the app says so."""
         player = self.registry.players.get(previous["player"]["id"])
         if player is not None and self._elsewhere(previous, new):
-            if not opened or self._still_opening(previous):
+            if not opened or still_opening(previous):
                 self._give_up(previous)
             self._spawn(self._silence(player, previous.get("item_key")))
         self._set_status(self._cmd(previous["command_id"]), "ended", REPLACED)
         if previous["media"]["ref"] != new["media"]["ref"]:  # else the same file plays again
             self._release(previous)
-
-    def _still_opening(self, item: dict[str, Any]) -> bool:
-        return item["status"] == "opening" or bool(item.get("unconfirmed"))
 
     def _give_up(self, item: dict[str, Any]) -> None:
         """``item`` ends before its app has opened it: should the app do so later, it is stopped then."""
@@ -2811,7 +2808,7 @@ class Receiver:
             raise ApiError("forbidden", "Only a trusted phone can start the queue")
         if current is not None:
             player = self._player(current)
-            if self._still_opening(current):
+            if still_opening(current):
                 self._give_up(current)
             if player is not None:
                 with self._ending(current, SKIPPED):
@@ -2871,8 +2868,8 @@ class Receiver:
         if body["item_id"] != current["item_id"]:
             raise ApiError("conflict", "That item is no longer playing")
         action, value = body["action"], body.get("value")
-        # an app that is still opening it offers no stop yet, and need not take it now (``_give_up``)
-        early = action == "stop" and self._still_opening(current)
+        # an app that is still opening it may offer no stop yet, and need not take it now (``_give_up``)
+        early = action == "stop" and still_opening(current)
         if action in VOLUME_ACTIONS:
             mode = (current.get("volume") or {}).get("mode", "none")
             if mode == "none" or (mode == "step" and action == "volume_set"):
