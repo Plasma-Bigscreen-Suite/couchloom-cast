@@ -77,7 +77,6 @@ from .util import (
     canonical,
     digest,
     iso,
-    iso_dt,
     iso_exact,
     mac,
     new_id,
@@ -1105,7 +1104,7 @@ class Receiver:
         self.identity.renew()
         if self.on_identity_changed:
             self.on_identity_changed()
-        return {"pin": self.identity.pin, "not_after": iso_dt(self.identity.not_after)}
+        return {"pin": self.identity.pin, "not_after": iso(self.identity.not_after.timestamp())}
 
     def identity_rotate(self) -> dict[str, Any]:
         self.identity.rotate()
@@ -1115,7 +1114,7 @@ class Receiver:
             if device.get("transport", "native") == "native":
                 self.revoke(device["device_id"], "identity_changed")
         self._emit("receiver", self._view_receiver)
-        return {"pin": self.identity.pin, "not_after": iso_dt(self.identity.not_after)}
+        return {"pin": self.identity.pin, "not_after": iso(self.identity.not_after.timestamp())}
 
     # ================================================================================================
     # guests

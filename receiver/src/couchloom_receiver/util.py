@@ -56,12 +56,6 @@ def iso_exact(ts: float) -> str:
     return datetime.fromtimestamp(ts, UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
-def iso_dt(value: datetime | None) -> str | None:
-    if value is None:
-        return None
-    return iso(value.timestamp())
-
-
 def parse_iso(value: str | None) -> float | None:
     if not value:
         return None
